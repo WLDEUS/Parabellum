@@ -55,6 +55,98 @@ fn quarantine_corrupt_db(path: &Path, ts: i64) -> std::io::Result<std::path::Pat
     Ok(aside)
 }
 
+/// kv: set by a daily check that found damage `REINDEX` could not fix (rebuilt at the next start).
+pub const KV_REBUILD_PENDING: &str = "store_rebuild_pending";
+
+fn check_pragma(conn: &Connection, full: bool) -> Result<Vec<String>> {
+    let pragma = if full {
+        "integrity_check"
+    } else {
+        "quick_check"
+    };
+    let mut stmt = conn.prepare(&format!("PRAGMA {pragma}({MAX_INTEGRITY_LINES})"))?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let lines = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(lines.into_iter().filter(|l| l != "ok").collect())
+}
+
+/// Copy `old.<table>` into `main.<table>` (columns both have). Returns (rows copied, complete?).
+fn salvage_table(conn: &Connection, table: &str) -> rusqlite::Result<(u64, bool)> {
+    let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let cols_of = |schema: &str| -> rusqlite::Result<Vec<String>> {
+        let mut s = conn.prepare(&format!("PRAGMA {schema}.table_info({})", quote(table)))?;
+        let v = s.query_map([], |r| r.get::<_, String>(1))?.collect();
+        v
+    };
+    let old_cols = cols_of("old")?;
+    if old_cols.is_empty() {
+        return Ok((0, true)); // table did not exist yet in the old file
+    }
+    let cols: Vec<String> = cols_of("main")?
+        .into_iter()
+        .filter(|c| old_cols.contains(c))
+        .map(|c| quote(&c))
+        .collect();
+    let list = cols.join(", ");
+    let t = quote(table);
+    // Whole table first (fast path).
+    conn.execute_batch("SAVEPOINT salvage;")?;
+    match conn.execute(
+        &format!("INSERT OR IGNORE INTO main.{t} ({list}) SELECT {list} FROM old.{t}"),
+        [],
+    ) {
+        Ok(n) => {
+            conn.execute_batch("RELEASE salvage;")?;
+            return Ok((n as u64, true));
+        }
+        Err(e) => {
+            tracing::warn!(table, error = %e, "table partly unreadable, copying row by row");
+            conn.execute_batch("ROLLBACK TO salvage; RELEASE salvage;")?;
+        }
+    }
+    // Row by row in rowid order (a damaged page stops the walk; later pages are tried by jumping ahead).
+    let mut copied = 0u64;
+    let mut complete = true;
+    let mut next: i64 = i64::MIN;
+    let mut misses = 0u32;
+    loop {
+        let row: rusqlite::Result<Option<i64>> = conn
+            .query_row(
+                &format!("SELECT rowid FROM old.{t} WHERE rowid >= ?1 ORDER BY rowid LIMIT 1"),
+                [next],
+                |r| r.get(0),
+            )
+            .optional();
+        match row {
+            Ok(Some(id)) => {
+                misses = 0;
+                match conn.execute(
+                    &format!("INSERT OR IGNORE INTO main.{t} ({list}) SELECT {list} FROM old.{t} WHERE rowid = ?1"),
+                    [id],
+                ) {
+                    Ok(n) => copied += n as u64,
+                    Err(_) => complete = false,
+                }
+                if id == i64::MAX {
+                    break;
+                }
+                next = id + 1;
+            }
+            Ok(None) => break,
+            Err(_) => {
+                complete = false;
+                misses += 1;
+                // Unreadable around `next`: skip ahead (rowids are mostly dense and increasing).
+                if misses > 64 || next == i64::MIN {
+                    break;
+                }
+                next = next.saturating_add(1 << misses.min(20));
+            }
+        }
+    }
+    Ok((copied, complete))
+}
+
 /// Max findings returned by [`Store::get_job`] (a scan of a malware corpus could produce many).
 pub const MAX_FINDINGS_RETURNED: u32 = 5_000;
 /// Hard cap on `file_history` rows (oldest `last_seen` pruned first).
@@ -299,6 +391,8 @@ pub struct HashListEntry {
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
+    /// Database file (`None` in memory): the daily integrity check reads it on its own connection.
+    path: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for Store {
@@ -327,10 +421,46 @@ fn from_json<T: DeserializeOwned>(s: &str) -> rusqlite::Result<T> {
     })
 }
 
+/// Problems listed by one `PRAGMA integrity_check` (at most this many lines kept).
+pub const MAX_INTEGRITY_LINES: u32 = 20;
+
+/// Result of the database health check ([`Store::check_and_repair`], [`Store::open_checked`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreHealth {
+    /// `integrity_check` said "ok".
+    Ok,
+    /// Damaged indexes rebuilt with `REINDEX` (no data lost). `problems`: what the first check found.
+    Reindexed { problems: Vec<String> },
+    /// Still damaged after `REINDEX`. On open, the file was then moved aside (`aside`) and the readable
+    /// rows copied into a fresh database (`salvaged` rows, `lost_tables` that could not be read).
+    Rebuilt {
+        problems: Vec<String>,
+        aside: std::path::PathBuf,
+        salvaged: u64,
+        lost_tables: Vec<String>,
+    },
+    /// Still damaged and not rebuilt (periodic check on a live connection: rebuilt at the next start).
+    Damaged { problems: Vec<String> },
+}
+
+impl StoreHealth {
+    pub fn is_ok(&self) -> bool {
+        matches!(self, StoreHealth::Ok)
+    }
+}
+
 impl Store {
     /// Open (or create) the database file and apply migrations.
     pub fn open(path: &Path) -> Result<Self> {
-        match Connection::open(path)
+        Self::open_checked(path).map(|(s, _)| s)
+    }
+
+    /// [`Store::open`] + integrity check: damaged indexes are rebuilt (`REINDEX`); a database still
+    /// damaged after that is moved aside and its readable rows copied into a fresh one. A damaged index
+    /// otherwise only shows when a query walks it ("database disk image is malformed" on the alert list
+    /// while `COUNT(*)` still answers), so it is checked here, before anything reads it.
+    pub fn open_checked(path: &Path) -> Result<(Self, StoreHealth)> {
+        let store = match Connection::open(path)
             .map_err(StoreError::from)
             .and_then(Self::init)
         {
@@ -341,10 +471,150 @@ impl Store {
                     e
                 })?;
                 tracing::error!(aside = %aside.display(), "state database corrupt: moved aside, starting with an empty one");
-                Self::init(Connection::open(path)?)
+                let fresh = Self::init(Connection::open(path)?)?;
+                let health = StoreHealth::Rebuilt {
+                    problems: vec!["base illisible à l'ouverture".into()],
+                    aside,
+                    salvaged: 0,
+                    lost_tables: vec![],
+                };
+                return Ok((fresh, health));
             }
-            r => r,
+            r => r?,
+        };
+        // Quick check at every start; the full one when the last daily check could not repair in place.
+        let pending = store.kv_get(KV_REBUILD_PENDING).ok().flatten().is_some();
+        let health = match store.check_and_repair(pending) {
+            Ok(h) => h,
+            Err(e) if is_corruption(&e) => StoreHealth::Damaged {
+                problems: vec![e.to_string()],
+            },
+            Err(e) => return Err(e),
+        };
+        if pending && !matches!(health, StoreHealth::Damaged { .. }) {
+            let _ = store.kv_delete(KV_REBUILD_PENDING);
         }
+        let StoreHealth::Damaged { problems } = health else {
+            return Ok((store, health));
+        };
+        // REINDEX was not enough: table pages are damaged. Keep the file aside, copy what can be read.
+        drop(store);
+        let aside = quarantine_corrupt_db(path, pb_core::now_ts()).map_err(|io| {
+            StoreError::Task(format!("cannot move the damaged database aside: {io}"))
+        })?;
+        let fresh = Self::init(Connection::open(path)?)?;
+        let (salvaged, lost_tables) = fresh.salvage_from(&aside);
+        let _ = fresh.kv_delete(KV_REBUILD_PENDING);
+        tracing::error!(
+            aside = %aside.display(),
+            salvaged,
+            lost = ?lost_tables,
+            "state database damaged: rebuilt from its readable rows"
+        );
+        Ok((
+            fresh,
+            StoreHealth::Rebuilt {
+                problems,
+                aside,
+                salvaged,
+                lost_tables,
+            },
+        ))
+    }
+
+    /// `PRAGMA quick_check` (`full` = false: pages and rows, linear, a few seconds at most) or
+    /// `PRAGMA integrity_check` (`full`: also that every index matches its table) on this store's
+    /// connection: the problems found (empty = healthy).
+    pub fn integrity_problems(&self, full: bool) -> Result<Vec<String>> {
+        check_pragma(&self.lock(), full)
+    }
+
+    /// Full `integrity_check` on a separate read-only connection (WAL: the daemon keeps reading and
+    /// writing meanwhile), then [`Store::check_and_repair`] on the live one only if something is wrong.
+    pub fn daily_check(&self) -> Result<StoreHealth> {
+        let problems = match &self.path {
+            Some(p) => {
+                let ro = Connection::open_with_flags(
+                    p,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )?;
+                ro.busy_timeout(Duration::from_secs(30))?;
+                match check_pragma(&ro, true) {
+                    Err(e) if is_corruption(&e) => vec![e.to_string()],
+                    r => r?,
+                }
+            }
+            None => self.integrity_problems(true)?,
+        };
+        if problems.is_empty() {
+            return Ok(StoreHealth::Ok);
+        }
+        self.repair(problems)
+    }
+
+    /// Check (`full`, see [`Store::integrity_problems`]) and rebuild the indexes when damaged. Never moves
+    /// the file (safe on the live connection): still damaged after `REINDEX` = [`StoreHealth::Damaged`].
+    pub fn check_and_repair(&self, full: bool) -> Result<StoreHealth> {
+        let problems = match self.integrity_problems(full) {
+            Err(e) if is_corruption(&e) => vec![e.to_string()],
+            r => r?,
+        };
+        if problems.is_empty() {
+            return Ok(StoreHealth::Ok);
+        }
+        self.repair(problems)
+    }
+
+    fn repair(&self, problems: Vec<String>) -> Result<StoreHealth> {
+        tracing::error!(?problems, "state database damaged: rebuilding indexes");
+        let reindexed = self.lock().execute_batch("REINDEX;");
+        let after = match reindexed {
+            Ok(()) => self.integrity_problems(true),
+            Err(e) => Err(e.into()),
+        };
+        match after {
+            Ok(rest) if rest.is_empty() => {
+                tracing::warn!("state database repaired (indexes rebuilt)");
+                Ok(StoreHealth::Reindexed { problems })
+            }
+            Ok(_) => Ok(StoreHealth::Damaged { problems }),
+            Err(e) if is_corruption(&e) => Ok(StoreHealth::Damaged { problems }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Copy every readable row of `old` (same schema, older or equal version) into this database, table
+    /// by table. A table that cannot be read entirely is copied row by row in rowid order up to the first
+    /// unreadable page. Returns (rows copied, tables with losses).
+    fn salvage_from(&self, old: &Path) -> (u64, Vec<String>) {
+        let conn = self.lock();
+        if let Err(e) = conn.execute("ATTACH DATABASE ?1 AS old", [old.to_string_lossy()]) {
+            tracing::error!(error = %e, "cannot attach the damaged database");
+            return (0, vec!["*".into()]);
+        }
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'schema_migrations' ORDER BY name")
+            .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+            .unwrap_or_default();
+        let mut copied = 0u64;
+        let mut lost = Vec::new();
+        for t in tables {
+            match salvage_table(&conn, &t) {
+                Ok((n, complete)) => {
+                    copied += n;
+                    if !complete {
+                        lost.push(t);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(table = %t, error = %e, "table not salvaged");
+                    lost.push(t);
+                }
+            }
+        }
+        let _ = conn.execute_batch("DETACH DATABASE old;");
+        (copied, lost)
     }
 
     /// In-memory database (tests).
@@ -380,8 +650,13 @@ impl Store {
             tx.commit()?;
             tracing::info!(version, "store migration applied");
         }
+        let path = conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            path,
         })
     }
 
@@ -1452,6 +1727,93 @@ mod tests {
         // A healthy database is reopened as is.
         let store = Store::open(&db).unwrap();
         assert_eq!(store.kv_get("k").unwrap().as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn healthy_database_checks_ok() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("state.db");
+        let (s, h) = Store::open_checked(&db).unwrap();
+        assert_eq!(h, StoreHealth::Ok);
+        s.insert_alert(&alert("/x", "aa", 1), None).unwrap();
+        assert_eq!(s.daily_check().unwrap(), StoreHealth::Ok);
+        assert_eq!(s.check_and_repair(true).unwrap(), StoreHealth::Ok);
+    }
+
+    /// An index that no longer matches its table (the alert list walks `alerts_status_ts`): found by the
+    /// full check, fixed by REINDEX without losing a row.
+    #[test]
+    fn damaged_index_is_rebuilt() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("state.db");
+        let s = Store::open(&db).unwrap();
+        for i in 0..50 {
+            s.insert_alert(&alert(&format!("/f{i}"), "aa", i), None)
+                .unwrap();
+        }
+        {
+            // Swap the index definition behind SQLite's back: its entries now disagree with the table.
+            let c = s.lock();
+            c.execute_batch(
+                "PRAGMA writable_schema=ON;
+                 UPDATE sqlite_master SET sql = 'CREATE INDEX alerts_status_ts ON alerts(ts, status)'
+                   WHERE name = 'alerts_status_ts';
+                 PRAGMA writable_schema=OFF;",
+            )
+            .unwrap();
+        }
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        assert!(!s.integrity_problems(true).unwrap().is_empty());
+        let h = s.daily_check().unwrap();
+        assert!(matches!(h, StoreHealth::Reindexed { .. }), "{h:?}");
+        assert!(s.integrity_problems(true).unwrap().is_empty());
+        assert_eq!(s.count_open_alerts().unwrap(), 50);
+        assert_eq!(s.list_alerts(100, false).unwrap().len(), 50);
+    }
+
+    /// Damaged table pages: moved aside at open, readable rows copied into a fresh database.
+    #[test]
+    fn damaged_table_is_salvaged_at_open() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("state.db");
+        {
+            let s = Store::open(&db).unwrap();
+            s.kv_set("keep", "me").unwrap();
+            let c = s.lock();
+            let tx = c.unchecked_transaction().unwrap();
+            for i in 0..20_000 {
+                tx.execute(
+                    "INSERT INTO kv(key, value) VALUES (?1, ?2)",
+                    params![format!("filler/{i:08}"), format!("{i:0100}")],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+            c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                .unwrap();
+        }
+        // Scribble over a page in the middle of the file (the filler rows fill most of it).
+        let mut bytes = std::fs::read(&db).unwrap();
+        let page = 4096;
+        let mid = (bytes.len() / page / 2) * page;
+        for b in &mut bytes[mid..mid + page] {
+            *b = 0xA5;
+        }
+        std::fs::write(&db, &bytes).unwrap();
+
+        let (s, h) = Store::open_checked(&db).unwrap();
+        let StoreHealth::Rebuilt {
+            aside, salvaged, ..
+        } = h
+        else {
+            panic!("expected a rebuild, got {h:?}");
+        };
+        assert!(aside.exists());
+        assert!(salvaged > 10_000, "salvaged {salvaged}");
+        assert_eq!(s.kv_get("keep").unwrap().as_deref(), Some("me"));
+        assert!(s.integrity_problems(true).unwrap().is_empty());
+        assert_eq!(s.kv_get(KV_REBUILD_PENDING).unwrap(), None);
     }
 
     fn alert(path: &str, sha: &str, ts: i64) -> Alert {

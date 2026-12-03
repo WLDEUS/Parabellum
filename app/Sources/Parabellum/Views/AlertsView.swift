@@ -127,6 +127,17 @@ struct AlertsView: View {
     private func emptyState(hidden: Int) -> some View {
         if model.isFirstLoad("alerts") {
             ProgressView("Chargement des alertes…")
+        } else if let error = model.alertsLoadError {
+            // Never "nothing to show" when the list could not be read (the counters may say otherwise).
+            ContentUnavailableView {
+                Label("Impossible de charger les alertes", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(error)
+            } actions: {
+                Button("Réessayer") {
+                    Task { await model.refresh(section: .alerts, force: true) }
+                }
+            }
         } else if hidden > 0 {
             ContentUnavailableView {
                 Label("Aucune alerte pour ces filtres", systemImage: "line.3.horizontal.decrease.circle")
