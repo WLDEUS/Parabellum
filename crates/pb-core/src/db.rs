@@ -37,6 +37,10 @@
 //!                                     `--update` at the release-pinned commits), flat directory, optional
 //! zbt/meta.json                       {"version":"0.1.9","sha256":"<script hex>","indicators_updated_at":<unix>,
 //!                                     "signer_fingerprint":"C24E…A53C"}
+//! mvt/iocs/*.stix2                    MVT (Mobile Verification Toolkit) indicator sets listed by
+//!                                     mvt-project/mvt-indicators (STIX2 JSON, data only), flat, optional: the
+//!                                     iPhone check passes them to `mvt-ios --iocs` (pipeline/mvt_iocs.py)
+//! mvt/meta.json                       [`MvtMeta`]
 //! privacy/brokers.json                [`BrokersFile`]: organisations to send GDPR erasure requests to (Datenanfragen
 //!                                     CC0 + Eraser MIT, both fetched at pinned commits), optional
 //! lan/oui.tsv                         IEEE MA-L / MA-M / MA-S vendor prefixes for the LAN inventory (`<hex prefix>\t<vendor>`,
@@ -63,6 +67,10 @@ pub const ZBT_META: &str = "zbt/meta.json";
 pub const ZBT_INDICATORS_DIR: &str = "zbt/indicators";
 /// Full fingerprint of the Ed25519 key that signs Zero Breach Toolkit releases (docs/VERIFYING.md upstream).
 pub const ZBT_SIGNER_FINGERPRINT: &str = "C24EC92B12D6670A2516065F9B4D575499AFA53C";
+
+/// MVT indicator sets inside the bundle (see the layout above).
+pub const MVT_IOCS_DIR: &str = "mvt/iocs";
+pub const MVT_META: &str = "mvt/meta.json";
 
 /// Broker list inside the bundle (see the layout above).
 pub const PRIVACY_BROKERS: &str = "privacy/brokers.json";
@@ -117,6 +125,27 @@ pub struct ZbtMeta {
     /// Unix time of the last successful `--update` of the indicators (0 = unknown).
     pub indicators_updated_at: i64,
     pub signer_fingerprint: String,
+}
+
+/// `mvt/meta.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MvtMeta {
+    /// Unix time the sets were fetched.
+    pub updated_at: i64,
+    pub sets: Vec<MvtSet>,
+}
+
+/// One indicator set of [`MvtMeta`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MvtSet {
+    /// File name under `mvt/iocs/`.
+    pub file: String,
+    /// Display name ("NSO Group Pegasus Indicators of Compromise").
+    pub name: String,
+    pub indicators: u64,
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

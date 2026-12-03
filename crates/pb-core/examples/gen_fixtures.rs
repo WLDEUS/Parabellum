@@ -1492,6 +1492,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             use_clamav: Some(true),
             external_volumes: Some(false),
         },
+        // ----- iPhone check -----
+        Request::IphoneBackups,
+        Request::IphoneCheck {
+            backup_id: "00008110-001A2B3C4D5E801E".into(),
+            password: Some("pw".into()),
+        },
+        Request::IphoneCheck {
+            backup_id: "00008110-001A2B3C4D5E801E".into(),
+            password: None,
+        },
     ];
     // Which commands need administrator approval (`auth` or root), same order/ids as requests.jsonl.
     let admin: Vec<String> = reqs

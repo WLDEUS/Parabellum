@@ -7,6 +7,7 @@ Each source is fetched independently. When a fetch fails, its data is carried ov
 * hash sources need no carry-over: the rolling index lives in the state;
 * the ML models (Mach-O, scripts) from the previous bundle's ``ml/``;
 * Zero Breach Toolkit from the previous bundle's ``zbt/`` (see :mod:`pipeline.zbt`);
+* the MVT indicator sets from the previous bundle's ``mvt/`` (see :mod:`pipeline.mvt_iocs`);
 * the broker list and the component pins from the previous bundle's ``privacy/brokers.json`` and
   ``components/pins.json`` (see :mod:`pipeline.privacy`, :mod:`pipeline.pins`).
 The source is then reported with ``fresh: false`` and its last successful ``fetched_at``.
@@ -23,7 +24,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import oui, pins, privacy, zbt
+from . import mvt_iocs, oui, pins, privacy, zbt
 from .abusech import (
     MB_API,
     MalwareBazaar,
@@ -330,6 +331,12 @@ def f_zbt_release(spec: SourceSpec, ctx: Context) -> Fetched:
     return Fetched(files=files, count=count)
 
 
+def f_mvt_iocs(spec: SourceSpec, ctx: Context) -> Fetched:
+    """MVT STIX2 indicator sets listed by mvt-project/mvt-indicators (see pipeline/mvt_iocs.py)."""
+    files, n = mvt_iocs.fetch(ctx.http, ctx.now, ctx.prev_dir, spec.url or mvt_iocs.INDEX_URL)
+    return Fetched(files=files, count=n)
+
+
 def f_privacy_brokers(spec: SourceSpec, ctx: Context) -> Fetched:
     """GDPR broker list from Datenanfragen + Eraser at pinned commits (see pipeline/privacy.py)."""
     countries = tuple(str(c).lower() for c in spec.opt("countries", ["all", "fr"]))  # type: ignore[union-attr]
@@ -387,6 +394,7 @@ FETCHERS: dict[str, Callable[[SourceSpec, Context], Fetched]] = {
     "local_file": f_local_file,
     "ml_local": f_ml_local,
     "zbt_release": f_zbt_release,
+    "mvt_iocs": f_mvt_iocs,
     "privacy_brokers": f_privacy_brokers,
     "component_pin": f_component_pin,
     "ollama_pin": f_ollama_pin,
@@ -436,6 +444,9 @@ def carry_over(spec: SourceSpec, state_dir: Path | None, prev_dir: Path | None) 
         out.files = zbt.carry_over(prev_dir)
         prefix = zbt.BUNDLE_INDICATORS + "/"
         out.count = sum(1 for k in out.files if k.startswith(prefix) and not k.endswith("/manifest.json"))
+    elif spec.fetcher == "mvt_iocs" and prev_dir is not None:
+        out.files = mvt_iocs.carry_over(prev_dir)
+        out.count = mvt_iocs.count(out.files)
     elif spec.fetcher == "privacy_brokers" and prev_dir is not None:
         out.files = privacy.carry_over(prev_dir)
         out.count = sum(privacy.count(d) for d in out.files.values())

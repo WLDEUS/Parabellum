@@ -4,6 +4,7 @@ import UserNotifications
 
 struct DashboardView: View {
     @Environment(AppModel.self) private var model
+    @State private var showIphoneCheck = false
 
     var body: some View {
         ScrollView {
@@ -384,11 +385,20 @@ struct DashboardView: View {
                 }
                 .disabled(model.isBusy("spyware"))
                 .help("Recherche des traces de logiciels espions (Pegasus, Predator, Graphite…) avec Zero Breach Toolkit, en lecture seule")
+                QuickAction(title: String(localized: "Analyser mon iPhone"), symbol: "iphone.gen3") {
+                    showIphoneCheck = true
+                }
+                .disabled(model.activeJobs.contains { $0.origin == .iphone })
+                .help("Recherche des traces de logiciels espions dans une sauvegarde d'iPhone faite sur ce Mac, avec MVT (Amnesty International)")
                 QuickAction(title: String(localized: "Tout mettre à jour"), symbol: "arrow.triangle.2.circlepath") {
                     Task { await model.updateNow(.all) }
                 }
                 .disabled(model.updateInProgress)
             }
+        }
+        .sheet(isPresented: $showIphoneCheck) {
+            IphoneCheckSheet()
+                .environment(model)
         }
     }
 }

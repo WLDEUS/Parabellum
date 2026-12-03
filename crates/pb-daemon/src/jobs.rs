@@ -357,6 +357,8 @@ pub async fn run_job(ctx: &Arc<Ctx>, job: Arc<Job>) {
 
     let failed = if job.origin() == ScanOrigin::Spyware {
         run_spyware(ctx, &job).await
+    } else if job.origin() == ScanOrigin::Iphone {
+        run_iphone(ctx, &job).await
     } else {
         run_engine(ctx, &job).await
     };
@@ -390,6 +392,24 @@ async fn run_spyware(ctx: &Arc<Ctx>, job: &Arc<Job>) -> bool {
         Some("Zero Breach Toolkit (analyse en cours, jusqu'à 30 min)".into());
     ctx.bus.publish(DaemonEvent::ScanProgress(job.summary()));
     let c = crate::spyware::scan(ctx, &job.cancel).await;
+    job.files.store(c.checks, Ordering::Relaxed);
+    job.threats.store(c.threats, Ordering::Relaxed);
+    job.errors.store(c.errors, Ordering::Relaxed);
+    if c.cancelled {
+        job.cancel();
+    }
+    c.failed
+}
+
+/// iPhone backup check (MVT): no per-file progress; `files_scanned` = indicator sets used.
+async fn run_iphone(ctx: &Arc<Ctx>, job: &Arc<Job>) -> bool {
+    let Some(backup) = job.spec.roots.first().cloned() else {
+        return true;
+    };
+    *job.current.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some("MVT : déchiffrement puis analyse de la sauvegarde (souvent 5 à 30 min)".into());
+    ctx.bus.publish(DaemonEvent::ScanProgress(job.summary()));
+    let c = crate::iphone::scan(ctx, &backup, &job.cancel).await;
     job.files.store(c.checks, Ordering::Relaxed);
     job.threats.store(c.threats, Ordering::Relaxed);
     job.errors.store(c.errors, Ordering::Relaxed);

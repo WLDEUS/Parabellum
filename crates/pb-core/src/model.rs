@@ -144,6 +144,29 @@ pub enum ScanOrigin {
     Spyware,
     /// Whole-Mac scan asked by you (`full_scan`). The automatic one is [`ScanOrigin::Scheduled`].
     FullScan,
+    /// iPhone backup checked with MVT (`iphone_check`, run as the console user).
+    Iphone,
+}
+
+/// An iPhone backup on this Mac (`iphone_backups`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IphoneBackup {
+    /// Folder name under `MobileSync/Backup` (the device UDID, `-<date>` for an archived copy).
+    pub id: String,
+    /// "iPhone de Q" (Info.plist `Device Name`), empty when unknown.
+    pub device_name: String,
+    /// "iPhone16,1"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_type: Option<String>,
+    /// "26.1"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ios_version: Option<String>,
+    /// Unix time of the backup (Info.plist `Last Backup Date`, else the folder's).
+    pub last_backup: i64,
+    /// Protected by a backup password (Manifest.plist `IsEncrypted`): needed to check it.
+    pub encrypted: bool,
+    /// Bytes on disk (approximate), what the decrypted copy needs in free space.
+    pub size_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

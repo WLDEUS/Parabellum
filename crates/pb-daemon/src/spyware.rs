@@ -57,7 +57,7 @@ pub const KEY_ERROR: &str = "zbt:error";
 // Bundle files
 // ---------------------------------------------------------------------------------------------
 
-fn read_bounded(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_bounded(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     let f = open_nofollow(path)?;
     let meta = f.metadata()?;
     if !meta.is_file() {
@@ -501,7 +501,7 @@ struct Prepared {
 /// Name of the user-writable subdirectory of the work dir.
 const WORK_SUBDIR: &str = "work";
 
-fn work_base() -> PathBuf {
+pub(crate) fn work_base() -> PathBuf {
     if cfg!(target_os = "macos") {
         PathBuf::from("/private/tmp")
     } else {
@@ -606,7 +606,7 @@ fn prepare(base: &Path, db: &Path, meta: &ZbtMeta, uid: u32, gid: u32) -> Result
 /// Open a file the user's process produced (in its writable `work/` dir) for reading as root:
 /// no symlink (`O_NOFOLLOW`), no blocking on a FIFO (`O_NONBLOCK`), then on the open descriptor a
 /// regular file with a single link owned by `uid` (a hard link to a root-only file is refused).
-fn open_user_output(path: &Path, uid: u32) -> std::io::Result<std::fs::File> {
+pub(crate) fn open_user_output(path: &Path, uid: u32) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let f = std::fs::OpenOptions::new()
         .read(true)
@@ -626,7 +626,7 @@ fn open_user_output(path: &Path, uid: u32) -> std::io::Result<std::fs::File> {
 }
 
 /// Bounded read of a user-produced file (see [`open_user_output`]).
-fn read_user_output(path: &Path, uid: u32, max: u64) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_user_output(path: &Path, uid: u32, max: u64) -> std::io::Result<Vec<u8>> {
     let f = open_user_output(path, uid)?;
     let mut buf = Vec::new();
     f.take(max + 1).read_to_end(&mut buf)?;
@@ -637,7 +637,7 @@ fn read_user_output(path: &Path, uid: u32, max: u64) -> std::io::Result<Vec<u8>>
 }
 
 /// Last `n` bytes written to `f` (positioned read: the shared offset is not touched).
-fn tail(f: &std::fs::File, n: usize) -> String {
+pub(crate) fn tail(f: &std::fs::File, n: usize) -> String {
     use std::os::unix::fs::FileExt;
     let Ok(len) = f.metadata().map(|m| m.len()) else {
         return String::new();

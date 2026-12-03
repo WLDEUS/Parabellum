@@ -92,3 +92,6 @@
 {"id":92,"cmd":"purge_snapshots","since":1792900000}
 {"id":93,"cmd":"full_scan"}
 {"id":94,"cmd":"full_scan","use_clamav":true,"external_volumes":false}
+{"id":95,"cmd":"iphone_backups"}
+{"id":96,"cmd":"iphone_check","backup_id":"00008110-001A2B3C4D5E801E","password":"pw"}
+{"id":97,"cmd":"iphone_check","backup_id":"00008110-001A2B3C4D5E801E"}

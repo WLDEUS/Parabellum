@@ -431,6 +431,13 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::SpywareScan => json(&JobStarted {
             job_id: crate::spyware::start(ctx).await?,
         }),
+        Request::IphoneBackups => json(&crate::iphone::backups(ctx).await?),
+        Request::IphoneCheck {
+            backup_id,
+            password,
+        } => json(&JobStarted {
+            job_id: crate::iphone::start(ctx, backup_id, password).await?,
+        }),
         Request::Posture { refresh } => json(&crate::posture::get(ctx, refresh).await?),
 
         // ----- VPN & networks -----
