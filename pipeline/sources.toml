@@ -360,6 +360,17 @@ url = "https://api.github.com/repos/interplains/Zero-Breach-Toolkit/releases/lat
 license = "Apache-2.0 (code), CC0 / publishers' terms (indicators)"
 key_file = "pipeline/data/zbt-signing-key.asc"
 
+[[source]]
+# MVT (Mobile Verification Toolkit, Amnesty International Security Lab) indicator sets for the iPhone
+# check: every STIX2 file listed by mvt-project/mvt-indicators (Pegasus, Predator, RCS Lab, stalkerware…),
+# shipped under mvt/iocs/ so the Mac never downloads indicators (pipeline/mvt_iocs.py). Data only; MVT
+# itself is installed by the user (pipx / uv) and run by parabellumd as the console user, never as root.
+name = "mvt-indicators"
+kind = "spyware"
+fetcher = "mvt_iocs"
+url = "https://raw.githubusercontent.com/mvt-project/mvt-indicators/main/indicators.yaml"
+license = "Publishers' terms (Amnesty International, Citizen Lab, Meta, Google…), see each set's references"
+
 # ------------------------------------------------------------------------------------------------
 # Privacy: organisations that receive the GDPR erasure requests (privacy/brokers.json).
 #

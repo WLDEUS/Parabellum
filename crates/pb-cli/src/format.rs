@@ -149,6 +149,7 @@ pub fn origin(o: ScanOrigin) -> &'static str {
         ScanOrigin::RetroHunt => "rétro-chasse",
         ScanOrigin::Spyware => "anti-spyware",
         ScanOrigin::FullScan => "complète",
+        ScanOrigin::Iphone => "iPhone",
     }
 }
 
@@ -891,6 +892,39 @@ pub fn daily_report(r: &DailyReport) -> String {
         for a in &r.facts.top_unseen {
             s.push_str(&format!("  [{:?}] #{} {}\n", a.severity, a.id, a.title));
         }
+    }
+    s
+}
+
+/// `parabellum iphone backups`.
+pub fn iphone_backups(l: &[IphoneBackup]) -> String {
+    if l.is_empty() {
+        return "Aucune sauvegarde d'iPhone sur ce Mac (Finder › iPhone › « Sauvegarder toutes les données de \
+                l'iPhone sur ce Mac »).\n"
+            .into();
+    }
+    let mut s = String::new();
+    for b in l {
+        let date = chrono::DateTime::from_timestamp(b.last_backup, 0)
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%d/%m/%Y %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "?".into());
+        s.push_str(&format!(
+            "{}  {}  iOS {}  {}  {:.1} Go{}\n",
+            b.id,
+            if b.device_name.is_empty() {
+                "iPhone"
+            } else {
+                &b.device_name
+            },
+            b.ios_version.as_deref().unwrap_or("?"),
+            date,
+            b.size_bytes as f64 / 1e9,
+            if b.encrypted { "  chiffrée" } else { "" }
+        ));
     }
     s
 }

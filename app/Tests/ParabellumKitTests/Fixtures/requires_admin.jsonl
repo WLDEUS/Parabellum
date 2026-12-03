@@ -92,3 +92,6 @@
 {"id":92,"requires_admin":true}
 {"id":93,"requires_admin":true}
 {"id":94,"requires_admin":true}
+{"id":95,"requires_admin":false}
+{"id":96,"requires_admin":false}
+{"id":97,"requires_admin":false}

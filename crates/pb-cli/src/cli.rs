@@ -226,6 +226,11 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
+    /// Analyser une sauvegarde d'iPhone faite sur ce Mac avec MVT (Amnesty International).
+    Iphone {
+        #[command(subcommand)]
+        action: IphoneCmd,
+    },
     /// Réglages de sécurité de macOS (SIP, Gatekeeper, FileVault, coupe-feu…).
     Posture {
         /// Refaire les vérifications maintenant.
@@ -285,6 +290,22 @@ pub enum Command {
 }
 
 // ----- Local network & permissions audit -----
+
+#[derive(Debug, Subcommand)]
+pub enum IphoneCmd {
+    /// Sauvegardes d'iPhone présentes sur ce Mac.
+    Backups,
+    /// Rechercher des traces de logiciels espions dans une sauvegarde (la plus récente par défaut).
+    /// Le mot de passe d'une sauvegarde chiffrée est demandé sans écho.
+    Check {
+        /// Identifiant de la sauvegarde (voir `parabellum iphone backups`).
+        #[arg(long)]
+        backup: Option<String>,
+        /// Rendre la main tout de suite (suivi : parabellum job <id>).
+        #[arg(long)]
+        no_wait: bool,
+    },
+}
 
 #[derive(Debug, Subcommand)]
 pub enum LanCmd {

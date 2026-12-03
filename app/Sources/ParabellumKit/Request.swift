@@ -77,6 +77,11 @@ public enum Request: Sendable, Equatable {
     /// Mercenary-spyware check (Zero Breach Toolkit); progress as `scan_progress` with origin `spyware`.
     /// → `JobStarted`
     case spywareScan
+    /// iPhone backups of the console user on this Mac. → `[IphoneBackup]`
+    case iphoneBackups
+    /// Check an iPhone backup with MVT; `password` for an encrypted backup (memory only, never stored).
+    /// Progress as `scan_progress` with origin `iphone`. → `JobStarted`
+    case iphoneCheck(backupId: String, password: String? = nil)
     /// Whole-Mac scan; nil = the `[full_scan]` setting. Administrator approval. → `JobStarted`
     case fullScan(useClamav: Bool? = nil, externalVolumes: Bool? = nil)
     /// Full alert report rendered by the daemon; days `YYYY-MM-DD` (`to` inclusive). → `AlertExport`
@@ -232,6 +237,8 @@ public enum Request: Sendable, Equatable {
         case .weeklyReport: return "weekly_report"
         case .retroHunt: return "retro_hunt"
         case .spywareScan: return "spyware_scan"
+        case .iphoneBackups: return "iphone_backups"
+        case .iphoneCheck: return "iphone_check"
         case .fullScan: return "full_scan"
         case .purgeSnapshots: return "purge_snapshots"
         case .exportAlerts: return "export_alerts"
@@ -295,6 +302,8 @@ public enum Request: Sendable, Equatable {
             return false
         case .vpnStatus, .vpnListServices, .listNetworks, .guardStatus, .listSnapshots, .privacyListBrokers,
              .privacyListRequests, .privacySummary, .breachList, .aliasList:
+            return false
+        case .iphoneBackups:
             return false
         // intelStatus, lanStatus and report reveal browsing / LAN history: installed app/CLI only.
         case .intelScoreDomain:
@@ -363,8 +372,11 @@ public enum Request: Sendable, Equatable {
         }
         switch self {
         case .ping, .status, .listQuarantine, .listComponents, .getDns, .adblockStatus, .getConfig, .spywareScan,
-             .subscribe, .generateDailyReport:
+             .subscribe, .generateDailyReport, .iphoneBackups:
             break
+        case let .iphoneCheck(backupId, password):
+            o["backup_id"] = .string(backupId)
+            if let password { o["password"] = .string(password) }
         case .vpnStatus, .vpnConnect, .vpnDisconnect, .vpnRemoveProfile, .vpnLeakTest, .vpnListServices,
              .listNetworks, .guardStatus, .listSnapshots, .createSnapshot, .privacyListBrokers, .privacyListRequests,
              .privacySummary, .breachList, .breachCheckNow, .aliasList, .mailAgentStatus, .mailAgentRun,

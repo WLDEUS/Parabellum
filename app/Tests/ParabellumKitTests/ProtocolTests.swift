@@ -108,6 +108,10 @@ final class ProtocolTests: XCTestCase {
             // Full scan
             .fullScan(),
             .fullScan(useClamav: true, externalVolumes: false),
+            // iPhone check
+            .iphoneBackups,
+            .iphoneCheck(backupId: "00008110-001A2B3C4D5E801E", password: "pw"),
+            .iphoneCheck(backupId: "00008110-001A2B3C4D5E801E"),
         ]
     }
 

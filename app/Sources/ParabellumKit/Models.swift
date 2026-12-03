@@ -156,6 +156,8 @@ public enum ScanOrigin: String, TolerantEnum {
     case spyware
     /// Whole-Mac scan asked by you; the automatic one is `.scheduled`.
     case fullScan = "full_scan"
+    /// iPhone backup checked with MVT.
+    case iphone
     case unknown
     public static let fallback: ScanOrigin = .unknown
     public init(from decoder: Decoder) throws { self = try Self.decodeTolerantly(from: decoder) }
@@ -877,6 +879,30 @@ public struct PingResponse: Codable, Sendable, Hashable {
     enum CodingKeys: String, CodingKey {
         case version
         case protocolVersion = "protocol"
+    }
+}
+
+/// An iPhone backup on this Mac (`iphone_backups`).
+public struct IphoneBackup: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let deviceName: String
+    public let productType: String?
+    public let iosVersion: String?
+    /// Unix time of the backup.
+    public let lastBackup: Int64
+    /// Protected by a backup password (needed to check it).
+    public let encrypted: Bool
+    public let sizeBytes: Int64
+
+    public var date: Date { Date(unixSeconds: lastBackup) }
+
+    enum CodingKeys: String, CodingKey {
+        case id, encrypted
+        case deviceName = "device_name"
+        case productType = "product_type"
+        case iosVersion = "ios_version"
+        case lastBackup = "last_backup"
+        case sizeBytes = "size_bytes"
     }
 }
 

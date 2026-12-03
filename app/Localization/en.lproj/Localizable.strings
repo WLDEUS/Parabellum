@@ -185,6 +185,7 @@
 "Analyse complète du Mac" = "Full Mac scan";
 "Analyse complète lancée. Elle dure en général plusieurs heures : tu peux continuer à utiliser le Mac." = "Full scan started. It usually takes several hours: you can keep using the Mac.";
 "Analyse comportementale désactivée" = "Behaviour analysis off";
+"Analyse de l'iPhone lancée (MVT). Elle prend souvent 5 à 30 minutes ; les résultats arrivent dans les alertes." = "iPhone check started (MVT). It often takes 5 to 30 minutes; results arrive in the alerts.";
 "Analyse en cours…" = "Scan in progress…";
 "Analyse en parallèle" = "Parallel scanning";
 "Analyse impossible" = "Scan failed";
@@ -201,6 +202,7 @@
 "Analyser les téléchargements" = "Scan downloads";
 "Analyser les volumes externes à leur montage" = "Scan external volumes when they are mounted";
 "Analyser maintenant" = "Scan now";
+"Analyser mon iPhone" = "Check my iPhone";
 "Analyser un dossier" = "Scan a folder";
 "analyser un dossier système, protégé ou d'un autre utilisateur" = "scan a system or protected folder, or another user's";
 "Analyser un dossier…" = "Scan a folder…";
@@ -306,6 +308,7 @@
 "Aucune nouveauté au-delà du seuil." = "Nothing new above the threshold.";
 "Aucune nouvelle fuite de données." = "No new data breach.";
 "Aucune nouvelle fuite pour tes adresses." = "No new breach for your addresses.";
+"Aucune sauvegarde d'iPhone sur ce Mac." = "No iPhone backup on this Mac.";
 "Audit des permissions (signature de chaque app)…" = "Auditing permissions (signature of each app)…";
 "Audit en cours…" = "Audit in progress…";
 "Audit indisponible" = "Audit unavailable";
@@ -350,6 +353,7 @@
 "Bluetooth" = "Bluetooth";
 "Bluetooth coupé" = "Bluetooth turned off";
 "Bluetooth n'a pas pu être %@ (réglez-le dans le Centre de contrôle)" = "Bluetooth could not be %@ (change it in Control Center)";
+"Branche l'iPhone, ouvre-le dans le Finder, coche « Sauvegarder toutes les données de l'iPhone sur ce Mac » et « Chiffrer la sauvegarde locale » (plus de données vérifiables), puis « Sauvegarder maintenant ». Remets ensuite la sauvegarde iCloud si tu l'utilises." = "Connect the iPhone, open it in the Finder, select “Back up all of the data on your iPhone to this Mac” and “Encrypt local backup” (more data can be checked), then “Back Up Now”. Switch back to iCloud backup afterwards if you use it.";
 "Brouillon prêt" = "Draft ready";
 "Brouillons ouverts dans Mail (tu envoies)" = "Drafts opened in Mail (you send them)";
 "Bureau" = "Desktop";
@@ -370,6 +374,7 @@
 "Ce que « définitivement » veut dire ici" = "What “permanently” means here";
 "Ce réseau n'est pas marqué de confiance : un autre appareil pourrait imiter la page de la box. N'y saisis pas de mot de passe si tu n'es pas sûr d'être chez toi." = "This network is not marked as trusted: another device could imitate the router's page. Do not enter a password there unless you are sure you are at home.";
 "Ce réseau n'est pas marqué de confiance. Une analyse complète envoie un petit paquet à chaque adresse du réseau et interroge Bonjour : sur un Wi-Fi public, cela peut être perçu comme une démarche hostile." = "This network is not marked as trusted. A full scan sends a small packet to every address on the network and queries Bonjour: on public Wi-Fi, this can be seen as hostile.";
+"Celui choisi dans le Finder en cochant « Chiffrer la sauvegarde locale ». Il n'est pas enregistré ; la copie déchiffrée (il faut autant d'espace libre que la sauvegarde) est supprimée à la fin." = "The one chosen in the Finder when you selected “Encrypt local backup”. It is not stored; the decrypted copy (it needs as much free space as the backup) is deleted at the end.";
 "Ces alertes n'ont aucune action en commun : affine la sélection (par type ou gravité)." = "These alerts have no action in common: narrow the selection (by type or severity).";
 "Cette semaine" = "This week";
 "Changer" = "Change";
@@ -399,6 +404,7 @@
 "Chiffrer un dossier" = "Encrypt a Folder";
 "Chiffrer « %@ »" = "Encrypt “%@”";
 "Chiffrer…" = "Encrypt…";
+"chiffrée" = "encrypted";
 "Choisir des fichiers…" = "Choose files…";
 "Choisir le fichier clé" = "Choose the Key File";
 "Choisir…" = "Choose…";
@@ -769,6 +775,8 @@
 "Introuvable" = "Not found";
 "Introuvable : %@" = "Not found: %@";
 "Inventorier les appareils du réseau local" = "Inventory the devices on the local network";
+"iOS ne laisse aucune app inspecter l'iPhone lui-même : Parabellum analyse une sauvegarde faite sur ce Mac avec MVT (Amnesty International), à la recherche de traces de logiciels espions connus (Pegasus, Predator…). Les sauvegardes iCloud ne sont pas accessibles." = "iOS lets no app inspect the iPhone itself: Parabellum checks a backup made on this Mac with MVT (Amnesty International), looking for traces of known spyware (Pegasus, Predator…). iCloud backups cannot be reached.";
+"iPhone" = "iPhone";
 "IPv4 publique" = "Public IPv4";
 "IPv4 sans VPN" = "IPv4 without VPN";
 "IPv6" = "IPv6";
@@ -979,6 +987,7 @@
 "Mon propre mot de passe" = "My own password";
 "Mot de passe" = "Password";
 "Mot de passe (12 caractères minimum)" = "Password (12 characters minimum)";
+"Mot de passe de la sauvegarde" = "Backup password";
 "Mot de passe du coffre" = "Vault password";
 "mot de passe du coffre" = "vault password";
 "Mot de passe du coffre absent du trousseau : saisissez-le (ou la clé de récupération)." = "Vault password missing from the keychain: enter it (or the recovery key).";
@@ -993,6 +1002,7 @@
 "Mots de passe compromis (Pwned Passwords)" = "Compromised passwords (Pwned Passwords)";
 "Moyen et plus" = "Medium and above";
 "Moyenne" = "Medium";
+"MVT doit être installé une fois : dans le Terminal, « brew install pipx && pipx install mvt ». Les indicateurs viennent de la base de menaces signée de Parabellum ; rien n'est envoyé." = "MVT must be installed once: in Terminal, “brew install pipx && pipx install mvt”. The indicators come from Parabellum's signed threat database; nothing is sent.";
 "Mémoire (RSS)" = "Memory (RSS)";
 "N'importe quelle app ou page web peut ouvrir un lien parabellum://. " = "Any app or web page can open a parabellum:// link. ";
 "Ne continuez que si c'est vous qui l'avez lancé (raccourci, Raycast, Alfred…)." = "Only continue if you started it yourself (shortcut, Raycast, Alfred…).";
@@ -1064,6 +1074,7 @@
 "ouvrir le coffre" = "open the vault";
 "Ouvrir le dossier chiffré" = "Open the Encrypted Folder";
 "ouvrir le dossier chiffré « %@ »" = "open the encrypted folder “%@”";
+"Ouvrir le Finder" = "Open the Finder";
 "Ouvrir le formulaire" = "Open the form";
 "Ouvrir le Store" = "Open the Store";
 "Ouvrir le volet de Réglages Système correspondant" = "Open the matching System Settings pane";
@@ -1185,7 +1196,9 @@
 "Rapport indisponible" = "Report unavailable";
 "Rapport indisponible (le service est-il à jour ?)." = "Report unavailable (is the service up to date?).";
 "Recherche de ce qui peut être nettoyé…" = "Looking for what can be cleaned…";
+"Recherche des sauvegardes…" = "Looking for backups…";
 "Recherche des traces de logiciels espions (Pegasus, Predator, Graphite…) avec Zero Breach Toolkit, en lecture seule" = "Looks for traces of spyware (Pegasus, Predator, Graphite…) with Zero Breach Toolkit, read-only";
+"Recherche des traces de logiciels espions dans une sauvegarde d'iPhone faite sur ce Mac, avec MVT (Amnesty International)" = "Looks for spyware traces in an iPhone backup made on this Mac, with MVT (Amnesty International)";
 "Rechercher" = "Search";
 "Rechercher : courtier, e-mail, statut:attente…" = "Search: broker, e-mail, statut:attente…";
 "Recommencer l'apprentissage…" = "Restart learning…";
@@ -1289,6 +1302,8 @@
 "Sain" = "Clean";
 "Sans entitlement Endpoint Security, Parabellum ne peut pas bloquer avant l'exécution : il détecte, met en quarantaine et peut tuer le processus juste après son lancement (jamais sur un verdict ML seul ni pour un binaire Apple)." = "Without the Endpoint Security entitlement, Parabellum cannot block before execution: it detects, quarantines and can kill the process right after it starts (never on an ML verdict alone nor for an Apple binary).";
 "Sans réponse (CNIL)" = "No reply (CNIL)";
+"Sauvegarde" = "Backup";
+"Sauvegarde non chiffrée : MVT pourra vérifier moins de données (pas d'historique Safari complet, de trousseau ni de données de santé)." = "Unencrypted backup: MVT can check less data (no full Safari history, keychain or health data).";
 "Score %@" = "Score %@";
 "Script" = "Script";
 "Script periodic" = "Periodic script";

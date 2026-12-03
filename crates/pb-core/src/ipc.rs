@@ -209,6 +209,20 @@ pub enum Request {
     /// console user, read-only). Progress / end are pushed as `scan_progress` / `scan_finished` with
     /// origin `spyware`; matches become alerts. -> [`JobStarted`]
     SpywareScan,
+    /// iPhone backups of the console user on this Mac (Finder / `idevicebackup2`, in
+    /// `~/Library/Application Support/MobileSync/Backup`). -> `Vec<IphoneBackup>`
+    IphoneBackups,
+    /// Check one iPhone backup for spyware traces with MVT (Mobile Verification Toolkit, installed by the
+    /// user, run as the console user) and the indicator sets of the threat DB. An encrypted backup is
+    /// decrypted with `password` into a temporary folder deleted at the end; the password is kept in memory
+    /// only. Progress / end are pushed as `scan_progress` / `scan_finished` with origin `iphone`; matches
+    /// become alerts. -> [`JobStarted`]
+    IphoneCheck {
+        /// [`IphoneBackup::id`].
+        backup_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        password: Option<String>,
+    },
     /// Scan the whole Mac (see `config::FullScanConfig`): administrator approval, as progress shows every
     /// path, other users' and protected folders included. One full scan at a time (`busy` otherwise);
     /// it runs next to the other scans. -> [`JobStarted`]
@@ -519,6 +533,7 @@ impl Request {
                 | Request::PrivacyGetProfile { reveal: false }
                 | Request::PrivacyListBrokers
                 | Request::PrivacySummary
+                | Request::IphoneBackups
                 | Request::IntelScoreDomain { .. }
                 // ----- Travel mode -----
                 | Request::TravelStatus

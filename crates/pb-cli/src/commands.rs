@@ -553,6 +553,45 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
                 "Analyse anti-spyware",
             )
         }
+        Command::Iphone { action } => match action {
+            IphoneCmd::Backups => {
+                let l: Vec<IphoneBackup> = c.call(Request::IphoneBackups)?;
+                emit(cli, io, &l, |l| format::iphone_backups(l))?;
+            }
+            IphoneCmd::Check { backup, no_wait } => {
+                let l: Vec<IphoneBackup> = c.call(Request::IphoneBackups)?;
+                let b = match backup {
+                    Some(id) => l.iter().find(|b| &b.id == id).ok_or_else(|| {
+                        CliError::Usage(format!("aucune sauvegarde {id} (voir : parabellum iphone backups)"))
+                    })?,
+                    None => l.first().ok_or_else(|| {
+                        CliError::Usage(
+                            "aucune sauvegarde d'iPhone sur ce Mac : branche l'iPhone, puis Finder › iPhone › \
+                             « Sauvegarder toutes les données de l'iPhone sur ce Mac »"
+                                .into(),
+                        )
+                    })?,
+                };
+                let password = if b.encrypted {
+                    Some(crate::protect::read_password(
+                        "Mot de passe de la sauvegarde chiffrée : ",
+                    )?)
+                } else {
+                    None
+                };
+                return run_job(
+                    cli,
+                    io,
+                    &mut c,
+                    Request::IphoneCheck {
+                        backup_id: b.id.clone(),
+                        password,
+                    },
+                    *no_wait,
+                    "Analyse de l'iPhone",
+                );
+            }
+        },
         Command::Posture { refresh } => {
             let l: Vec<PostureCheck> = c.call(Request::Posture { refresh: *refresh })?;
             emit(cli, io, &l, |l| format::posture(l))?;

@@ -68,6 +68,7 @@ extension ScanOrigin {
         case .retroHunt: return String(localized: "Rétro-chasse")
         case .spyware: return String(localized: "Anti-spyware")
         case .fullScan: return String(localized: "Complète")
+        case .iphone: return String(localized: "iPhone")
         case .unknown: return String(localized: "Autre")
         }
     }

@@ -195,6 +195,7 @@ def build(args: argparse.Namespace, http: Fetcher | None = None) -> int:
         "yara_tarball",
         "yara_raw",
         "zbt_release",
+        "mvt_iocs",
         "privacy_brokers",
         "component_pin",
         "oui_list",

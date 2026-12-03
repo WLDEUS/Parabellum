@@ -28,6 +28,7 @@ pub mod devices;
 pub mod fullscan;
 pub mod guard;
 pub mod ipc;
+pub mod iphone;
 pub mod jobs;
 pub mod mailagent;
 pub mod own;
