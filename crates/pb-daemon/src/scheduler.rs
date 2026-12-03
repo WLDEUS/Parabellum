@@ -197,6 +197,31 @@ pub async fn daily_run(ctx: &Arc<Ctx>) {
     if let Err(e) = ctx.store.run(|s| s.prune(pb_core::now_ts())).await {
         tracing::warn!(error = %e, "store pruning failed");
     }
+    store_check(ctx).await;
+}
+
+/// Daily full integrity check of the state database (own read-only connection), `REINDEX` when needed;
+/// damage that needs a rebuild is flagged for the next start ([`crate::store::KV_REBUILD_PENDING`]).
+pub async fn store_check(ctx: &Arc<Ctx>) {
+    let health = match ctx.store.run(|s| s.daily_check()).await {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!(error = %e, "state database check failed");
+            return;
+        }
+    };
+    if let crate::store::StoreHealth::Damaged { .. } = health {
+        let _ = ctx
+            .store
+            .run(|s| {
+                s.kv_set(
+                    crate::store::KV_REBUILD_PENDING,
+                    &pb_core::now_ts().to_string(),
+                )
+            })
+            .await;
+    }
+    crate::daemon::report_store_health(ctx, &health).await;
 }
 
 /// Reload the engine from the current DB (after an update / ML toggle). Returns false on failure.

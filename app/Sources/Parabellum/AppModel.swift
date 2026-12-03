@@ -141,6 +141,9 @@ final class AppModel {
     private(set) var alerts: [SecurityAlert] = []
     var includeResolvedAlerts = false
     var selectedAlertId: Int64?
+    /// Why the last alert list load failed (nil once one succeeds). A failed load used to leave the list
+    /// empty without a word while the counters (`status.openAlerts`) kept counting.
+    private(set) var alertsLoadError: String?
     /// More (older) alerts than the pages loaded so far.
     private(set) var alertsHaveMore = false
     private(set) var loadingMoreAlerts = false
@@ -737,7 +740,16 @@ final class AppModel {
         // A refresh keeps what was already paged in (up to 1 000) instead of collapsing the list.
         let size = min(max(Self.alertPageSize, alerts.count), 1_000)
         let request = Request.listAlerts(limit: size, includeResolved: includeResolvedAlerts)
-        await fetch("alerts", request, as: [SecurityAlert].self) { list in
+        var failure: Error?
+        let ok = await fetch("alerts", quiet: true, {
+            do {
+                return try await self.call(request, as: [SecurityAlert].self)
+            } catch {
+                failure = error
+                throw error
+            }
+        }) { list in
+            self.alertsLoadError = nil
             for alert in list {
                 self.notifiedAlertIds.insert(alert.id)
             }
@@ -745,6 +757,9 @@ final class AppModel {
             if self.alerts != list {
                 self.alerts = list
             }
+        }
+        if !ok, let failure, let described = describe(failure) {
+            alertsLoadError = described.message
         }
     }
 

@@ -3,7 +3,7 @@
 use crate::backends::{Backends, MonitorContext};
 use crate::ctx::Ctx;
 use crate::ipc::AccessPolicy;
-use crate::store::Store;
+use crate::store::{Store, StoreHealth};
 use crate::{actions, baseline, ipc, jobs, realtime, router, scheduler, setup, status};
 use pb_core::events::MonitorEvent;
 use pb_core::model::*;
@@ -55,7 +55,7 @@ pub async fn start(opts: DaemonOptions) -> anyhow::Result<Daemon> {
     // The caller holds the instance lock (main acquires it first).
     setup::wipe_tmp(&opts.paths)?;
     let loaded = setup::load_config(&opts.paths);
-    let store = Store::open(&opts.paths.state_db())?;
+    let (store, store_health) = Store::open_checked(&opts.paths.state_db())?;
     let now = pb_core::now_ts();
     let interrupted = store.fail_interrupted_jobs(now)?;
     if interrupted > 0 {
@@ -104,6 +104,7 @@ pub async fn start(opts: DaemonOptions) -> anyhow::Result<Daemon> {
         router::schedule_resume_notice(ctx.clone(), until);
     }
     report_previous_crash(&ctx).await;
+    report_store_health(&ctx, &store_health).await;
     if let Some(err) = loaded.fallback_error {
         let a = actions::alert(
             AlertKind::System,
@@ -362,6 +363,85 @@ fn panic_message(e: tokio::task::JoinError) -> String {
 }
 
 /// Called at start-up: alert about a self-restart recorded by the previous run.
+/// Alert for a damaged state database found by [`Store::open_checked`] or the daily check (nothing when
+/// healthy). Raised after the repair, so it lands in the repaired database.
+pub(crate) async fn report_store_health(ctx: &Arc<Ctx>, health: &StoreHealth) {
+    let Some(a) = store_health_alert(health) else {
+        return;
+    };
+    // The daily check finds the same damage every day until the next start: one alert is enough.
+    let pending = ctx
+        .store
+        .run(|s| s.open_alerts_by(crate::store::AlertKey::Title(KEY_STORE_HEALTH)))
+        .await
+        .unwrap_or_default();
+    if pending
+        .iter()
+        .any(|p| p.title == a.title && p.status == AlertStatus::Open)
+    {
+        return;
+    }
+    actions::raise_alert(ctx, a, Some(KEY_STORE_HEALTH.into())).await;
+}
+
+/// Dedupe key (`detection` column) of the database-health alerts.
+pub const KEY_STORE_HEALTH: &str = "own:store-health";
+
+pub(crate) fn store_health_alert(health: &StoreHealth) -> Option<Alert> {
+    let detail = |p: &[String]| {
+        let mut v: Vec<&str> = p.iter().map(String::as_str).take(3).collect();
+        if p.len() > 3 {
+            v.push("…");
+        }
+        v.join(" ; ")
+    };
+    let (severity, title, message) = match health {
+        StoreHealth::Ok => return None,
+        StoreHealth::Reindexed { problems } => (
+            Severity::Medium,
+            "Base locale réparée",
+            format!(
+                "La base locale de Parabellum (alertes, historique) avait des index endommagés ({}). \
+                 Ils ont été reconstruits automatiquement, aucune donnée perdue.",
+                detail(problems)
+            ),
+        ),
+        StoreHealth::Rebuilt {
+            problems,
+            aside,
+            salvaged,
+            lost_tables,
+        } => (
+            Severity::High,
+            "Base locale endommagée, reconstruite",
+            format!(
+                "La base locale de Parabellum était endommagée ({}). Elle a été reconstruite : {} ligne(s) \
+                 récupérée(s){}. L'ancienne est gardée dans {} pour analyse. Si cela se reproduit, vérifie \
+                 le disque (Utilitaire de disque › S.O.S.).",
+                detail(problems),
+                salvaged,
+                if lost_tables.is_empty() {
+                    String::new()
+                } else {
+                    format!(", pertes possibles dans : {}", lost_tables.join(", "))
+                },
+                aside.display()
+            ),
+        ),
+        StoreHealth::Damaged { problems } => (
+            Severity::High,
+            "Base locale endommagée",
+            format!(
+                "La base locale de Parabellum est endommagée ({}) et n'a pas pu être réparée en place : \
+                 certaines listes (alertes…) peuvent ne plus s'afficher. Elle sera reconstruite au prochain \
+                 démarrage du service, par exemple au prochain redémarrage du Mac.",
+                detail(problems)
+            ),
+        ),
+    };
+    Some(actions::alert(AlertKind::System, severity, title, message))
+}
+
 pub(crate) async fn report_previous_crash(ctx: &Arc<Ctx>) {
     let Ok(Some(note)) = ctx.store.run(|s| s.kv_get(KV_CRASH_NOTE)).await else {
         return;

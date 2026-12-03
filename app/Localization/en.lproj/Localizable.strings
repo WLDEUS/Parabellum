@@ -1421,6 +1421,7 @@
 "Tout cocher / décocher" = "Check / uncheck all";
 "Tout désélectionner" = "Deselect all";
 "Tout est traité. « Toutes » affiche aussi les alertes vues et résolues." = "All handled. “All” also shows seen and resolved alerts.";
+"Impossible de charger les alertes" = "Could not load the alerts";
 "Tout le disque de démarrage sauf le volume système scellé d'Apple ; les fichiers iCloud non téléchargés sont ignorés plutôt que rapatriés. L'analyse automatique tourne en basse priorité et continue quand tu reprends le Mac. Une analyse automatique annulée n'est pas relancée avant le lendemain ; une analyse complète manuelle repousse la suivante." = "The whole startup disk except Apple's sealed system volume; iCloud files that are not downloaded are skipped rather than fetched. The automatic scan runs at low priority and keeps going when you come back to the Mac. A cancelled automatic scan is not restarted before the next day; a manual full scan postpones the next one.";
 "Tout le disque de démarrage, sauf le volume système scellé d'Apple. Compte en général plusieurs heures ; tu peux continuer à utiliser le Mac et annuler à tout moment. Le mot de passe administrateur est demandé, car la progression montre les chemins de tous les dossiers." = "The whole startup disk, except Apple's sealed system volume. It usually takes several hours; you can keep using the Mac and cancel at any time. Your administrator password is required, as the progress shows the paths of every folder.";
 "Tout mettre à jour" = "Update all";
