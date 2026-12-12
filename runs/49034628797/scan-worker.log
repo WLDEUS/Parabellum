@@ -1,0 +1,85 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:82:1
+   |
+82 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:79:1
+   |
+79 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:80:1
+   |
+80 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:49:1
+   |
+49 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling pb-monitor v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-monitor)
+   Compiling pb-daemon v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-daemon)
+    Finished `release` profile [optimized] target(s) in 7m 27s
+     Running tests/scan_worker.rs (target/aarch64-apple-darwin/release/build/pb-daemon/5e84af86153aeeb1/out/scan_worker-5e84af86153aeeb1)
+
+running 2 tests
+test worker_scans_files_trees_and_containers ... ok
+test sink_stop_cancels_the_tree_scan ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/scan_worker_sandbox.rs (target/aarch64-apple-darwin/release/build/pb-daemon/a7c140ab7e8ee910/out/scan_worker_sandbox-a7c140ab7e8ee910)
+
+running 1 test
+test sandboxed_worker_unpacks_dmg_and_zip has been running for over 60 seconds
+test sandboxed_worker_unpacks_dmg_and_zip ... FAILED
+
+failures:
+
+---- sandboxed_worker_unpacks_dmg_and_zip stdout ----
+[2m2026-12-12T22:47:44.836291Z[0m [32m INFO[0m [2mscan_worker[0m[2m:[0m  WARN pb_engine: no threat-DB bundle installed: built-in rules only path=/var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/T/.tmpH1vJJu/db/current
+[2m2026-12-12T22:47:44.851452Z[0m [32m INFO[0m [2mscan_worker[0m[2m:[0m  INFO pb_engine::yara: YARA rules compiled rules=4 files=0 rejected=0
+[2m2026-12-12T22:47:44.851487Z[0m [32m INFO[0m [2mscan_worker[0m[2m:[0m  WARN pb_engine: ML indicator patterns not loaded: classifiers disabled error=i/o error: No such file or directory (os error 2)
+[2m2026-12-12T22:47:44.851494Z[0m [32m INFO[0m [2mscan_worker[0m[2m:[0m  INFO pb_engine: clamscan not found: ClamAV disabled
+[2m2026-12-12T22:47:44.851566Z[0m [32m INFO[0m [2mscan_worker[0m[2m:[0m  INFO pb_engine: engine loaded db=None malware_hashes=0 allow_hashes=0 yara_rules=4 ml=None ml_script=None clamav=None
+[2m2026-12-12T22:47:44.871891Z[0m [33m WARN[0m [2mpb_daemon::scanworker::client[0m[2m:[0m engine (worker) [3mwarning[0m[2m=[0mno threat database installed (built-in rules only)
+[2m2026-12-12T22:47:44.871919Z[0m [33m WARN[0m [2mpb_daemon::scanworker::client[0m[2m:[0m engine (worker) [3mwarning[0m[2m=[0mtables ML indisponibles : classifieurs désactivés (i/o error: No such file or directory (os error 2))
+[2m2026-12-12T22:47:44.871922Z[0m [32m INFO[0m [2mpb_daemon::scanworker::client[0m[2m:[0m scan worker ready [3muid[0m[2m=[0m501 [3msandboxed[0m[2m=[0mtrue [3mdb[0m[2m=[0mNone
+
+thread 'sandboxed_worker_unpacks_dmg_and_zip' (55176) panicked at crates/pb-daemon/tests/scan_worker_sandbox.rs:33:19:
+dmg scan: no answer after 420 s (see the scan_worker log lines above)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    sandboxed_worker_unpacks_dmg_and_zip
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 424.42s
+
+error: test failed, to rerun pass `-p pb-daemon --test scan_worker_sandbox`
