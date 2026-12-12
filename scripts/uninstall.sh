@@ -151,6 +151,9 @@ fi
 /bin/launchctl bootout "system/$DAEMON_LABEL" 2>/dev/null || true
 # Helpers the daemon started from its components/ dir (dnscrypt-proxy…), if any survived.
 /usr/bin/pkill -f "^$ROOT/components/" 2>/dev/null || true
+# The on-demand clamd and the unprivileged scan worker, if a killed daemon left them behind.
+/usr/bin/pkill -f "clamd --config-file=/private/var/run/parabellum-clamd/" 2>/dev/null || true
+/usr/bin/pkill -f "^$ROOT/bin/parabellumd --scan-worker" 2>/dev/null || true
 
 # 2b. Travel mode, per-user part (applied by the app as the user, which is stopped now): AirDrop goes back
 #     to its value from before travel mode if it still has the one travel mode set. Bluetooth can only be
@@ -239,6 +242,11 @@ remove() {
 remove "$DAEMON_PLIST"
 remove "$AGENT_PLIST"
 remove "$APP"
+# clamd's socket, config and database links (outside our tree so the scan worker can reach it).
+remove "/private/var/run/parabellum-clamd"
+for d in /private/tmp/parabellum-scan-*; do
+    [[ -d "$d" && ! -L "$d" ]] && remove "$d"
+done
 if [[ -L "$CLI_LINK" ]]; then
     case "$(/usr/bin/readlink "$CLI_LINK")" in
         "$ROOT"/*) remove "$CLI_LINK" ;;

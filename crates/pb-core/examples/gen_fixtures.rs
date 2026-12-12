@@ -1334,6 +1334,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         Request::GetDns,
         Request::SetDns { enabled: true },
+        Request::DnsPause { minutes: 10 },
         Request::AdblockStatus,
         Request::GetConfig,
         Request::SetConfig {

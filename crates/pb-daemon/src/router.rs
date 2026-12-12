@@ -397,7 +397,10 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             json(&AdblockStatus {
                 chrome_ublock: chrome,
                 safari_ublock: safari,
-                dns: ctx.backends.dns.status(&cfg).await,
+                dns: DnsStatus {
+                    paused_until: ctx.dns_paused(),
+                    ..ctx.backends.dns.status(&cfg).await
+                },
                 chrome_store_url: CHROME_UBOL_URL.into(),
                 safari_store_url: SAFARI_UBOL_URL.into(),
             })

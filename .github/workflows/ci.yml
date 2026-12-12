@@ -162,6 +162,12 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: cargo build --locked --release --target aarch64-apple-darwin -p pb-daemon -p pb-cli 2>&1 | tee ci-logs/cargo-build.log
+      # The unprivileged scan worker for real on macOS: Seatbelt profile accepted, zip / DMG unpacked and
+      # codesign run inside it (the Linux job cannot check the profile).
+      - name: Scan worker in its Seatbelt profile
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: cargo test --locked --release --target aarch64-apple-darwin -p pb-daemon --test scan_worker_sandbox --test scan_worker 2>&1 | tee ci-logs/scan-worker.log
       - name: swift build
         working-directory: app
         run: swift build -c release --arch arm64 2>&1 | tee ../ci-logs/swift-build.log
