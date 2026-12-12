@@ -128,6 +128,7 @@ pub(crate) fn watch_targets(cfg: &Config, home: Option<&Path>) -> Vec<PathBuf> {
 struct Filter {
     excludes: Vec<PathBuf>,
     own_root: PathBuf,
+    skip_dirs: Vec<String>,
 }
 
 impl Filter {
@@ -135,6 +136,7 @@ impl Filter {
         if path.starts_with(&self.own_root)
             || under_any(path, &self.excludes)
             || is_ignored_artefact(path)
+            || crate::util::has_skipped_component(path, &self.skip_dirs)
         {
             return false;
         }
@@ -222,6 +224,7 @@ impl FileWatcher {
         let mut filter = Filter {
             excludes: Vec::new(),
             own_root: ctx.paths.root.clone(),
+            skip_dirs: Vec::new(),
         };
         let mut housekeeping =
             tokio::time::interval_at(tokio::time::Instant::now() + HOUSEKEEPING, HOUSEKEEPING);
@@ -235,6 +238,7 @@ impl FileWatcher {
                 let cfg = ctx.config.borrow_and_update().clone();
                 let home = user.as_ref().map(|u| u.home.clone());
                 filter.excludes = expand_paths(&cfg.scan.exclude_paths, home.as_deref());
+                filter.skip_dirs = cfg.scan.watch_skip_dirs.clone();
                 if !(cfg.realtime.enabled && cfg.realtime.fsevents) {
                     if active.take().is_some() || current_targets.is_empty() {
                         send_health(

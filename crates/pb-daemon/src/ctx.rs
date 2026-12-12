@@ -60,6 +60,9 @@ pub struct Ctx {
     pub shutdown: watch::Sender<bool>,
     /// Wakes the status task (recompute + push if changed).
     pub status_dirty: Notify,
+    /// DNS blocking paused until this Unix time (`dns_pause`), without touching the saved configuration:
+    /// the DNS supervisor sees `dns.enabled = false` meanwhile.
+    pub dns_paused_until: watch::Sender<Option<i64>>,
     /// A DB/components/app update is running.
     pub update_running: AtomicBool,
     /// Files restored by the user without allowing them: `path -> (sha256, ts)`; real-time skips them.
@@ -67,6 +70,8 @@ pub struct Ctx {
     /// Hashes restored by the user in the last minute (the destination may differ from the original path).
     pub restored_hashes: Mutex<HashMap<String, std::time::Instant>>,
     pub realtime_slots: Arc<Semaphore>,
+    /// Extra real-time slot reserved for files carrying `com.apple.quarantine` (downloads).
+    pub download_slot: Arc<Semaphore>,
     /// Behaviour guard state (correlation, decoys, suspended processes).
     pub guard: crate::guard::GuardState,
     /// VPN / kill switch / network guard (set at startup; `None` in tests that do not start it).
@@ -117,6 +122,8 @@ impl Ctx {
             restored: Mutex::new(HashMap::new()),
             restored_hashes: Mutex::new(HashMap::new()),
             realtime_slots: Arc::new(Semaphore::new(REALTIME_SLOTS)),
+            download_slot: Arc::new(Semaphore::new(1)),
+            dns_paused_until: watch::channel(None).0,
             guard: crate::guard::GuardState::default(),
             vpn: std::sync::OnceLock::new(),
             privacy: std::sync::OnceLock::new(),
@@ -135,6 +142,58 @@ impl Ctx {
     /// Receiver notified on every configuration change (monitors, DNS supervisor).
     pub fn config_rx(&self) -> watch::Receiver<Arc<Config>> {
         self.config_tx.subscribe()
+    }
+
+    /// DNS blocking currently paused.
+    pub fn dns_paused(&self) -> Option<i64> {
+        let now = pb_core::now_ts();
+        (*self.dns_paused_until.borrow()).filter(|t| *t > now)
+    }
+
+    /// The configuration the DNS supervisor follows: the saved one, with `dns.enabled = false` while
+    /// DNS blocking is paused. Updated on every config change and pause change.
+    pub fn dns_config_rx(self: &Arc<Self>) -> watch::Receiver<Arc<Config>> {
+        let effective = |ctx: &Ctx| -> Arc<Config> {
+            let c = ctx.config();
+            if ctx.dns_paused().is_some() && c.dns.enabled {
+                let mut c2 = (*c).clone();
+                c2.dns.enabled = false;
+                Arc::new(c2)
+            } else {
+                c
+            }
+        };
+        let (tx, rx) = watch::channel(effective(self));
+        let ctx = self.clone();
+        tokio::spawn(async move {
+            let mut cfg = ctx.config_rx();
+            let mut pause = ctx.dns_paused_until.subscribe();
+            let mut stop = ctx.shutdown_rx();
+            loop {
+                let next_end = ctx.dns_paused();
+                let wait_end = async {
+                    match next_end {
+                        Some(t) => {
+                            let secs = (t - pb_core::now_ts()).max(0) as u64;
+                            tokio::time::sleep(std::time::Duration::from_secs(secs)).await
+                        }
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    r = cfg.changed() => if r.is_err() { break },
+                    r = pause.changed() => if r.is_err() { break },
+                    _ = wait_end => {
+                        ctx.dns_paused_until.send_replace(None);
+                        tracing::info!("DNS blocking pause over");
+                        ctx.status_dirty.notify_one();
+                    }
+                    _ = stop.changed() => if *stop.borrow() { break },
+                }
+                tx.send_replace(effective(&ctx));
+            }
+        });
+        rx
     }
 
     /// Publish a new configuration (already validated and saved).

@@ -3,7 +3,8 @@
 //! The engine does not implement detection logic itself; it orchestrates:
 //! * the threat-DB **hash sets** (memory-mapped, binary search) and the local allowlist,
 //! * **YARA-X** (built-in rules + bundle rules, compiled once and cached),
-//! * **ClamAV** (`clamscan`, batched, on-demand only — no resident `clamd`),
+//! * **ClamAV**: a `clamd` the daemon starts on demand and unloads when idle ([`clamd`], streamed with
+//!   `INSTREAM`), else `clamscan` in batches,
 //! * the **ML** classifiers (`pb-ml`, suspicious-only): Mach-O and scripts (shell, AppleScript,
 //!   JXA, Python, JavaScript, Perl), each optional in the bundle,
 //! * **containers**: ZIP / tar / gzip in memory with zip-bomb limits; DMG (`hdiutil`, read-only
@@ -22,6 +23,8 @@
 pub mod filetype;
 pub mod quarantine;
 pub mod scoring;
+
+pub mod clamd;
 
 mod cache;
 mod clamav;
@@ -118,6 +121,8 @@ pub struct ScanOptions {
     pub skip_dataless: bool,
     /// `scan_paths`: analysis threads (1: walk and analyse on the calling thread). See [`walk`].
     pub workers: usize,
+    /// ClamAV through this `clamd` socket (files streamed one by one) instead of `clamscan` batches.
+    pub clamd_socket: Option<PathBuf>,
 }
 
 /// `SF_DATALESS` (`sys/stat.h`): the content lives in the cloud and is fetched when the file is read.
@@ -166,6 +171,7 @@ impl ScanOptions {
             allowed_devices: Vec::new(),
             skip_dataless: false,
             workers: 1,
+            clamd_socket: None,
         }
     }
 
@@ -298,6 +304,9 @@ pub struct Engine {
     scan_cache: Mutex<TwoGenCache<CacheKey, ScanReport>>,
     /// Everything a verdict depends on besides the content and the options (hex SHA-256).
     content_fp: String,
+    /// Where DMGs are mounted (default: the daemon's private `tmp/`; the unprivileged scan worker uses
+    /// its own folder).
+    work_dir: Option<PathBuf>,
     verdicts: RwLock<Option<Arc<dyn VerdictStore>>>,
 }
 
@@ -767,6 +776,7 @@ impl Engine {
             sign_cache: Mutex::new(TwoGenCache::new(SIGN_CACHE_CAPACITY)),
             scan_cache: Mutex::new(TwoGenCache::new(SCAN_CACHE_CAPACITY)),
             content_fp: String::new(),
+            work_dir: None,
             verdicts: RwLock::new(None),
         };
         let mut engine = engine;
@@ -778,6 +788,19 @@ impl Engine {
             ml = ?s.ml_model_version, ml_script = ?self_script_version(&engine), clamav = ?s.clamav_version, "engine loaded"
         );
         Ok(engine)
+    }
+
+    /// Mount DMGs under `dir` instead of the daemon's `tmp/` (a worker that dropped its privileges
+    /// cannot write there).
+    pub fn set_work_dir(&mut self, dir: PathBuf) {
+        self.work_dir = Some(dir);
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn work_dir(&self) -> PathBuf {
+        self.work_dir
+            .clone()
+            .unwrap_or_else(|| self.paths.tmp_dir())
     }
 
     /// What is loaded.
@@ -1223,6 +1246,35 @@ impl Engine {
     }
 
     /// Runs clamscan on `files` (same order as `batch`) and merges hits into the analyses.
+    /// ClamAV can run for this scan: `clamd` socket given, or `clamscan` installed.
+    fn clamav_usable(&self, opts: &ScanOptions) -> bool {
+        opts.clamd_socket.is_some() || self.clamav.is_some()
+    }
+
+    /// Streams each file to clamd. A file clamd cannot take fails the whole batch (same contract as a
+    /// failed `clamscan` run: the files keep their other verdicts, with a note, and are not cached).
+    fn clamd_batch(
+        sock: &Path,
+        files: &[PathBuf],
+        opts: &ScanOptions,
+        cancel: &AtomicBool,
+    ) -> Result<std::collections::HashMap<PathBuf, Vec<String>>, String> {
+        let mut hits = std::collections::HashMap::new();
+        for p in files {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
+            match clamd::scan_file(sock, p, opts.max_file_size.max(1), cancel) {
+                Ok((clamd::ClamdVerdict::Found(sig), _)) => {
+                    hits.insert(p.clone(), vec![sig]);
+                }
+                Ok((clamd::ClamdVerdict::Clean, _)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(hits)
+    }
+
     fn clamav_merge(
         &self,
         batch: &mut [Analysis],
@@ -1230,11 +1282,17 @@ impl Engine {
         opts: &ScanOptions,
         cancel: &AtomicBool,
     ) {
-        let Some(clam) = &self.clamav else { return };
         if cancel.load(Ordering::Relaxed) || files.is_empty() {
             return;
         }
-        match clam.scan_batch(files, &Self::clam_limits(opts), cancel) {
+        let result = if let Some(sock) = &opts.clamd_socket {
+            Self::clamd_batch(sock, files, opts, cancel)
+        } else if let Some(clam) = &self.clamav {
+            clam.scan_batch(files, &Self::clam_limits(opts), cancel)
+        } else {
+            return;
+        };
+        match result {
             Ok(hits) => {
                 for (a, p) in batch.iter_mut().zip(files) {
                     a.clamav_pending = false;
@@ -1477,7 +1535,7 @@ impl Engine {
         self.analyze_content(ctx, &mut a, &data, &info, depth, budget, sink);
         if depth == 0
             && ctx.opts.use_clamav
-            && self.clamav.is_some()
+            && self.clamav_usable(ctx.opts)
             && !a.allowlisted
             && !hash_only
             && clamav::path_is_batchable(path)
@@ -1486,7 +1544,11 @@ impl Engine {
             a.clamav_path = Some(path.to_path_buf());
             a.clamav_pending = true;
             a.clamav_identity = Some(file_identity(&meta));
-        } else if ctx.opts.use_clamav && self.clamav.is_some() && !a.allowlisted && !hash_only {
+        } else if ctx.opts.use_clamav
+            && self.clamav_usable(ctx.opts)
+            && !a.allowlisted
+            && !hash_only
+        {
             // ClamAV wanted but skipped for this path (unbatchable name): a clean verdict here would let
             // a copy under a normal name skip ClamAV too.
             a.persist_key = None;

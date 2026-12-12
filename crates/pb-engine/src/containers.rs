@@ -620,7 +620,7 @@ impl Engine {
             }
         }
 
-        let mount_root = self.paths.tmp_dir();
+        let mount_root = self.work_dir();
         let mut cmd = Command::new(HDIUTIL);
         cmd.args([
             "attach",

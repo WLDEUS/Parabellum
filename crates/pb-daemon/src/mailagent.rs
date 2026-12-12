@@ -346,6 +346,14 @@ impl LazyOllama {
 
     async fn start(&self) -> Result<Server, String> {
         let slot = model_slot().lock_owned().await;
+        // ClamAV's database and the model never sit in RAM together: clamd is unloaded first, and the
+        // model waits if a scan is using it right now.
+        if !tokio::task::spawn_blocking(crate::clamd::release_for_ollama)
+            .await
+            .unwrap_or(true)
+        {
+            return Err("analyse ClamAV en cours : modèle local reporté".into());
+        }
         let paths = &self.ctx.paths;
         if pb_updater::read_ollama_pin(paths).is_none() {
             refresh_db_for_pin(&self.ctx).await;

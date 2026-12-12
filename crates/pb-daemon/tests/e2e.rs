@@ -25,6 +25,8 @@ async fn daemon(root: &Path, skip_baselines: bool) -> Daemon {
 async fn daemon_with(root: &Path, skip_baselines: bool, access: Option<AccessPolicy>) -> Daemon {
     let paths = Paths::with_root(root);
     pb_daemon::setup::prepare_dirs(&paths, false).unwrap();
+    // Scans go through the real unprivileged worker (`parabellumd --scan-worker`).
+    pb_daemon::scanworker::client::set_worker_exe(env!("CARGO_BIN_EXE_parabellumd"));
     // Detection signatures ship as runtime data files (installed by the pkg); install them here so
     // the engine has its built-in YARA rules and ML indicator tables.
     let sig = paths.signatures_dir();
@@ -720,6 +722,13 @@ async fn disguised_script_is_caught_when_executed() {
     let d = daemon(root.path(), true).await;
     let tx = d.monitor_sender();
     let ctx = d.ctx().clone();
+    // In a temp folder, real-time events only scan risky types (an inert `.json` is not) unless the
+    // folder is watched explicitly.
+    let mut cfg = (*ctx.config()).clone();
+    cfg.scan
+        .watch_paths
+        .push(data.path().to_string_lossy().into_owned());
+    ctx.publish_config(cfg);
     let payload = data.path().join("settings.json");
     std::fs::write(&payload, EICAR).unwrap();
     let path = payload.to_string_lossy().into_owned();

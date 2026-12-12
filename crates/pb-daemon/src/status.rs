@@ -96,6 +96,97 @@ pub fn issues(cfg: &Config, i: &IssueInputs, now: i64) -> Vec<String> {
     v.into_iter().map(String::from).collect()
 }
 
+/// Inputs of [`update_sources`]: last success / error per source, first run time.
+#[derive(Debug, Clone, Default)]
+pub struct SourceInputs {
+    pub db_success: Option<i64>,
+    pub db_error: Option<String>,
+    pub clamav: (Option<i64>, Option<String>),
+    pub dns_lists: (Option<i64>, Option<String>),
+    pub components: (Option<i64>, Option<String>),
+    pub first_run: Option<i64>,
+}
+
+/// Freshness of each update source (macguard: "reports last success per source; warns after 3 days").
+/// A source that never succeeded counts from the first run, so a fresh install is not "late".
+pub fn update_sources(cfg: &Config, i: &SourceInputs, now: i64) -> Vec<UpdateSourceStatus> {
+    let make =
+        |source: &str, label: &str, enabled: bool, (ok, err): (Option<i64>, Option<String>)| {
+            let reference = ok.or(i.first_run).unwrap_or(now);
+            UpdateSourceStatus {
+                source: source.into(),
+                label: label.into(),
+                enabled,
+                last_success: ok,
+                last_error: err,
+                stale: enabled && now - reference > UPDATE_STALE_SECS,
+            }
+        };
+    vec![
+        make(
+            "db",
+            "Base de menaces",
+            true,
+            (i.db_success, i.db_error.clone()),
+        ),
+        make(
+            crate::scheduler::SRC_CLAMAV,
+            "Signatures ClamAV",
+            cfg.updates.freshclam,
+            i.clamav.clone(),
+        ),
+        make(
+            crate::scheduler::SRC_DNS_LISTS,
+            "Listes DNS (pubs, traqueurs, malwares)",
+            cfg.dns.enabled,
+            i.dns_lists.clone(),
+        ),
+        make(
+            crate::scheduler::SRC_COMPONENTS,
+            "Composants open source",
+            cfg.updates.auto_update_components,
+            i.components.clone(),
+        ),
+    ]
+}
+
+/// Non-degrading warnings (orange icon): late sources other than the DB (the DB is an issue), scans
+/// running inside the daemon, clamd failing.
+pub fn warnings(
+    sources: &[UpdateSourceStatus],
+    isolation: &str,
+    isolation_requested: &str,
+    clamd: &str,
+) -> Vec<String> {
+    let mut v: Vec<String> = sources
+        .iter()
+        .filter(|s| s.stale && s.source != "db")
+        .map(|s| {
+            format!(
+                "{} : pas de mise à jour réussie depuis plus de 3 jours",
+                s.label
+            )
+        })
+        .collect();
+    if isolation == pb_core::config::ISOLATION_OFF
+        && isolation_requested != pb_core::config::ISOLATION_OFF
+    {
+        v.push(
+            "Analyse isolée indisponible : les fichiers sont analysés par le daemon root".into(),
+        );
+    } else if isolation == pb_core::config::ISOLATION_USER
+        && isolation_requested == pb_core::config::ISOLATION_SANDBOX
+    {
+        v.push(
+            "Bac à sable de l'analyse refusé par macOS : analyse non privilégiée seulement".into(),
+        );
+    }
+    if clamd == "failed" {
+        v.push("clamd ne démarre pas : ClamAV passe par clamscan (plus lent)".into());
+    }
+    v
+}
+
 /// DB status: engine counters + updater bookkeeping.
 pub fn merged_db_status(ctx: &Ctx) -> DbStatus {
     let mut db = ctx.engine().db_status();
@@ -126,6 +217,44 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
     let db = merged_db_status(ctx);
     let engine = ctx.engine();
     let open_alerts = ctx.store.run(|s| s.count_open_alerts()).await.unwrap_or(0);
+    let open_threats = ctx.store.run(|s| s.count_open_threats()).await.unwrap_or(0);
+    let src_inputs = {
+        let db_error = ctx.state().last_update_error.clone();
+        ctx.store
+            .run(move |s| {
+                use crate::scheduler::*;
+                let src = |name: &str| -> crate::store::Result<(Option<i64>, Option<String>)> {
+                    Ok((
+                        s.kv_get_i64(&format!("{KV_SRC_SUCCESS_PREFIX}{name}"))?,
+                        s.kv_get(&format!("{KV_SRC_ERROR_PREFIX}{name}"))?,
+                    ))
+                };
+                Ok(SourceInputs {
+                    db_success: s.kv_get_i64(KV_LAST_DB_SUCCESS)?,
+                    db_error,
+                    clamav: src(SRC_CLAMAV)?,
+                    dns_lists: src(SRC_DNS_LISTS)?,
+                    components: src(SRC_COMPONENTS)?,
+                    first_run: s.kv_get_i64(KV_FIRST_RUN)?,
+                })
+            })
+            .await
+            .unwrap_or_default()
+    };
+    let update_sources = update_sources(&cfg, &src_inputs, now);
+    let iso = crate::scanworker::client::isolation_status();
+    let scan_isolation = if cfg.scan.isolation == pb_core::config::ISOLATION_OFF {
+        pb_core::config::ISOLATION_OFF.to_string()
+    } else {
+        iso.mode.clone()
+    };
+    let clamd_state = crate::clamd::status(&cfg).state;
+    let warnings = warnings(
+        &update_sources,
+        &scan_isolation,
+        &cfg.scan.isolation,
+        &clamd_state,
+    );
     let last_scan = ctx
         .store
         .run(|s| s.last_scan_finished())
@@ -152,7 +281,10 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
             ) || (c.required && c.state == ComponentState::NotInstalled)
         })
         .count();
-    let dns_running = if cfg.dns.enabled {
+    let dns_running = if ctx.dns_paused().is_some() {
+        // Paused on purpose: not a failure.
+        true
+    } else if cfg.dns.enabled {
         ctx.backends.dns.status(&cfg).await.running
     } else {
         false
@@ -208,6 +340,12 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
         rss_bytes: crate::system::rss_bytes(),
         // ----- Travel mode -----
         travel_active: ctx.travel.is_active(),
+        warnings,
+        open_threats,
+        update_sources,
+        scan_isolation,
+        isolation_message: iso.message,
+        clamd_state,
     }
 }
 
@@ -261,6 +399,42 @@ pub async fn run(ctx: Arc<Ctx>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_sources_go_late_after_three_days() {
+        let cfg = Config::default();
+        let now = 10 * 86_400;
+        let i = SourceInputs {
+            db_success: Some(now - 3600),
+            clamav: (Some(now - 4 * 86_400), Some("refused".into())),
+            dns_lists: (None, None),
+            components: (None, None),
+            first_run: Some(now - 86_400),
+            ..Default::default()
+        };
+        let v = update_sources(&cfg, &i, now);
+        let get = |n: &str| v.iter().find(|s| s.source == n).unwrap().clone();
+        assert!(!get("db").stale);
+        assert!(get("clamav").stale);
+        assert_eq!(get("clamav").last_error.as_deref(), Some("refused"));
+        // Never succeeded but installed yesterday: not late yet.
+        assert!(!get("dns_lists").stale);
+        let w = warnings(&v, "sandbox", "sandbox", "stopped");
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].starts_with("Signatures ClamAV"));
+        // Old install, never succeeded: late. Disabled sources never are.
+        let mut cfg2 = cfg.clone();
+        cfg2.updates.auto_update_components = false;
+        let old = SourceInputs {
+            first_run: Some(0),
+            ..i
+        };
+        let v = update_sources(&cfg2, &old, now);
+        assert!(v.iter().find(|s| s.source == "dns_lists").unwrap().stale == cfg2.dns.enabled);
+        assert!(!v.iter().find(|s| s.source == "components").unwrap().stale);
+        assert!(warnings(&[], "off", "sandbox", "failed").len() == 2);
+        assert!(warnings(&[], "off", "off", "off").is_empty());
+    }
+
     use super::*;
 
     fn healthy() -> IssueInputs {

@@ -580,6 +580,7 @@ impl DnsManager {
             managed_services: self.managed_services(),
             message: if cfg.enabled { rt.message } else { None },
             failed_open: cfg.enabled && rt.failed_open,
+            paused_until: None,
         }
     }
 

@@ -1062,6 +1062,16 @@ impl Store {
         Ok(n.max(0) as u32)
     }
 
+    /// Open alerts of high or critical severity.
+    pub fn count_open_threats(&self) -> Result<u32> {
+        let n: i64 = self.lock().query_row(
+            "SELECT COUNT(*) FROM alerts WHERE status = 'open' AND severity IN ('high', 'critical')",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as u32)
+    }
+
     /// Count alerts of `kind` in `[from, to)`.
     pub fn count_alerts(&self, kind: AlertKind, from: i64, to: i64) -> Result<u64> {
         let n: i64 = self.lock().query_row(

@@ -87,7 +87,14 @@ fn admin_probe(cmd: &Command) -> Option<Request> {
                 DevicesCmd::Forget { .. } => DeviceTrust::Unknown,
             },
         },
-        Command::Dns { state: DnsArg::Off } => Request::SetDns { enabled: false },
+        Command::Dns {
+            state: DnsAction::Off,
+            ..
+        } => Request::SetDns { enabled: false },
+        Command::Dns {
+            state: DnsAction::Pause,
+            minutes,
+        } => Request::DnsPause { minutes: *minutes },
         Command::Config {
             action: ConfigCmd::Set { .. },
         } => Request::SetConfig {
@@ -409,11 +416,15 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
                 emit(cli, io, &l, |l| format::components(l))?;
             }
         },
-        Command::Dns { state } => {
+        Command::Dns { state, minutes } => {
             let req = match state {
-                DnsArg::On => Request::SetDns { enabled: true },
-                DnsArg::Off => Request::SetDns { enabled: false },
-                DnsArg::Status => Request::GetDns,
+                DnsAction::On => Request::SetDns { enabled: true },
+                DnsAction::Off => Request::SetDns { enabled: false },
+                DnsAction::Status => Request::GetDns,
+                DnsAction::Pause => Request::DnsPause {
+                    minutes: (*minutes).max(1),
+                },
+                DnsAction::Resume => Request::DnsPause { minutes: 0 },
             };
             let d: DnsStatus = c.call(req)?;
             emit(cli, io, &d, format::dns)?;

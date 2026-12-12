@@ -165,6 +165,9 @@ pub enum Request {
     GetDns,
     /// -> [`DnsStatus`]
     SetDns { enabled: bool },
+    /// Pause DNS blocking for `minutes` (1..=1440) without changing the configuration; 0 resumes now.
+    /// Fail-safe: a daemon restart ends the pause. -> [`DnsStatus`]
+    DnsPause { minutes: u32 },
     /// -> [`AdblockStatus`]
     AdblockStatus,
     /// -> [`Config`]
@@ -456,6 +459,7 @@ impl Request {
             Request::TravelDisable => true,
             Request::PrivacyGetProfile { reveal } => *reveal,
             Request::SetDns { enabled } => !enabled,
+            Request::DnsPause { minutes } => *minutes > 0,
             Request::SetProtection { paused_minutes } => *paused_minutes > 0,
             Request::SetDeviceTrust { trust, .. } => *trust != DeviceTrust::Blocked,
             Request::SetComponentAutoUpdate { auto_update, .. } => !auto_update,
@@ -730,6 +734,9 @@ mod tests {
         .requires_admin());
         assert!(Request::SetDns { enabled: false }.requires_admin());
         assert!(!Request::SetDns { enabled: true }.requires_admin());
+        assert!(Request::DnsPause { minutes: 10 }.requires_admin());
+        assert!(!Request::DnsPause { minutes: 0 }.requires_admin());
+        assert!(Request::DnsPause { minutes: 10 }.is_mutating());
         assert!(!Request::SetProtection { paused_minutes: 0 }.requires_admin());
         assert!(Request::SetProtection { paused_minutes: 10 }.requires_admin());
         assert!(!Request::SetDeviceTrust {
