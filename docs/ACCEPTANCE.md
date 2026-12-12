@@ -34,8 +34,14 @@ faisait déjà la plupart de ce qu'elle demandait. Ce document dit ce qui a ét�
 crée `/private/tmp/parabellum-scan-<uid>-<id>`, passe à l'utilisateur de la console (`nobody` si personne
 n'est connecté), entre dans un profil Seatbelt (`scanworker/sandbox.rs`) et seulement ensuite lit des
 fichiers. Profil : aucun réseau sauf le socket de clamd, écriture seulement dans son dossier, exécution
-limitée à hdiutil, pkgutil, codesign, spctl, taskpolicy, clamscan ; LaunchServices, presse-papiers, TCC et
+limitée à pkgutil, codesign, spctl, taskpolicy, clamscan ; LaunchServices, presse-papiers, TCC et
 Apple Events refusés.
+
+Images disque : `hdiutil attach` ne se termine jamais dans un bac à sable (vu sur macOS 15). Le processus
+demande donc au daemon de monter l'image : le daemon lance `hdiutil` **avec les droits du même
+utilisateur, hors bac à sable** (comme un double-clic dans le Finder), point de montage obligatoirement
+dans `<dossier du processus>/mnt`, puis le processus lit les fichiers montés dans son bac à sable. Le
+daemon démonte tout ce qui reste si le processus meurt.
 
 Le daemon traite chaque message du processus comme hostile : lignes bornées, types stricts, chemins de
 rapport qui doivent appartenir à la demande (sinon ignorés : un processus compromis peut mentir sur un

@@ -16,7 +16,9 @@
 //!
 //! What still runs in the daemon: SHA-256 of a file the worker may not read (hashing is not parsing)
 //! and, for files owned by root that the worker cannot read, the in-process engine (writing such a
-//! file already required root). See [`client::WorkerEngine`].
+//! file already required root). See [`client::WorkerEngine`]. Disk images are attached by `hdiutil`
+//! started by the daemon as the worker's user, outside the sandbox (it never completes inside it); the
+//! worker then reads the mounted files ([`FromWorker::Attach`]).
 
 pub mod client;
 pub mod sandbox;
@@ -86,6 +88,14 @@ pub enum ToWorker {
         rid: u64,
         report: Option<ScanReport>,
     },
+    /// Answer to [`FromWorker::Attach`].
+    Attached {
+        rid: u64,
+        #[serde(default)]
+        mount: Option<pb_engine::diskimage::DiskMount>,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 /// What a worker loaded and how it runs.
@@ -98,6 +108,9 @@ pub struct WorkerInfo {
     /// Seatbelt profile active.
     pub sandboxed: bool,
     pub warnings: Vec<String>,
+    /// Its private folder (`/private/tmp/parabellum-scan-…`): disk images are mounted under `mnt/`.
+    #[serde(default)]
+    pub work_dir: Option<PathBuf>,
 }
 
 /// Worker → daemon.
@@ -134,6 +147,17 @@ pub enum FromWorker {
     CachePut {
         key: String,
         report: Box<ScanReport>,
+    },
+    /// Attach a disk image under the worker's `mnt/` folder: `hdiutil` cannot work inside the Seatbelt
+    /// profile, so the daemon runs it as the worker's user, outside the sandbox.
+    Attach {
+        rid: u64,
+        image: PathBuf,
+        mount_root: PathBuf,
+    },
+    /// Detach one target of a previous [`FromWorker::Attach`].
+    Detach {
+        target: String,
     },
 }
 

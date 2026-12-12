@@ -69,7 +69,7 @@ fn send(out: &Out, msg: &FromWorker) {
 struct PipeVerdicts {
     out: Out,
     next: AtomicU64,
-    waiting: Arc<Mutex<HashMap<u64, mpsc::Sender<Option<ScanReport>>>>>,
+    waiting: Waiting<Option<ScanReport>>,
 }
 
 impl pb_engine::VerdictStore for PipeVerdicts {
@@ -103,6 +103,58 @@ impl pb_engine::VerdictStore for PipeVerdicts {
                 report: Box::new(report.clone()),
             },
         );
+    }
+}
+
+type Waiting<T> = Arc<Mutex<HashMap<u64, mpsc::Sender<T>>>>;
+type AttachResult = Result<pb_engine::diskimage::DiskMount, String>;
+
+/// Disk images attached by the daemon (see [`FromWorker::Attach`]).
+struct PipeMounter {
+    out: Out,
+    next: AtomicU64,
+    waiting: Waiting<AttachResult>,
+}
+
+impl pb_engine::diskimage::DiskMounter for PipeMounter {
+    fn attach(
+        &self,
+        image: &std::path::Path,
+        mount_root: &std::path::Path,
+    ) -> Result<pb_engine::diskimage::DiskMount, String> {
+        let rid = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(rid, tx);
+        send(
+            &self.out,
+            &FromWorker::Attach {
+                rid,
+                image: image.to_path_buf(),
+                mount_root: mount_root.to_path_buf(),
+            },
+        );
+        let r = rx
+            .recv_timeout(Duration::from_secs(240))
+            .unwrap_or_else(|_| Err("montage de l'image : pas de réponse du service".into()));
+        self.waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&rid);
+        r
+    }
+
+    fn detach(&self, target: &str) -> bool {
+        send(
+            &self.out,
+            &FromWorker::Detach {
+                target: target.to_string(),
+            },
+        );
+        // The daemon detaches the whole image on the first target.
+        true
     }
 }
 
@@ -176,6 +228,15 @@ pub fn run(args: WorkerArgs) -> i32 {
         }
     };
     engine.set_work_dir(work.join("mnt"));
+    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
+    let attach_waiting: Waiting<AttachResult> = Arc::default();
+    if args.isolation == ISOLATION_SANDBOX && cfg!(target_os = "macos") {
+        engine.set_disk_mounter(Arc::new(PipeMounter {
+            out: out.clone(),
+            next: AtomicU64::new(1),
+            waiting: attach_waiting.clone(),
+        }));
+    }
     // Single-threaded so far: the engine reads TMPDIR when it needs a temp folder.
     std::env::set_var("TMPDIR", &work);
 
@@ -200,8 +261,7 @@ pub fn run(args: WorkerArgs) -> i32 {
 
     let stats = engine.stats();
     let adapter = Arc::new(EngineAdapter::new(engine));
-    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
-    let waiting: Arc<Mutex<HashMap<u64, mpsc::Sender<Option<ScanReport>>>>> = Arc::default();
+    let waiting: Waiting<Option<ScanReport>> = Arc::default();
     adapter.set_verdicts(Arc::new(PipeVerdicts {
         out: out.clone(),
         next: AtomicU64::new(1),
@@ -215,6 +275,7 @@ pub fn run(args: WorkerArgs) -> i32 {
         uid: unsafe { libc::geteuid() },
         sandboxed,
         warnings: stats.warnings.clone(),
+        work_dir: Some(work.clone()),
     };
     send(
         &out,
@@ -247,6 +308,19 @@ pub fn run(args: WorkerArgs) -> i32 {
                     .remove(&rid)
                 {
                     let _ = tx.send(report);
+                }
+            }
+            ToWorker::Attached { rid, mount, error } => {
+                if let Some(tx) = attach_waiting
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&rid)
+                {
+                    let _ = tx.send(match (mount, error) {
+                        (Some(m), None) => Ok(m),
+                        (_, Some(e)) => Err(e),
+                        (None, None) => Err("montage de l'image : réponse vide".into()),
+                    });
                 }
             }
             ToWorker::Cancel { id } => {

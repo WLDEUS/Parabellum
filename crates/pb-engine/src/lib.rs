@@ -25,6 +25,7 @@ pub mod quarantine;
 pub mod scoring;
 
 pub mod clamd;
+pub mod diskimage;
 
 mod cache;
 mod clamav;
@@ -307,6 +308,9 @@ pub struct Engine {
     /// Where DMGs are mounted (default: the daemon's private `tmp/`; the unprivileged scan worker uses
     /// its own folder).
     work_dir: Option<PathBuf>,
+    /// Who runs `hdiutil attach` (default: this process).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    mounter: Option<Arc<dyn diskimage::DiskMounter>>,
     verdicts: RwLock<Option<Arc<dyn VerdictStore>>>,
 }
 
@@ -777,6 +781,7 @@ impl Engine {
             scan_cache: Mutex::new(TwoGenCache::new(SCAN_CACHE_CAPACITY)),
             content_fp: String::new(),
             work_dir: None,
+            mounter: None,
             verdicts: RwLock::new(None),
         };
         let mut engine = engine;
@@ -794,6 +799,11 @@ impl Engine {
     /// cannot write there).
     pub fn set_work_dir(&mut self, dir: PathBuf) {
         self.work_dir = Some(dir);
+    }
+
+    /// Attach disk images through `m` (the sandboxed worker asks the daemon, see [`diskimage`]).
+    pub fn set_disk_mounter(&mut self, m: Arc<dyn diskimage::DiskMounter>) {
+        self.mounter = Some(m);
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

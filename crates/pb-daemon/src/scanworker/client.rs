@@ -127,7 +127,91 @@ struct Conn {
     pending: Mutex<HashMap<u64, mpsc::Sender<FromWorker>>>,
     alive: AtomicBool,
     uid: u32,
+    gid: u32,
+    home: Option<PathBuf>,
     cfg_sent: Mutex<String>,
+    /// From the worker's `Ready`: disk images may only be mounted under `<work_dir>/mnt`.
+    work_dir: Mutex<Option<PathBuf>>,
+    /// Detach targets of the images attached for this worker (detached if it dies).
+    attached: Mutex<Vec<Vec<String>>>,
+}
+
+impl Conn {
+    fn run_as(&self) -> Option<(u32, u32)> {
+        // SAFETY: geteuid has no preconditions.
+        (unsafe { libc::geteuid() } == 0).then_some((self.uid, self.gid))
+    }
+
+    /// `hdiutil attach` for the worker, as its user, outside its sandbox.
+    fn attach_for_worker(
+        &self,
+        image: &Path,
+        mount_root: &Path,
+    ) -> Result<pb_engine::diskimage::DiskMount, String> {
+        let expected = self
+            .work_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|w| w.join("mnt"));
+        if expected.as_deref() != Some(mount_root) {
+            return Err("point de montage refusé".into());
+        }
+        if !image.is_absolute()
+            || image
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err("chemin d'image refusé".into());
+        }
+        let m = pb_engine::diskimage::hdiutil_attach(
+            image,
+            mount_root,
+            self.run_as(),
+            self.home.as_deref(),
+            None,
+        )?;
+        if m.mounts.iter().any(|p| !p.starts_with(mount_root)) {
+            for t in m.detach_targets() {
+                if pb_engine::diskimage::hdiutil_detach(&t, self.run_as()) {
+                    break;
+                }
+            }
+            return Err("point de montage inattendu".into());
+        }
+        self.attached
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(m.detach_targets());
+        Ok(m)
+    }
+
+    /// Detach an image this worker had attached (any of its targets names it).
+    fn detach_for_worker(&self, target: &str) {
+        let set = {
+            let mut a = self.attached.lock().unwrap_or_else(|e| e.into_inner());
+            match a.iter().position(|s| s.iter().any(|t| t == target)) {
+                Some(i) => a.remove(i),
+                None => return,
+            }
+        };
+        for t in set {
+            if pb_engine::diskimage::hdiutil_detach(&t, self.run_as()) {
+                break;
+            }
+        }
+    }
+
+    fn detach_all(&self) {
+        let sets = std::mem::take(&mut *self.attached.lock().unwrap_or_else(|e| e.into_inner()));
+        for set in sets {
+            for t in set {
+                if pb_engine::diskimage::hdiutil_detach(&t, self.run_as()) {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 impl Conn {
@@ -171,6 +255,7 @@ impl Drop for Conn {
         let c = self.child.get_mut().unwrap_or_else(|e| e.into_inner());
         let _ = c.kill();
         let _ = c.wait();
+        self.detach_all();
     }
 }
 
@@ -330,7 +415,11 @@ impl WorkerEngine {
             pending: Mutex::new(HashMap::new()),
             alive: AtomicBool::new(true),
             uid,
+            gid,
+            home: home.clone(),
             cfg_sent: Mutex::new(String::new()),
+            work_dir: Mutex::new(None),
+            attached: Mutex::new(Vec::new()),
         });
         // The worker loads its engine with the first message: the (scrubbed) configuration.
         let wc = worker_config(cfg);
@@ -702,9 +791,32 @@ fn reader_loop(
         let Some(c) = conn.upgrade() else { break };
         match msg {
             FromWorker::Ready { info } => {
+                *c.work_dir.lock().unwrap_or_else(|e| e.into_inner()) = info.work_dir.clone();
                 if let Some(tx) = ready.take() {
                     let _ = tx.send(*info);
                 }
+            }
+            FromWorker::Attach {
+                rid,
+                image,
+                mount_root,
+            } => {
+                // hdiutil takes seconds: never block the reader.
+                let c2 = c.clone();
+                std::thread::spawn(move || {
+                    let (mount, error) = match c2.attach_for_worker(&image, &mount_root) {
+                        Ok(m) => (Some(m), None),
+                        Err(e) => {
+                            tracing::warn!(image = %image.display(), error = %e, "disk image not attached for the worker");
+                            (None, Some(e))
+                        }
+                    };
+                    let _ = c2.send(&ToWorker::Attached { rid, mount, error });
+                });
+            }
+            FromWorker::Detach { target } => {
+                let c2 = c.clone();
+                std::thread::spawn(move || c2.detach_for_worker(&target));
             }
             FromWorker::CacheGet { rid, key } => {
                 let report = if key.len() <= 512 {
@@ -763,6 +875,7 @@ fn reader_loop(
         c.alive.store(false, Ordering::SeqCst);
         c.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let _ = c.child.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        c.detach_all();
     }
 }
 

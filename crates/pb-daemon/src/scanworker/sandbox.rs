@@ -6,9 +6,10 @@
 
 use std::path::Path;
 
-/// Tools the engine runs (`pb-engine`: containers, signing, ClamAV, background QoS).
+/// Tools the engine runs inside the profile (`pb-engine`: PKG expansion, signing, ClamAV, background
+/// QoS). `hdiutil` is not one of them: it never completes in a sandbox, so the daemon attaches disk
+/// images for the worker (`FromWorker::Attach`).
 pub const ALLOWED_EXEC: &[&str] = &[
-    "/usr/bin/hdiutil",
     "/usr/sbin/pkgutil",
     "/usr/bin/codesign",
     "/usr/sbin/spctl",
@@ -21,7 +22,7 @@ pub const ALLOWED_EXEC: &[&str] = &[
 
 /// Mach services a parser exploit would use to get out (open apps / URLs through LaunchServices, read
 /// the pasteboard, talk to TCC, send Apple events) are refused even though `mach-lookup` is otherwise
-/// open (hdiutil, codesign and Security need a long, version-dependent list of services).
+/// open (codesign, pkgutil and Security need a long, version-dependent list of services).
 const DENIED_MACH: &[&str] = &[
     "com.apple.coreservices.launchservicesd",
     "com.apple.lsd.mapdb",

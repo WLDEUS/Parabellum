@@ -596,80 +596,30 @@ impl Engine {
         rollup: &mut Rollup,
         sink: &mut dyn FnMut(ScanReport),
     ) -> Result<(), String> {
-        use std::process::Command;
-        use std::time::Duration;
-        const HDIUTIL: &str = "/usr/bin/hdiutil";
-
         /// Always detaches what was attached, even on error or panic.
-        struct Detach(Vec<String>);
-        impl Drop for Detach {
+        struct Detach<'m>(&'m dyn crate::diskimage::DiskMounter, Vec<String>);
+        impl Drop for Detach<'_> {
             fn drop(&mut self) {
-                for target in &self.0 {
-                    let mut cmd = Command::new(HDIUTIL);
-                    cmd.arg("detach").arg(target).arg("-force");
-                    match crate::proc::run(cmd, None, Duration::from_secs(60), None, 64 * 1024) {
-                        Ok(o) if o.success() => return,
-                        Ok(o) => {
-                            tracing::warn!(target = %target, stderr = %String::from_utf8_lossy(&o.stderr), "hdiutil detach failed")
-                        }
-                        Err(e) => {
-                            tracing::warn!(target = %target, error = %e, "hdiutil detach failed")
-                        }
+                for target in &self.1 {
+                    if self.0.detach(target) {
+                        return;
                     }
                 }
             }
         }
 
         let mount_root = self.work_dir();
-        let mut cmd = Command::new(HDIUTIL);
-        cmd.args([
-            "attach",
-            "-readonly",
-            "-nobrowse",
-            "-noautoopen",
-            "-noverify",
-            // No fsck of an attacker-built filesystem by root (fsck_hfs / fsck_apfs parse it fully).
-            "-noautofsck",
-        ]);
-        // SAFETY: geteuid has no preconditions.
-        if unsafe { libc::geteuid() } == 0 {
-            // Root mounts an attacker's filesystem: no setuid binaries, device nodes or execution
-            // from it, whatever it declares (audit FILE-2). Not passed by the unprivileged scan worker:
-            // hdiutil answers `unknown option "-mountoptions"` there (macOS 15); its mounts are a
-            // regular user's (nosuid, nodev) and its Seatbelt profile lets it execute nothing from them.
-            cmd.args(["-mountoptions", "nosuid,nodev,noexec"]);
+        let local = crate::diskimage::LocalMounter;
+        let mounter: &dyn crate::diskimage::DiskMounter = match &self.mounter {
+            Some(m) => m.as_ref(),
+            None => &local,
+        };
+        if ctx.cancelled() {
+            return Ok(());
         }
-        cmd.arg("-mountrandom")
-            .arg(&mount_root)
-            .arg("-plist")
-            .arg(dmg)
-            // Images with a license agreement: no pager, answer "Y" on stdin.
-            .env("PAGER", "/usr/bin/true");
-        let out = crate::proc::run(
-            cmd,
-            Some(b"Y\n".to_vec()),
-            Duration::from_secs(180),
-            Some(ctx.cancel),
-            4 * 1024 * 1024,
-        )
-        .map_err(|e| format!("cannot run hdiutil: {e}"))?;
-        let (devs, mounts) = parse_hdiutil_attach(&out.stdout).unwrap_or_default();
-        // Whole-disk device first (shortest name, e.g. /dev/disk4), then each mount point.
-        let mut targets: Vec<String> = devs.clone();
-        targets.sort_by_key(|d| d.len());
-        targets.truncate(1);
-        targets.extend(mounts.iter().map(|m| m.to_string_lossy().into_owned()));
-        let _guard = Detach(targets);
-        if !out.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!(
-                "hdiutil attach failed: {}",
-                err.lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .trim()
-            ));
-        }
+        let attached = mounter.attach(dmg, &mount_root)?;
+        let _guard = Detach(mounter, attached.detach_targets());
+        let mounts = attached.mounts;
         if mounts.is_empty() {
             return Err("disk image has no mountable volume".into());
         }
