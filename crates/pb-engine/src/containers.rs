@@ -630,17 +630,21 @@ impl Engine {
             "-noverify",
             // No fsck of an attacker-built filesystem by root (fsck_hfs / fsck_apfs parse it fully).
             "-noautofsck",
+        ]);
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
             // Root mounts an attacker's filesystem: no setuid binaries, device nodes or execution
-            // from it, whatever it declares (audit FILE-2).
-            "-mountoptions",
-            "nosuid,nodev,noexec",
-            "-mountrandom",
-        ])
-        .arg(&mount_root)
-        .arg("-plist")
-        .arg(dmg)
-        // Images with a license agreement: no pager, answer "Y" on stdin.
-        .env("PAGER", "/usr/bin/true");
+            // from it, whatever it declares (audit FILE-2). Not passed by the unprivileged scan worker:
+            // hdiutil answers `unknown option "-mountoptions"` there (macOS 15); its mounts are a
+            // regular user's (nosuid, nodev) and its Seatbelt profile lets it execute nothing from them.
+            cmd.args(["-mountoptions", "nosuid,nodev,noexec"]);
+        }
+        cmd.arg("-mountrandom")
+            .arg(&mount_root)
+            .arg("-plist")
+            .arg(dmg)
+            // Images with a license agreement: no pager, answer "Y" on stdin.
+            .env("PAGER", "/usr/bin/true");
         let out = crate::proc::run(
             cmd,
             Some(b"Y\n".to_vec()),
