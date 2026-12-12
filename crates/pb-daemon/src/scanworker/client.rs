@@ -36,8 +36,9 @@ use std::time::{Duration, Instant};
 const READY_TIMEOUT: Duration = Duration::from_secs(180);
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const SIGNING_TIMEOUT: Duration = Duration::from_secs(180);
-/// A single-file scan (a 4 GB DMG mounted and walked) may legitimately take long.
-const SCAN_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+/// A single-file scan (a 4 GB DMG mounted and walked) may legitimately take long; beyond this the
+/// worker is considered stuck, killed, and the file reported (`Evasion.ScannerCrash` after a retry).
+const SCAN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const MAX_RESTARTS: usize = 6;
 pub const RESTART_WINDOW: Duration = Duration::from_secs(600);
 

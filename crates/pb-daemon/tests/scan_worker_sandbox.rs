@@ -22,8 +22,28 @@ fn eicar() -> Vec<u8> {
     .into_bytes()
 }
 
+/// Runs `f` on a thread and fails (instead of hanging the CI job) after `secs`.
+fn bounded<T: Send + 'static>(what: &str, secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
+        Ok(v) => v,
+        Err(_) => panic!("{what}: no answer after {secs} s (see the scan_worker log lines above)"),
+    }
+}
+
 #[test]
 fn sandboxed_worker_unpacks_dmg_and_zip() {
+    // Worker stderr is relayed through tracing: show it in the CI log.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
     let t = tempfile::tempdir().unwrap();
     let paths = Paths::with_root(t.path());
     pb_daemon::setup::prepare_dirs(&paths, false).unwrap();
@@ -38,7 +58,7 @@ fn sandboxed_worker_unpacks_dmg_and_zip() {
 
     let mut cfg = Config::default();
     cfg.scan.isolation = "sandbox".into();
-    let w = WorkerEngine::start(&paths, &cfg).expect("worker starts");
+    let w = std::sync::Arc::new(WorkerEngine::start(&paths, &cfg).expect("worker starts"));
     let st = isolation_status();
     assert_eq!(
         st.mode, "sandbox",
@@ -63,7 +83,10 @@ fn sandboxed_worker_unpacks_dmg_and_zip() {
         z.write_all(&eicar()).unwrap();
         z.finish().unwrap();
     }
-    let r = w.scan_file(&zip_path, &cfg, &opts);
+    let r = {
+        let (w, cfg, opts, p) = (w.clone(), cfg.clone(), opts.clone(), zip_path.clone());
+        bounded("zip scan", 120, move || w.scan_file(&p, &cfg, &opts))
+    };
     assert_eq!(r.verdict, Verdict::Malicious, "zip: {r:?}");
 
     // dmg (hdiutil attach inside the sandbox, mount point in the worker's own folder)
@@ -89,13 +112,21 @@ fn sandboxed_worker_unpacks_dmg_and_zip() {
         .map(|s| s.success())
         .unwrap_or(false);
     if ok {
-        let r = w.scan_file(&dmg, &cfg, &opts);
+        let r = {
+            let (w, cfg, opts, p) = (w.clone(), cfg.clone(), opts.clone(), dmg.clone());
+            bounded("dmg scan", 420, move || w.scan_file(&p, &cfg, &opts))
+        };
         assert_eq!(r.verdict, Verdict::Malicious, "dmg: {r:?}");
     } else {
         eprintln!("hdiutil create unavailable on this runner: DMG part skipped");
     }
 
     // codesign runs inside the profile.
-    let s = w.signing_info(std::path::Path::new("/bin/ls"));
+    let s = {
+        let w = w.clone();
+        bounded("codesign", 240, move || {
+            w.signing_info(std::path::Path::new("/bin/ls"))
+        })
+    };
     assert!(s.is_some_and(|s| s.signed), "codesign inside the sandbox");
 }
