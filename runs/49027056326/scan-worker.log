@@ -1,0 +1,78 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:82:1
+   |
+82 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:79:1
+   |
+79 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:80:1
+   |
+80 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:49:1
+   |
+49 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling pb-monitor v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-monitor)
+   Compiling pb-daemon v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-daemon)
+    Finished `release` profile [optimized] target(s) in 7m 33s
+     Running tests/scan_worker.rs (target/aarch64-apple-darwin/release/build/pb-daemon/5e84af86153aeeb1/out/scan_worker-5e84af86153aeeb1)
+
+running 2 tests
+test worker_scans_files_trees_and_containers ... ok
+test sink_stop_cancels_the_tree_scan ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests/scan_worker_sandbox.rs (target/aarch64-apple-darwin/release/build/pb-daemon/a7c140ab7e8ee910/out/scan_worker_sandbox-a7c140ab7e8ee910)
+
+running 1 test
+test sandboxed_worker_unpacks_dmg_and_zip ... FAILED
+
+failures:
+
+---- sandboxed_worker_unpacks_dmg_and_zip stdout ----
+
+thread 'sandboxed_worker_unpacks_dmg_and_zip' (58539) panicked at crates/pb-daemon/tests/scan_worker_sandbox.rs:93:9:
+assertion `left == right` failed: dmg: ScanReport { path: "/var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/T/.tmpbHYfNO/x.dmg", sha256: Some("b386a6d0c0054d44d3f1c3c9e4f2c403f8bb3fa144f0f03d551c779142e11d19"), size: 19760, kind: Dmg, verdict: Clean, score: 0.0, detections: [], signing: None, error: Some("hdiutil attach failed: hdiutil: attach: unknown option \"-mountoptions\""), duration_ms: 55, cached: false }
+  left: Clean
+ right: Malicious
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    sandboxed_worker_unpacks_dmg_and_zip
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.37s
+
+error: test failed, to rerun pass `-p pb-daemon --test scan_worker_sandbox`
