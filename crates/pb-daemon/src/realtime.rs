@@ -174,6 +174,16 @@ pub async fn run_dispatcher(ctx: Arc<Ctx>, mut rx: mpsc::Receiver<MonitorEvent>)
                     if !p.is_absolute() || ctx.is_excluded(&p, &cfg) {
                         continue;
                     }
+                    if pb_monitor::has_skipped_component(&p, &cfg.scan.watch_skip_dirs) {
+                        continue;
+                    }
+                    // Temp folders churn all day: only what could run or unpack is worth a scan there.
+                    if in_temp_folder(&p)
+                        && !under_explicit_watch(&p, &cfg, ctx.console_home().as_deref())
+                        && !temp_file_is_risky(&p)
+                    {
+                        continue;
+                    }
                     for evicted in deb.touch(p, Instant::now()) {
                         spawn_file_scan(&ctx, &shared, evicted);
                     }
@@ -272,8 +282,92 @@ fn mtime_secs(md: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
+/// `/tmp`, `/private/tmp` and the per-user temp folders under `/private/var/folders`.
+pub fn in_temp_folder(path: &Path) -> bool {
+    [
+        "/private/tmp",
+        "/tmp",
+        "/private/var/folders",
+        "/var/folders",
+    ]
+    .iter()
+    .any(|t| path.starts_with(t))
+}
+
+/// A watched folder that is not a temp root itself (`/tmp`, `/private/tmp`, `$TMPDIR`) contains `path`:
+/// a folder you chose to watch inside a temp area is scanned in full.
+fn under_explicit_watch(path: &Path, cfg: &pb_core::config::Config, home: Option<&Path>) -> bool {
+    cfg.scan.watch_paths.iter().any(|w| {
+        let w = w.trim();
+        if w.is_empty() || w.starts_with("$TMPDIR") {
+            return false;
+        }
+        let dir = match home {
+            Some(h) => pb_core::expand_user_path(w, h),
+            None if w.starts_with('~') => return false,
+            None => PathBuf::from(w),
+        };
+        let temp_root = [
+            "/tmp",
+            "/private/tmp",
+            "/var/folders",
+            "/private/var/folders",
+        ]
+        .iter()
+        .any(|t| dir == Path::new(t));
+        !temp_root && path.starts_with(&dir)
+    })
+}
+
+/// Executable, script, archive, installer, disk image… (path, mode and magic bytes only).
+fn temp_file_is_risky(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => pb_engine::filetype::is_risky(path, m.permissions().mode()),
+        _ => false,
+    }
+}
+
+/// Downloaded from the Internet (`com.apple.quarantine` extended attribute set by browsers, Mail,
+/// AirDrop…): these files skip the real-time queue.
+pub fn has_quarantine_flag(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: valid NUL-terminated strings; a NULL value buffer only asks for the size.
+        let n = unsafe {
+            libc::getxattr(
+                c.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                libc::XATTR_NOFOLLOW,
+            )
+        };
+        n >= 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 async fn scan_one(ctx: &Arc<Ctx>, path: &Path) -> Option<ScanReport> {
-    let _permit = ctx.realtime_slots.clone().acquire_owned().await.ok()?;
+    // Downloads (quarantine flag) also have a slot of their own, so a backlog of other files (a build,
+    // an unzip in Documents) never delays the verdict on what just came from the Internet.
+    let _permit = if has_quarantine_flag(path) {
+        tokio::select! {
+            p = ctx.download_slot.clone().acquire_owned() => p.ok()?,
+            p = ctx.realtime_slots.clone().acquire_owned() => p.ok()?,
+        }
+    } else {
+        ctx.realtime_slots.clone().acquire_owned().await.ok()?
+    };
     let cfg = ctx.config();
     let engine = ctx.engine();
     let p = path.to_path_buf();

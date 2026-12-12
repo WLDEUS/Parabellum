@@ -151,8 +151,11 @@ pub enum Command {
     },
     /// Blocage DNS global : activer, désactiver, état.
     Dns {
-        #[arg(value_enum, default_value_t = DnsArg::Status)]
-        state: DnsArg,
+        #[arg(value_enum, default_value_t = DnsAction::Status)]
+        state: DnsAction,
+        /// `pause` : durée en minutes (1 à 1440).
+        #[arg(long, default_value_t = 10)]
+        minutes: u32,
     },
     /// État du blocage des publicités (uBlock Origin Lite + DNS).
     Adblock,
@@ -745,6 +748,18 @@ pub enum DnsArg {
     Status,
 }
 
+/// `parabellum dns …`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum DnsAction {
+    On,
+    Off,
+    Status,
+    /// Pause du filtrage DNS (`--minutes`, 10 par défaut), sans changer la configuration.
+    Pause,
+    /// Reprise immédiate après une pause.
+    Resume,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OnOff {
     On,
@@ -901,12 +916,23 @@ mod tests {
         ));
         assert!(matches!(
             parse(&["dns", "off"]).unwrap().command,
-            Command::Dns { state: DnsArg::Off }
+            Command::Dns {
+                state: DnsAction::Off,
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(&["dns", "pause", "--minutes", "15"]).unwrap().command,
+            Command::Dns {
+                state: DnsAction::Pause,
+                minutes: 15
+            }
         ));
         assert!(matches!(
             parse(&["dns"]).unwrap().command,
             Command::Dns {
-                state: DnsArg::Status
+                state: DnsAction::Status,
+                ..
             }
         ));
         assert!(matches!(

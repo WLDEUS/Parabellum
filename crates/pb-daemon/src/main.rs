@@ -34,7 +34,28 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1)) {
+    // Unprivileged scan worker, started by the daemon itself (see `scanworker`).
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw.first().map(String::as_str) == Some(pb_daemon::scanworker::WORKER_ARG) {
+        return match pb_daemon::scanworker::server::parse_args(&raw[1..]) {
+            Ok(a) => {
+                let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+                let _ = tracing_subscriber::fmt()
+                    .with_env_filter(filter)
+                    .with_writer(std::io::stderr)
+                    .with_ansi(false)
+                    .without_time()
+                    .try_init();
+                ExitCode::from(pb_daemon::scanworker::server::run(a).clamp(0, 255) as u8)
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    let args = match parse_args(raw) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}\n{USAGE}");
@@ -127,6 +148,8 @@ fn main() -> ExitCode {
         // offline while (or if) the rest of the startup runs.
         rt.block_on(pb_vpn::recover_kill_switch(&paths));
     }
+    // On-demand clamd (started by the first scan that wants ClamAV, unloaded when idle).
+    pb_daemon::clamd::init(&paths, !dev_mode);
     let code = rt.block_on(async move {
         let recovery_paths = paths.clone();
         let backends = adapters::production(&paths);
@@ -164,6 +187,7 @@ fn main() -> ExitCode {
                 .await;
         }
         d.shutdown().await;
+        let _ = tokio::task::spawn_blocking(pb_daemon::clamd::shutdown).await;
         // Non-zero: launchd (KeepAlive) starts a fresh daemon.
         if crashed.is_some() {
             ExitCode::from(70)

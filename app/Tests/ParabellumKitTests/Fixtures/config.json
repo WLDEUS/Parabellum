@@ -65,7 +65,7 @@
   },
   "full_scan": {
     "auto": true,
-    "clamav": false,
+    "clamav": true,
     "external_volumes": false,
     "idle_minutes": 10,
     "interval_days": 7,
@@ -149,10 +149,13 @@
     "archive_max_depth": 3,
     "archive_max_entries": 20000,
     "archive_max_total_mb": 1024,
+    "clamav_engine": "clamd",
     "clamav_on_demand": true,
-    "clamav_realtime": false,
+    "clamav_realtime": true,
+    "clamd_idle_minutes": 10,
     "exclude_paths": [],
     "expand_pkg": true,
+    "isolation": "sandbox",
     "max_file_size_mb": 200,
     "mount_dmg": true,
     "threads": 0,
@@ -161,7 +164,17 @@
       "~/Desktop",
       "~/Documents",
       "/Applications",
-      "~/Applications"
+      "~/Applications",
+      "~/Library/Mail",
+      "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads",
+      "/private/tmp",
+      "$TMPDIR"
+    ],
+    "watch_skip_dirs": [
+      ".git",
+      "node_modules",
+      ".venv",
+      "__pycache__"
     ]
   },
   "security": {

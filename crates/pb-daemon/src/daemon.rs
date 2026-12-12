@@ -199,7 +199,7 @@ pub async fn start(opts: DaemonOptions) -> anyhow::Result<Daemon> {
     if let Some(h) = ctx
         .backends
         .dns
-        .start_supervisor(ctx.config_rx(), ctx.shutdown_rx())
+        .start_supervisor(ctx.dns_config_rx(), ctx.shutdown_rx())
     {
         tasks.push(h);
     }

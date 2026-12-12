@@ -218,6 +218,7 @@ fn dns() -> DnsStatus {
         managed_services: vec!["Wi-Fi".into(), "USB 10/100/1000 LAN".into()],
         message: None,
         failed_open: false,
+        paused_until: None,
     }
 }
 
@@ -247,6 +248,31 @@ fn status() -> StatusInfo {
         rss_bytes: 58_000_000,
         // ----- Travel mode -----
         travel_active: true,
+        warnings: vec![
+            "Signatures ClamAV : pas de mise à jour réussie depuis plus de 3 jours".into(),
+        ],
+        open_threats: 1,
+        update_sources: vec![
+            UpdateSourceStatus {
+                source: "db".into(),
+                label: "Base de menaces".into(),
+                enabled: true,
+                last_success: Some(1_793_000_000),
+                last_error: None,
+                stale: false,
+            },
+            UpdateSourceStatus {
+                source: "clamav".into(),
+                label: "Signatures ClamAV".into(),
+                enabled: true,
+                last_success: Some(1_792_600_000),
+                last_error: Some("freshclam: connexion refusée".into()),
+                stale: true,
+            },
+        ],
+        scan_isolation: "sandbox".into(),
+        isolation_message: None,
+        clamd_state: "stopped".into(),
     }
 }
 
@@ -1308,6 +1334,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         Request::GetDns,
         Request::SetDns { enabled: true },
+        Request::DnsPause { minutes: 10 },
         Request::AdblockStatus,
         Request::GetConfig,
         Request::SetConfig {

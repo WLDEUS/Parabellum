@@ -301,7 +301,8 @@ pub(crate) fn clip(s: &str, max: usize) -> String {
     }
 }
 
-/// Expands `~` paths for an optional home; `~` paths are dropped when there is no home.
+/// Expands `~` paths for an optional home; `~` paths are dropped when there is no home. `$TMPDIR` is
+/// the per-user temp folder of the home's owner (`/private/var/folders/xx/…/T`).
 pub(crate) fn expand_paths(list: &[String], home: Option<&Path>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for p in list {
@@ -309,7 +310,12 @@ pub(crate) fn expand_paths(list: &[String], home: Option<&Path>) -> Vec<PathBuf>
         if p.is_empty() {
             continue;
         }
-        let expanded = if p == "~" || p.starts_with("~/") {
+        let expanded = if p == TMPDIR_TOKEN || p.starts_with("$TMPDIR/") {
+            match home.and_then(crate::user_temp_dir) {
+                Some(t) => t.join(p.trim_start_matches(TMPDIR_TOKEN).trim_start_matches('/')),
+                None => continue,
+            }
+        } else if p == "~" || p.starts_with("~/") {
             match home {
                 Some(h) => pb_core::expand_user_path(p, h),
                 None => continue,
@@ -322,6 +328,18 @@ pub(crate) fn expand_paths(list: &[String], home: Option<&Path>) -> Vec<PathBuf>
         }
     }
     out
+}
+
+/// `scan.watch_paths` token for the console user's temp folder.
+pub(crate) const TMPDIR_TOKEN: &str = "$TMPDIR";
+
+/// A component of `path` is one of `names` (`.git`, `node_modules`…).
+pub fn has_skipped_component(path: &Path, names: &[String]) -> bool {
+    !names.is_empty()
+        && path.components().any(|c| match c {
+            std::path::Component::Normal(n) => names.iter().any(|s| n == s.as_str()),
+            _ => false,
+        })
 }
 
 /// Component-wise prefix test against any of `prefixes`.

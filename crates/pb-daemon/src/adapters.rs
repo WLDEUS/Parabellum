@@ -62,6 +62,32 @@ pub struct EngineLoaderImpl;
 
 impl EngineLoader for EngineLoaderImpl {
     fn load(&self, paths: &Paths, cfg: &Config) -> Result<Arc<dyn ScanEngine>, BackendError> {
+        if cfg.scan.isolation != pb_core::config::ISOLATION_OFF {
+            match crate::scanworker::client::WorkerEngine::start(paths, cfg) {
+                Ok(w) => return Ok(Arc::new(w)),
+                Err(e) => {
+                    tracing::error!(error = %e, "scan worker unavailable: scanning inside the daemon");
+                    crate::scanworker::client::note_fallback(&e);
+                }
+            }
+        }
+        Self::load_in_process(paths, cfg)
+    }
+}
+
+impl EngineLoaderImpl {
+    /// The engine inside the daemon (`scan.isolation = "off"`, or the worker cannot start at all).
+    pub fn load_in_process(
+        paths: &Paths,
+        cfg: &Config,
+    ) -> Result<Arc<dyn ScanEngine>, BackendError> {
+        Self::load_adapter(paths, cfg).map(|a| a as Arc<dyn ScanEngine>)
+    }
+
+    pub(crate) fn load_adapter(
+        paths: &Paths,
+        cfg: &Config,
+    ) -> Result<Arc<EngineAdapter>, BackendError> {
         let engine =
             pb_engine::Engine::load(paths, cfg).map_err(|e| BackendError::Failed(e.to_string()))?;
         for w in engine.stats().warnings {
@@ -116,9 +142,52 @@ impl EngineAdapter {
     }
 }
 
+impl EngineAdapter {
+    /// [`ScanEngine::scan_file`] with an explicit clamd socket (`None`: `clamscan`, if wanted at all).
+    pub(crate) fn scan_file_with(
+        &self,
+        path: &Path,
+        cfg: &Config,
+        opts: &ScanOpts,
+        clamd: Option<PathBuf>,
+    ) -> ScanReport {
+        let mut o = self.options(cfg, opts);
+        o.clamd_socket = clamd;
+        self.engine.scan_file(path, &o)
+    }
+
+    /// [`ScanEngine::scan_tree`] with an explicit clamd socket.
+    pub(crate) fn scan_tree_with(
+        &self,
+        roots: &[PathBuf],
+        cfg: &Config,
+        opts: &ScanOpts,
+        clamd: Option<PathBuf>,
+        cancel: &AtomicBool,
+        sink: ReportSink<'_>,
+    ) {
+        let mut o = self.options(cfg, opts);
+        o.clamd_socket = clamd;
+        let totals = self
+            .engine
+            .scan_paths(roots, &o, cancel, &mut |r: &ScanReport| {
+                if !sink(r.clone()) {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            });
+        tracing::debug!(?totals, "scan_paths done");
+    }
+
+    /// Persistent verdicts from any store (the worker's goes through the daemon).
+    pub(crate) fn set_verdicts(&self, store: Arc<dyn pb_engine::VerdictStore>) {
+        self.engine.set_verdict_store(store);
+    }
+}
+
 impl ScanEngine for EngineAdapter {
     fn scan_file(&self, path: &Path, cfg: &Config, opts: &ScanOpts) -> ScanReport {
-        self.engine.scan_file(path, &self.options(cfg, opts))
+        let lease = crate::clamd::lease(cfg, opts);
+        self.scan_file_with(path, cfg, opts, lease.socket())
     }
 
     fn scan_tree(
@@ -129,15 +198,8 @@ impl ScanEngine for EngineAdapter {
         cancel: &AtomicBool,
         sink: ReportSink<'_>,
     ) {
-        let o = self.options(cfg, opts);
-        let totals = self
-            .engine
-            .scan_paths(roots, &o, cancel, &mut |r: &ScanReport| {
-                if !sink(r.clone()) {
-                    cancel.store(true, Ordering::SeqCst);
-                }
-            });
-        tracing::debug!(?totals, "scan_paths done");
+        let lease = crate::clamd::lease(cfg, opts);
+        self.scan_tree_with(roots, cfg, opts, lease.socket(), cancel, sink);
     }
 
     fn signing_info(&self, path: &Path) -> Option<SigningInfo> {

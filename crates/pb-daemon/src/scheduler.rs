@@ -18,6 +18,30 @@ use std::time::Duration;
 
 /// kv: Unix time of the last successful DB update.
 pub const KV_LAST_DB_SUCCESS: &str = "last_db_update_success";
+/// Last success / last error of the other update sources (`StatusInfo.update_sources`).
+pub const KV_SRC_SUCCESS_PREFIX: &str = "update_success.";
+pub const KV_SRC_ERROR_PREFIX: &str = "update_error.";
+pub const SRC_CLAMAV: &str = "clamav";
+pub const SRC_DNS_LISTS: &str = "dns_lists";
+pub const SRC_COMPONENTS: &str = "components";
+
+/// Records the outcome of one update source.
+pub async fn record_source(ctx: &Arc<Ctx>, source: &'static str, result: Result<(), String>) {
+    let now = pb_core::now_ts().to_string();
+    let _ = ctx
+        .store
+        .run(move |s| match result {
+            Ok(()) => {
+                s.kv_set(&format!("{KV_SRC_SUCCESS_PREFIX}{source}"), &now)?;
+                s.kv_delete(&format!("{KV_SRC_ERROR_PREFIX}{source}"))
+            }
+            Err(e) => {
+                let e: String = e.chars().take(300).collect();
+                s.kv_set(&format!("{KV_SRC_ERROR_PREFIX}{source}"), &e)
+            }
+        })
+        .await;
+}
 /// kv: Unix time of the first daemon start.
 pub const KV_FIRST_RUN: &str = "first_run_at";
 /// kv: all required components installed at least once.
@@ -344,6 +368,10 @@ async fn update_db_step(ctx: &Arc<Ctx>) -> UpdateResult {
                 ctx.bump_stat(StatField::DbUpdates, 1).await;
             } else {
                 messages.push("Base de menaces déjà à jour".into());
+                // The DNS lists come with the DB: an up-to-date DB means up-to-date lists.
+                if cfg.dns.enabled {
+                    record_source(ctx, SRC_DNS_LISTS, Ok(())).await;
+                }
             }
             let now = pb_core::now_ts().to_string();
             let _ = ctx
@@ -363,10 +391,14 @@ async fn update_db_step(ctx: &Arc<Ctx>) -> UpdateResult {
     let mut freshclam_ok = true;
     if cfg.updates.freshclam {
         match ctx.backends.updater.freshclam(&cfg).await {
-            Ok(m) => messages.push(m),
+            Ok(m) => {
+                messages.push(m);
+                record_source(ctx, SRC_CLAMAV, Ok(())).await;
+            }
             Err(e) => {
                 freshclam_ok = false;
                 messages.push(format!("freshclam : {e}"));
+                record_source(ctx, SRC_CLAMAV, Err(e.to_string())).await;
             }
         }
     }
@@ -385,8 +417,14 @@ async fn after_db_change(ctx: &Arc<Ctx>, before: &DbStatus, messages: &mut Vec<S
     let cfg = ctx.config();
     if cfg.dns.enabled {
         match ctx.backends.dns.rebuild_lists(&cfg).await {
-            Ok(n) => messages.push(format!("Listes DNS reconstruites : {n} domaines")),
-            Err(e) => messages.push(format!("Listes DNS : {e}")),
+            Ok(n) => {
+                messages.push(format!("Listes DNS reconstruites : {n} domaines"));
+                record_source(ctx, SRC_DNS_LISTS, Ok(())).await;
+            }
+            Err(e) => {
+                messages.push(format!("Listes DNS : {e}"));
+                record_source(ctx, SRC_DNS_LISTS, Err(e.to_string())).await;
+            }
         }
     }
     let after = ctx.engine().db_status();
@@ -455,8 +493,14 @@ async fn components_step(ctx: &Arc<Ctx>) -> UpdateResult {
         )
     } else {
         match ctx.backends.updater.update_components(&cfg).await {
-            Ok(m) => (true, m),
-            Err(e) => (false, vec![format!("Composants : {e}")]),
+            Ok(m) => {
+                record_source(ctx, SRC_COMPONENTS, Ok(())).await;
+                (true, m)
+            }
+            Err(e) => {
+                record_source(ctx, SRC_COMPONENTS, Err(e.to_string())).await;
+                (false, vec![format!("Composants : {e}")])
+            }
         }
     };
     for c in ctx.backends.updater.list_components(&ctx.config()).await {

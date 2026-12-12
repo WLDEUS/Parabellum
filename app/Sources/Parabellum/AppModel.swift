@@ -356,21 +356,49 @@ final class AppModel {
 
     // MARK: - Derived state
 
+    /// Menu bar colour (macguard): green all OK, orange something to look at (degraded, paused, late update,
+    /// open non-threat alerts), red a threat (open high / critical alert) or the daemon unreachable.
+    enum MenuBarLevel: Equatable {
+        case neutral, ok, warning, threat
+    }
+
+    var menuBarLevel: MenuBarLevel {
+        switch connection {
+        case .connecting:
+            return .neutral
+        case .unreachable:
+            return .threat
+        case .connected:
+            guard let status else { return .neutral }
+            if status.openThreats > 0 { return .threat }
+            switch status.protection {
+            case .paused, .degraded, .unknown:
+                return .warning
+            case .active:
+                return status.openAlerts > 0 || !status.warnings.isEmpty ? .warning : .ok
+            }
+        }
+    }
+
+    /// A distinct symbol per state, so the icon still reads in monochrome: a threat is no longer the same
+    /// "!" as degraded protection.
     var menuBarSymbol: String {
         switch connection {
         case .connecting:
             return "shield"
         case .unreachable:
-            return "xmark.shield"
+            return "xmark.shield.fill"
         case .connected:
             guard let status else { return "shield" }
+            if status.openThreats > 0 { return "exclamationmark.triangle.fill" }
             switch status.protection {
             case .paused:
-                return "pause.circle"
+                return "pause.circle.fill"
             case .degraded, .unknown:
                 return "exclamationmark.shield.fill"
             case .active:
-                return status.openAlerts > 0 ? "exclamationmark.shield.fill" : "checkmark.shield.fill"
+                if status.openAlerts > 0 { return "bell.badge.fill" }
+                return status.warnings.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield"
             }
         }
     }
@@ -1192,6 +1220,18 @@ final class AppModel {
         }
         if let dns, let message = dns.message, !message.isEmpty {
             banner = Banner(message: message, isError: !dns.running && dns.enabled)
+        }
+        await refreshStatus()
+        await loadAdblock()
+    }
+
+    /// Pause DNS filtering (macguard `dns pause 10m`); 0 resumes.
+    func pauseDns(minutes: Int) async {
+        let dns = await perform("dns") {
+            try await self.call(.dnsPause(minutes: minutes), as: DnsStatus.self)
+        }
+        if let until = dns?.pausedUntilDate {
+            banner = Banner(message: String(localized: "Blocage DNS en pause jusqu'à \(PBFormat.time(until))"), isError: false)
         }
         await refreshStatus()
         await loadAdblock()

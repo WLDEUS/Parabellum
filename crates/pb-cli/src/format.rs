@@ -213,6 +213,29 @@ pub fn status(s: &StatusInfo) -> String {
             let _ = writeln!(o, "  - {i}");
         }
     }
+    if !s.warnings.is_empty() {
+        let _ = writeln!(o, "À surveiller :");
+        for w in &s.warnings {
+            let _ = writeln!(o, "  - {w}");
+        }
+    }
+    if !s.scan_isolation.is_empty() {
+        let iso = match s.scan_isolation.as_str() {
+            "sandbox" => "processus non privilégié + bac à sable",
+            "user" => "processus non privilégié (sans bac à sable)",
+            _ => "dans le daemon root",
+        };
+        let clamd = match s.clamd_state.as_str() {
+            "running" => "chargé",
+            "starting" => "en chargement",
+            "stopped" => "déchargé (chargé à la demande)",
+            "failed" => "en échec (clamscan utilisé)",
+            "absent" => "non installé",
+            "off" => "désactivé (clamscan)",
+            other => other,
+        };
+        let _ = writeln!(o, "Analyse        : {iso} — clamd {clamd}");
+    }
     let r = &s.realtime;
     let _ = writeln!(
         o,
@@ -239,10 +262,19 @@ pub fn status(s: &StatusInfo) -> String {
     if let Some(e) = &db.last_error {
         let _ = writeln!(o, "                 dernière erreur de mise à jour : {e}");
     }
+    for u in s.update_sources.iter().filter(|u| u.enabled) {
+        let _ = writeln!(
+            o,
+            "  {:<38} : {}{}",
+            u.label,
+            u.last_success.map(ts).unwrap_or_else(|| "jamais".into()),
+            if u.stale { " — EN RETARD" } else { "" }
+        );
+    }
     let _ = writeln!(
         o,
-        "Alertes        : {} ouvertes — quarantaine : {} fichier(s)",
-        s.open_alerts, s.quarantined
+        "Alertes        : {} ouvertes (dont {} graves) — quarantaine : {} fichier(s)",
+        s.open_alerts, s.open_threats, s.quarantined
     );
     let _ = writeln!(
         o,
@@ -637,6 +669,9 @@ pub fn dns(d: &DnsStatus) -> String {
         let _ = write!(o, " (listes {v})");
     }
     o.push('\n');
+    if let Some(t) = d.paused_until {
+        let _ = writeln!(o, "En pause jusqu'à {}", ts(t));
+    }
     if let Some(n) = d.queries_blocked_24h {
         let _ = writeln!(o, "Requêtes bloquées (24 h) : {n}");
     }

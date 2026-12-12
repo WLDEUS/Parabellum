@@ -30,6 +30,7 @@ final class ProtocolTests: XCTestCase {
             .setComponentAutoUpdate(name: "lulu", autoUpdate: false),
             .getDns,
             .setDns(enabled: true),
+            .dnsPause(minutes: 10),
             .adblockStatus,
             .getConfig,
             .setConfig(Config()),
@@ -181,6 +182,8 @@ final class ProtocolTests: XCTestCase {
     func testRequiresAdminEdgeCases() {
         XCTAssertTrue(Request.setDns(enabled: false).requiresAdmin)
         XCTAssertFalse(Request.setDns(enabled: true).requiresAdmin)
+        XCTAssertTrue(Request.dnsPause(minutes: 10).requiresAdmin)
+        XCTAssertFalse(Request.dnsPause(minutes: 0).requiresAdmin)
         XCTAssertFalse(Request.setProtection(pausedMinutes: 0).requiresAdmin)
         XCTAssertTrue(Request.setProtection(pausedMinutes: 10).requiresAdmin)
         XCTAssertFalse(Request.setDeviceTrust(deviceId: "d", trust: .blocked).requiresAdmin)

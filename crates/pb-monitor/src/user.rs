@@ -158,3 +158,90 @@ mod tests {
         assert!(has_full_disk_access());
     }
 }
+
+/// Per-user temp folder (`confstr(_CS_DARWIN_USER_TEMP_DIR)` of the owner of `home`), found without
+/// running anything as that user: `/private/var/folders/<xx>/<id>/T` whose `<id>` folder that user
+/// owns (the most recently used one if several). Cached for 10 minutes. `None` off macOS.
+pub fn user_temp_dir(home: &std::path::Path) -> Option<PathBuf> {
+    use std::collections::HashMap;
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type Cache = Mutex<HashMap<u32, (Option<PathBuf>, Instant)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let uid = std::fs::metadata(home).ok()?.uid();
+    if uid == 0 {
+        return None;
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((p, at)) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&uid) {
+        if at.elapsed() < Duration::from_secs(600) {
+            return p.clone();
+        }
+    }
+    let found = if cfg!(target_os = "macos") {
+        temp_dir_in(std::path::Path::new("/private/var/folders"), uid)
+    } else {
+        None
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(uid, (found.clone(), Instant::now()));
+    found
+}
+
+/// `<root>/<xx>/<id>/T` owned by `uid` (see [`user_temp_dir`]).
+pub(crate) fn temp_dir_in(root: &std::path::Path, uid: u32) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut best: Option<(i64, PathBuf)> = None;
+    for a in std::fs::read_dir(root).ok()?.flatten().take(4096) {
+        let Ok(rd) = std::fs::read_dir(a.path()) else {
+            continue;
+        };
+        for b in rd.flatten().take(4096) {
+            let Ok(m) = std::fs::symlink_metadata(b.path()) else {
+                continue;
+            };
+            if !m.is_dir() || m.uid() != uid {
+                continue;
+            }
+            let t = b.path().join("T");
+            let Ok(tm) = std::fs::symlink_metadata(&t) else {
+                continue;
+            };
+            if tm.is_dir()
+                && tm.uid() == uid
+                && best.as_ref().is_none_or(|(at, _)| tm.mtime() > *at)
+            {
+                best = Some((tm.mtime(), t));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+#[cfg(test)]
+mod temp_tests {
+    use super::*;
+
+    #[test]
+    fn finds_owned_temp_dir() {
+        let root = tempfile_dir();
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        let t = root.join("ab").join("xyz").join("T");
+        std::fs::create_dir_all(&t).unwrap();
+        std::fs::create_dir_all(root.join("cd").join("other")).unwrap();
+        assert_eq!(temp_dir_in(&root, uid), Some(t));
+        assert_eq!(temp_dir_in(&root, uid.wrapping_add(4242)), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pb-tmpdir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+}

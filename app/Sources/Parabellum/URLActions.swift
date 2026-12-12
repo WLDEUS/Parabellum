@@ -68,6 +68,11 @@ enum URLActionRunner {
             await model.setProtection(pausedMinutes: minutes)
         case .resume:
             await model.setProtection(pausedMinutes: 0)
+        case .dnsPause(let minutes):
+            NSApp.activate()
+            await model.pauseDns(minutes: minutes)
+        case .dnsResume:
+            await model.pauseDns(minutes: 0)
         case .update(let target):
             await model.updateNow(target)
         case .cleanMetadata(let paths):

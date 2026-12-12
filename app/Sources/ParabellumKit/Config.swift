@@ -157,17 +157,29 @@ public struct ScanConfig: Codable, Sendable, Hashable {
     /// Max number of entries inspected per archive.
     public var archiveMaxEntries: Int = 20_000
     /// Folders watched for new files (`~` = console user's home).
-    public var watchPaths: [String] = ["~/Downloads", "~/Desktop", "~/Documents", "/Applications", "~/Applications"]
+    public var watchPaths: [String] = [
+        "~/Downloads", "~/Desktop", "~/Documents", "/Applications", "~/Applications",
+        "~/Library/Mail", "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads",
+        "/private/tmp", "$TMPDIR",
+    ]
     /// Never scanned (prefix match after `~` expansion).
     public var excludePaths: [String] = []
     public var clamavOnDemand: Bool = true
-    public var clamavRealtime: Bool = false
+    public var clamavRealtime: Bool = true
     public var mountDmg: Bool = true
     public var expandPkg: Bool = true
     /// Analysis threads of folder scans: 0 = automatic, else 1…`maxThreads`.
     public var threads: Int = 0
     /// Same bound as `SCAN_MAX_THREADS` in Rust.
     public static let maxThreads = 16
+    /// `clamd` (loaded on demand, unloaded when idle) or `clamscan`.
+    public var clamavEngine: String = "clamd"
+    /// Minutes without a scan before clamd is unloaded (1…240).
+    public var clamdIdleMinutes: Int = 10
+    /// `sandbox`, `user` or `off`: where hostile files are parsed.
+    public var isolation: String = "sandbox"
+    /// Folder names real-time events ignore.
+    public var watchSkipDirs: [String] = [".git", "node_modules", ".venv", "__pycache__"]
 
     public init() {}
 
@@ -183,6 +195,10 @@ public struct ScanConfig: Codable, Sendable, Hashable {
         case mountDmg = "mount_dmg"
         case expandPkg = "expand_pkg"
         case threads
+        case clamavEngine = "clamav_engine"
+        case clamdIdleMinutes = "clamd_idle_minutes"
+        case isolation
+        case watchSkipDirs = "watch_skip_dirs"
     }
 
     public init(from decoder: Decoder) throws {
@@ -199,6 +215,10 @@ public struct ScanConfig: Codable, Sendable, Hashable {
         mountDmg = try c.decodeOr(.mountDmg, mountDmg)
         expandPkg = try c.decodeOr(.expandPkg, expandPkg)
         threads = try c.decodeOr(.threads, threads)
+        clamavEngine = try c.decodeOr(.clamavEngine, clamavEngine)
+        clamdIdleMinutes = try c.decodeOr(.clamdIdleMinutes, clamdIdleMinutes)
+        isolation = try c.decodeOr(.isolation, isolation)
+        watchSkipDirs = try c.decodeOr(.watchSkipDirs, watchSkipDirs)
     }
 }
 
@@ -242,8 +262,8 @@ public struct FullScanConfig: Codable, Sendable, Hashable {
     /// Minutes without keyboard / mouse input before an automatic run starts (0: any time), 0…240.
     public var idleMinutes: Int = 10
     public var requireAcPower: Bool = true
-    /// ClamAV over the whole disk: hours to days (it reloads its database every 256 files).
-    public var clamav: Bool = false
+    /// ClamAV over the whole disk: cheap with the on-demand clamd, hours to days with `clamscan`.
+    public var clamav: Bool = true
     /// Mounted external volumes too (local file systems, never Time Machine backups).
     public var externalVolumes: Bool = false
 

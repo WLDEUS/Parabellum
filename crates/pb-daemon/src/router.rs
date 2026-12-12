@@ -380,8 +380,13 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                     .await?,
             )
         }
-        Request::GetDns => json(&ctx.backends.dns.status(&ctx.config()).await),
+        Request::GetDns => {
+            let mut d = ctx.backends.dns.status(&ctx.config()).await;
+            d.paused_until = ctx.dns_paused();
+            json(&d)
+        }
         Request::SetDns { enabled } => json(&set_dns(ctx, enabled).await?),
+        Request::DnsPause { minutes } => json(&dns_pause(ctx, minutes).await?),
         Request::AdblockStatus => {
             let cfg = ctx.config();
             let (chrome, safari) = ctx
@@ -392,7 +397,10 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             json(&AdblockStatus {
                 chrome_ublock: chrome,
                 safari_ublock: safari,
-                dns: ctx.backends.dns.status(&cfg).await,
+                dns: DnsStatus {
+                    paused_until: ctx.dns_paused(),
+                    ..ctx.backends.dns.status(&cfg).await
+                },
                 chrome_store_url: CHROME_UBOL_URL.into(),
                 safari_store_url: SAFARI_UBOL_URL.into(),
             })
@@ -905,6 +913,36 @@ pub async fn set_dns(ctx: &Arc<Ctx>, enabled: bool) -> Result<DnsStatus, IpcErro
     }
     tracing::info!(enabled, "DNS blocking toggled");
     Ok(status)
+}
+
+/// Longest DNS pause (a day).
+pub const DNS_PAUSE_MAX_MINUTES: u32 = 1440;
+
+/// macguard's `dns pause 10m`: the supervisor restores the original DNS servers for `minutes`, then
+/// filters again. The saved configuration is not touched.
+pub async fn dns_pause(ctx: &Arc<Ctx>, minutes: u32) -> Result<DnsStatus, IpcError> {
+    let cfg = ctx.config();
+    if minutes > 0 && !cfg.dns.enabled {
+        return Err(IpcError::new(
+            ErrorCode::BadRequest,
+            "le blocage DNS est désactivé : rien à mettre en pause",
+        ));
+    }
+    if minutes > DNS_PAUSE_MAX_MINUTES {
+        return Err(IpcError::new(
+            ErrorCode::BadRequest,
+            format!("pause DNS de {DNS_PAUSE_MAX_MINUTES} minutes au plus"),
+        ));
+    }
+    let until = (minutes > 0).then(|| pb_core::now_ts() + i64::from(minutes) * 60);
+    ctx.dns_paused_until.send_replace(until);
+    tracing::info!(minutes, "DNS blocking pause");
+    ctx.status_dirty.notify_one();
+    // Let the supervisor apply it.
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let mut st = ctx.backends.dns.status(&cfg).await;
+    st.paused_until = ctx.dns_paused();
+    Ok(st)
 }
 
 /// Validate, save and apply a new configuration. With `base` (the configuration the client edited),

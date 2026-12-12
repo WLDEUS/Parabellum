@@ -680,6 +680,9 @@ pub struct DnsStatus {
     /// off until it recovers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed_open: bool,
+    /// DNS blocking paused until this Unix time (`dns_pause`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -754,7 +757,46 @@ pub struct StatusInfo {
     /// Travel mode is on (details: `travel_status`).
     #[serde(default)]
     pub travel_active: bool,
+    // ----- macguard merge -----
+    /// Things to look at that do not degrade protection (late ClamAV / DNS list / component update…).
+    /// The menu bar icon turns orange for these, red only for open threats.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    /// Open alerts of high or critical severity (the menu bar icon turns red).
+    #[serde(default)]
+    pub open_threats: u32,
+    /// Last successful update of each source (threat DB, ClamAV signatures, DNS lists, components).
+    #[serde(default)]
+    pub update_sources: Vec<UpdateSourceStatus>,
+    /// Where hostile files are parsed: `sandbox`, `user` or `off` (see `scan.isolation`).
+    #[serde(default)]
+    pub scan_isolation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation_message: Option<String>,
+    /// On-demand clamd: `stopped`, `starting`, `running`, `failed`, `absent`, `off`.
+    #[serde(default)]
+    pub clamd_state: String,
 }
+
+/// Freshness of one update source (`StatusInfo.update_sources`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct UpdateSourceStatus {
+    /// `db`, `clamav`, `dns_lists`, `components`.
+    pub source: String,
+    /// French label.
+    pub label: String,
+    /// Updated automatically (disabled sources are never stale).
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    /// No success for more than [`UPDATE_STALE_SECS`].
+    pub stale: bool,
+}
+
+/// A source with no successful update for this long is late (macguard: "warns after 3 days").
+pub const UPDATE_STALE_SECS: i64 = 3 * 86_400;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NamedCount {

@@ -139,6 +139,35 @@ impl Config {
                 "scan.threads must be 0 (automatic) or 1..{SCAN_MAX_THREADS}"
             )));
         }
+        if ![CLAMAV_ENGINE_CLAMD, CLAMAV_ENGINE_CLAMSCAN]
+            .contains(&self.scan.clamav_engine.as_str())
+        {
+            return Err(ConfigError::Invalid(
+                "scan.clamav_engine must be \"clamd\" or \"clamscan\"".into(),
+            ));
+        }
+        if !(1..=240).contains(&self.scan.clamd_idle_minutes) {
+            return Err(ConfigError::Invalid(
+                "scan.clamd_idle_minutes must be 1..240".into(),
+            ));
+        }
+        if ![ISOLATION_SANDBOX, ISOLATION_USER, ISOLATION_OFF]
+            .contains(&self.scan.isolation.as_str())
+        {
+            return Err(ConfigError::Invalid(
+                "scan.isolation must be \"sandbox\", \"user\" or \"off\"".into(),
+            ));
+        }
+        if self
+            .scan
+            .watch_skip_dirs
+            .iter()
+            .any(|d| d.is_empty() || d.contains('/') || d == "." || d == "..")
+        {
+            return Err(ConfigError::Invalid(
+                "scan.watch_skip_dirs: plain folder names only".into(),
+            ));
+        }
         if self.full_scan.idle_minutes > FULL_SCAN_MAX_IDLE_MINUTES {
             return Err(ConfigError::Invalid(format!(
                 "full_scan.idle_minutes must be <= {FULL_SCAN_MAX_IDLE_MINUTES}"
@@ -343,10 +372,25 @@ pub struct ScanConfig {
     pub watch_paths: Vec<String>,
     /// Never scanned (prefix match after `~` expansion).
     pub exclude_paths: Vec<String>,
-    /// Run ClamAV (clamscan) for manual and volume scans (full scans: `full_scan.clamav`).
+    /// Run ClamAV for manual and volume scans (full scans: `full_scan.clamav`).
     pub clamav_on_demand: bool,
-    /// Also run ClamAV on real-time events (batched). Costly in RAM, off by default.
+    /// Also run ClamAV on real-time events. Cheap with `clamav_engine = "clamd"` (database loaded once,
+    /// unloaded when idle); with `clamscan` every event reloads the whole database.
     pub clamav_realtime: bool,
+    /// How ClamAV runs: `clamd` (started on demand by the daemon, unprivileged and sandboxed, files
+    /// streamed to it, unloaded after `clamd_idle_minutes`; ~1 GB of RAM while loaded) or `clamscan`
+    /// (one process per batch of 256 files, reloads the database every time).
+    pub clamav_engine: String,
+    /// clamd is stopped after this many minutes without a scan (1..=240).
+    pub clamd_idle_minutes: u32,
+    /// Where hostile files are parsed: `sandbox` (default: a worker process running as the console
+    /// user, or `nobody`, inside a Seatbelt profile with no network and no writes outside its own temp
+    /// folder), `user` (same worker without the Seatbelt profile) or `off` (inside the root daemon, as
+    /// before). The worker falls back to `user`, then `off`, only when it cannot start at all.
+    pub isolation: String,
+    /// Folder names whose content real-time file events ignore (`.git`, `node_modules`…: build and
+    /// package churn). What runs from them is still checked at execution.
+    pub watch_skip_dirs: Vec<String>,
     /// Scan DMG contents by mounting them read-only (`hdiutil attach -readonly -nobrowse`).
     pub mount_dmg: bool,
     /// Expand PKG (`pkgutil --expand-full`) and scan scripts + payload.
@@ -358,6 +402,21 @@ pub struct ScanConfig {
 
 /// Upper bound of `scan.threads`.
 pub const SCAN_MAX_THREADS: u32 = 16;
+
+/// `scan.clamav_engine` values.
+pub const CLAMAV_ENGINE_CLAMD: &str = "clamd";
+pub const CLAMAV_ENGINE_CLAMSCAN: &str = "clamscan";
+/// `scan.isolation` values.
+pub const ISOLATION_SANDBOX: &str = "sandbox";
+pub const ISOLATION_USER: &str = "user";
+pub const ISOLATION_OFF: &str = "off";
+
+impl ScanConfig {
+    /// ClamAV through the on-demand clamd.
+    pub fn uses_clamd(&self) -> bool {
+        self.clamav_engine == CLAMAV_ENGINE_CLAMD
+    }
+}
 
 impl Default for ScanConfig {
     fn default() -> Self {
@@ -372,10 +431,25 @@ impl Default for ScanConfig {
                 "~/Documents".into(),
                 "/Applications".into(),
                 "~/Applications".into(),
+                // Mail attachments (opened ones are saved here; Full Disk Access needed).
+                "~/Library/Mail".into(),
+                "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads".into(),
+                // Droppers like to stage payloads in temp folders.
+                "/private/tmp".into(),
+                "$TMPDIR".into(),
             ],
             exclude_paths: vec![],
             clamav_on_demand: true,
-            clamav_realtime: false,
+            clamav_realtime: true,
+            clamav_engine: CLAMAV_ENGINE_CLAMD.into(),
+            clamd_idle_minutes: 10,
+            isolation: ISOLATION_SANDBOX.into(),
+            watch_skip_dirs: vec![
+                ".git".into(),
+                "node_modules".into(),
+                ".venv".into(),
+                "__pycache__".into(),
+            ],
             mount_dmg: true,
             expand_pkg: true,
             threads: 0,
@@ -430,8 +504,9 @@ pub struct FullScanConfig {
     pub idle_minutes: u32,
     /// The automatic scan starts only on mains power.
     pub require_ac_power: bool,
-    /// Run ClamAV too. Off by default: `clamscan` reloads its database every 256 files, which turns a
-    /// whole-disk scan into hours or days; hash DB, YARA-X rules and ML still check every file.
+    /// Run ClamAV too. With `scan.clamav_engine = "clamd"` the database is loaded once for the whole
+    /// scan; with `clamscan` it is reloaded every 256 files, which turns a whole-disk scan into hours or
+    /// days (then leave this off: hash DB, YARA-X rules and ML still check every file).
     pub clamav: bool,
     /// Also scan mounted external volumes (local file systems only; never backups or network shares).
     pub external_volumes: bool,
@@ -444,7 +519,7 @@ impl Default for FullScanConfig {
             interval_days: 7,
             idle_minutes: 10,
             require_ac_power: true,
-            clamav: false,
+            clamav: true,
             external_volumes: false,
         }
     }
@@ -1198,7 +1273,17 @@ mod tests {
     #[test]
     fn full_scan_section_validates() {
         let c = Config::default();
-        assert!(c.full_scan.auto && !c.full_scan.clamav && !c.full_scan.external_volumes);
+        // ClamAV goes through the on-demand clamd: cheap enough for whole-disk scans.
+        assert!(c.full_scan.auto && c.full_scan.clamav && !c.full_scan.external_volumes);
+        assert!(c.scan.uses_clamd() && c.scan.isolation == ISOLATION_SANDBOX);
+        assert!(Config::from_toml("[scan]\nclamav_engine = \"clamdscan\"\n").is_err());
+        assert!(Config::from_toml("[scan]\nisolation = \"none\"\n").is_err());
+        assert!(Config::from_toml("[scan]\nclamd_idle_minutes = 0\n").is_err());
+        assert!(Config::from_toml("[scan]\nwatch_skip_dirs = [\"a/b\"]\n").is_err());
+        assert!(
+            Config::from_toml("[scan]\nisolation = \"off\"\nclamav_engine = \"clamscan\"\n")
+                .is_ok()
+        );
         assert_eq!(c.full_scan.interval_days, 7);
         assert!(Config::from_toml("[full_scan]\ninterval_days = 0\n").is_err());
         assert!(Config::from_toml("[full_scan]\ninterval_days = 91\n").is_err());

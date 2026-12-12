@@ -60,7 +60,8 @@ pub use devices::{diff_devices, DeviceWatcher, HidBlocker};
 pub use eslogger::{EsLoggerOptions, EsLoggerWatcher};
 pub use fs_watcher::FileWatcher;
 pub use persistence::PersistenceWatcher;
-pub use user::{console_user, has_full_disk_access, ConsoleUser};
+pub use user::{console_user, has_full_disk_access, user_temp_dir, ConsoleUser};
+pub use util::has_skipped_component;
 
 /// `MonitorHealth.monitor` value of [`FileWatcher`] (maps to `RealtimeStatus::fsevents`).
 pub const MONITOR_FSEVENTS: &str = "fsevents";

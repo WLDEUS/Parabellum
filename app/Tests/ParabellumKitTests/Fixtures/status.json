@@ -1,4 +1,5 @@
 {
+  "clamd_state": "stopped",
   "components_needing_attention": 2,
   "db": {
     "blocked_domains": 402113,
@@ -56,6 +57,7 @@
   "ml_enabled": true,
   "on_battery": false,
   "open_alerts": 3,
+  "open_threats": 1,
   "protection": "degraded",
   "quarantined": 1,
   "realtime": {
@@ -66,7 +68,28 @@
     "persistence_monitor": true
   },
   "rss_bytes": 58000000,
+  "scan_isolation": "sandbox",
   "travel_active": true,
+  "update_sources": [
+    {
+      "enabled": true,
+      "label": "Base de menaces",
+      "last_success": 1793000000,
+      "source": "db",
+      "stale": false
+    },
+    {
+      "enabled": true,
+      "label": "Signatures ClamAV",
+      "last_error": "freshclam: connexion refusée",
+      "last_success": 1792600000,
+      "source": "clamav",
+      "stale": true
+    }
+  ],
   "uptime_secs": 3600,
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "warnings": [
+    "Signatures ClamAV : pas de mise à jour réussie depuis plus de 3 jours"
+  ]
 }

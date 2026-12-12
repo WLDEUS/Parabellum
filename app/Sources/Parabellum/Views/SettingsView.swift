@@ -155,7 +155,25 @@ struct SettingsView: View {
                         : String(localized: "\(draft.scan.threads) fil(s)")
                 )
             }
-            Toggle("Utiliser aussi ClamAV en temps réel (coûteux en mémoire)", isOn: $draft.scan.clamavRealtime)
+            Toggle("Utiliser aussi ClamAV en temps réel", isOn: $draft.scan.clamavRealtime)
+            Picker("Moteur ClamAV", selection: $draft.scan.clamavEngine) {
+                Text("clamd à la demande (rapide, ~1 Go pendant les analyses)").tag("clamd")
+                Text("clamscan (léger, recharge la base à chaque lot)").tag("clamscan")
+            }
+            if draft.scan.clamavEngine == "clamd" {
+                Stepper(value: $draft.scan.clamdIdleMinutes, in: 1...240) {
+                    LabeledContent("Décharger clamd après", value: String(localized: "\(draft.scan.clamdIdleMinutes) min d'inactivité"))
+                }
+            }
+            Picker("Isolation de l'analyse", selection: $draft.scan.isolation) {
+                Text("Bac à sable (recommandé)").tag("sandbox")
+                Text("Processus non privilégié seulement").tag("user")
+                Text("Dans le daemon root (ancien mode)").tag("off")
+            }
+            if let s = model.status, !s.scanIsolation.isEmpty {
+                LabeledContent("Isolation active", value: isolationLabel(s.scanIsolation))
+                    .foregroundStyle(s.scanIsolation == draft.scan.isolation ? Color.secondary : Color.orange)
+            }
             Toggle("Analyser le contenu des DMG (montage en lecture seule)", isOn: $draft.scan.mountDmg)
             Toggle("Analyser le contenu des PKG (scripts et charge utile)", isOn: $draft.scan.expandPkg)
             Stepper(value: $draft.scan.maxFileSizeMb, in: 1...4096, step: 10) {
@@ -172,10 +190,19 @@ struct SettingsView: View {
             }
             StringListEditor(title: String(localized: "Dossiers surveillés (~ = ton dossier personnel)"), placeholder: "~/Downloads", items: $draft.scan.watchPaths)
             StringListEditor(title: String(localized: "Exclusions (préfixes de chemin)"), placeholder: "~/Projets/vm", items: $draft.scan.excludePaths)
+            StringListEditor(title: String(localized: "Dossiers ignorés en temps réel (noms)"), placeholder: "node_modules", items: $draft.scan.watchSkipDirs)
         } header: {
             Text("Analyse")
         } footer: {
-            Text("Au-delà de la taille max., les fichiers sont seulement hachés. Les limites d'archives protègent contre les bombes de décompression.")
+            Text("Au-delà de la taille max., les fichiers sont seulement hachés. Les limites d'archives protègent contre les bombes de décompression. Isolation : les fichiers sont ouverts, décompressés et analysés par un processus à tes droits (jamais root), sans réseau ni écriture hors de son dossier temporaire. $TMPDIR = ton dossier temporaire ; dans les dossiers temporaires, seuls les exécutables, scripts, archives et installeurs sont analysés.")
+        }
+    }
+
+    private func isolationLabel(_ mode: String) -> String {
+        switch mode {
+        case "sandbox": return String(localized: "bac à sable")
+        case "user": return String(localized: "non privilégiée, sans bac à sable")
+        default: return String(localized: "dans le daemon root")
         }
     }
 
@@ -208,7 +235,12 @@ struct SettingsView: View {
             }
             .disabled(!draft.fullScan.auto)
             Toggle("Inclure les volumes externes montés", isOn: $draft.fullScan.externalVolumes)
-            Toggle("Utiliser ClamAV (beaucoup plus lent sur un disque entier)", isOn: $draft.fullScan.clamav)
+            Toggle(
+                draft.scan.clamavEngine == "clamd"
+                    ? String(localized: "Utiliser ClamAV")
+                    : String(localized: "Utiliser ClamAV (beaucoup plus lent sur un disque entier avec clamscan)"),
+                isOn: $draft.fullScan.clamav
+            )
         } header: {
             Text("Analyse complète")
         } footer: {

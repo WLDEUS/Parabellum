@@ -50,7 +50,7 @@ impl From<BackendError> for IpcError {
 }
 
 /// Daemon-side scan options (mapped to the engine's options by the adapter, together with `Config`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScanOpts {
     pub origin: ScanOrigin,
     pub use_clamav: bool,

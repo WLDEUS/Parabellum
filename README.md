@@ -10,12 +10,12 @@ Antivirus personnel et open source pour **macOS 14+ sur Apple Silicon**. Un seul
 
 | Domaine | Ce que fait Parabellum | Briques |
 |---|---|---|
-| Analyse à la demande | Fichiers, dossiers, DMG (montés en lecture seule), PKG (dépaquetés), ZIP | Base de hash, YARA-X, ClamAV (`clamscan`) |
+| Analyse à la demande | Fichiers, dossiers, DMG (montés en lecture seule), PKG (dépaquetés), ZIP — ouverts par un processus non privilégié dans un bac à sable Seatbelt, jamais par le daemon root | Base de hash, YARA-X, ClamAV (`clamd` chargé à la demande, `clamscan` de secours) |
 | Rapport des alertes | Export complet (résumé par gravité / statut / type, puis chaque alerte avec chemin, SHA-256, processus) en PDF, HTML, CSV, JSON ou Markdown, filtrable par période et gravité : Alertes › Exporter, ou `parabellum export-alerts` | Rendu par le daemon (`export_alerts`) |
 | Clic droit dans le Finder | Sous-menu « Parabellum » (extension Finder) et Actions rapides : analyser, supprimer les métadonnées (copie nettoyée), chiffrer un dossier, supprimer définitivement | Extension FinderSync + `NSServices` |
 | Dossiers chiffrés | Un dossier devient `<nom>.coffre` : image disque APFS AES-256, copie vérifiée (SHA-256) avant suppression définitive de l'original ; ouverture par double-clic avec Touch ID (clé de la Secure Enclave), fichier clé ou mot de passe (secours, même sans Parabellum) | `hdiutil`, CryptoKit |
 | Suppression définitive | Réécriture aléatoire, renommage, suppression, puis suppression des instantanés Time Machine locaux pris depuis la création des fichiers (option, admin). Limites du SSD expliquées dans l'app ; FileVault reste la vraie garantie | `tmutil` |
-| Analyse complète | Tout le disque de démarrage (sauf le volume système scellé d'Apple), à la demande (`parabellum full-scan`) et automatiquement (par défaut chaque semaine, Mac inactif et sur secteur) ; fichiers iCloud non téléchargés ignorés ; volumes externes en option | Moteur Parabellum (ClamAV en option) |
+| Analyse complète | Tout le disque de démarrage (sauf le volume système scellé d'Apple), à la demande (`parabellum full-scan`) et automatiquement (par défaut chaque semaine, Mac inactif et sur secteur) ; fichiers iCloud non téléchargés ignorés ; volumes externes en option | Moteur Parabellum + ClamAV (clamd) |
 | Temps réel | Téléchargements, Bureau, Documents, Applications, programmes lancés : analyse puis quarantaine juste après | FSEvents, `eslogger` (observation seule) |
 | Persistance | Nouveaux LaunchAgents/Daemons et éléments de connexion, chasse quotidienne | Moniteur maison, osquery, BlockBlock (option) |
 | Périphériques | Scan auto des volumes externes, alerte nouveau clavier (BadUSB), Bluetooth, Thunderbolt, interfaces réseau, nouveaux Wi-Fi | IOKit, `system_profiler` |
@@ -30,7 +30,7 @@ Antivirus personnel et open source pour **macOS 14+ sur Apple Silicon**. Un seul
 | Vie privée | Demandes d'effacement RGPD (art. 17) aux courtiers en données, délai d'un mois, relances, plainte CNIL ; fuites de données de tes adresses ; Pwned Passwords ; alias e-mail ; nettoyage des métadonnées | Listes Datenanfragen + Eraser, XposedOrNot / HIBP, addy.io / SimpleLogin |
 | Suivi | App de barre de menus, notifications, rapport hebdomadaire, CLI `parabellum` | SwiftUI, Rust |
 | Mode Voyage | Un clic pour les Wi-Fi publics : VPN permanent + kill switch, DNS bloquant, coupe-feu activé et furtif (option : tout entrant bloqué), AirDrop coupé (option : Bluetooth) ; un clic rétablit exactement l'état d'avant (les réglages changés entre-temps sont gardés). Proposé, ou activé automatiquement, sur un réseau non approuvé | `socketfilterfw`, pb-vpn, pb-dns |
-| Raccourcis | Liens `parabellum://` (app Raccourcis « Ouvrir l'URL », Raycast, scripts) et CLI ; widget de bureau facultatif | URL scheme, WidgetKit |
+| Raccourcis | Liens `parabellum://` (app Raccourcis « Ouvrir l'URL », Raycast, scripts) et CLI ; trois widgets de bureau (protection et alertes, analyses et mises à jour, actions rapides) | URL scheme, WidgetKit |
 | Maintenance | Composants tiers installés depuis leurs releases officielles, signature vérifiée, mis à jour automatiquement | `pb-updater` |
 
 ## Architecture

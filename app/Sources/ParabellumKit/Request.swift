@@ -52,6 +52,9 @@ public enum Request: Sendable, Equatable {
     case getDns
     /// → `DnsStatus`
     case setDns(enabled: Bool)
+    /// Pause DNS filtering for `minutes` (1…1440) without changing the configuration; 0 resumes.
+    /// → `DnsStatus`
+    case dnsPause(minutes: Int)
     /// → `AdblockStatus`
     case adblockStatus
     /// → `Config`
@@ -227,6 +230,7 @@ public enum Request: Sendable, Equatable {
         case .setComponentAutoUpdate: return "set_component_auto_update"
         case .getDns: return "get_dns"
         case .setDns: return "set_dns"
+        case .dnsPause: return "dns_pause"
         case .adblockStatus: return "adblock_status"
         case .getConfig: return "get_config"
         case .setConfig: return "set_config"
@@ -342,6 +346,8 @@ public enum Request: Sendable, Equatable {
             return reveal
         case let .setDns(enabled):
             return !enabled
+        case let .dnsPause(minutes):
+            return minutes > 0
         case let .setProtection(pausedMinutes):
             return pausedMinutes > 0
         case let .setDeviceTrust(_, trust):
@@ -490,6 +496,8 @@ public enum Request: Sendable, Equatable {
             o["auto_update"] = .bool(autoUpdate)
         case let .setDns(enabled):
             o["enabled"] = .bool(enabled)
+        case let .dnsPause(minutes):
+            o["minutes"] = .int(Int64(minutes))
         case let .setConfig(config, preserving):
             let known = try JSONValue(encoding: config)
             if let preserving {
