@@ -113,6 +113,19 @@ final class TravelShortcutsTests: XCTestCase {
         XCTAssertFalse(ParabellumURLAction.encrypt(path: "/x").policy.requiresConfirmation)
     }
 
+    func testDnsPauseLinks() {
+        XCTAssertEqual(action("parabellum://dns/pause"), .dnsPause(minutes: 10))
+        XCTAssertEqual(action("parabellum://dns/pause?minutes=30"), .dnsPause(minutes: 30))
+        XCTAssertEqual(action("parabellum://dns/resume"), .dnsResume)
+        rejected("parabellum://dns/pause?minutes=0")
+        rejected("parabellum://dns/pause?minutes=1441")
+        rejected("parabellum://dns/pause?minutes=10&x=1")
+        // A link that lowers protection is confirmed in the app and needs a fresh authorization.
+        XCTAssertTrue(ParabellumURLAction.dnsPause(minutes: 10).policy.requiresConfirmation)
+        XCTAssertTrue(ParabellumURLAction.dnsPause(minutes: 10).policy.freshAuthorization)
+        XCTAssertFalse(ParabellumURLAction.dnsResume.policy.requiresConfirmation)
+    }
+
     func testURLActions() {
         XCTAssertEqual(action("parabellum://scan/downloads"), .scanDownloads)
         XCTAssertEqual(action("PARABELLUM://Scan/Downloads"), .scanDownloads)

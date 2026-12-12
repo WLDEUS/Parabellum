@@ -666,6 +666,10 @@ public struct DnsStatus: Codable, Sendable, Hashable {
     /// Network services whose DNS servers were changed (restored when disabled).
     public let managedServices: [String]
     public let message: String?
+    /// DNS filtering paused until this Unix time (`dns_pause`).
+    public let pausedUntil: Int64?
+
+    public var pausedUntilDate: Date? { pausedUntil.map(Date.init(unixSeconds:)) }
 
     enum CodingKeys: String, CodingKey {
         case enabled, running, listen
@@ -674,6 +678,7 @@ public struct DnsStatus: Codable, Sendable, Hashable {
         case queriesBlocked24h = "queries_blocked_24h"
         case managedServices = "managed_services"
         case message
+        case pausedUntil = "paused_until"
     }
 
     public init(from decoder: Decoder) throws {
@@ -686,6 +691,7 @@ public struct DnsStatus: Codable, Sendable, Hashable {
         queriesBlocked24h = try c.decodeIfPresent(Int.self, forKey: .queriesBlocked24h)
         managedServices = try c.decodeOr(.managedServices, [String]())
         message = try c.decodeIfPresent(String.self, forKey: .message)
+        pausedUntil = try c.decodeIfPresent(Int64.self, forKey: .pausedUntil)
     }
 }
 
@@ -760,6 +766,18 @@ public struct StatusInfo: Codable, Sendable, Hashable {
     // Travel mode
     /// Travel mode is on (details: `travel_status`).
     public let travelActive: Bool
+    // macguard merge
+    /// Not degrading, but worth a look (orange icon).
+    public let warnings: [String]
+    /// Open alerts of high / critical severity (red icon).
+    public let openThreats: Int
+    /// Last successful update per source.
+    public let updateSources: [UpdateSourceStatus]
+    /// `sandbox`, `user`, `off` (empty: older daemon).
+    public let scanIsolation: String
+    public let isolationMessage: String?
+    /// `stopped`, `starting`, `running`, `failed`, `absent`, `off` (empty: older daemon).
+    public let clamdState: String
 
     public var pausedUntilDate: Date? { pausedUntil.map(Date.init(unixSeconds:)) }
     public var lastScanDate: Date? { lastScan.map(Date.init(unixSeconds:)) }
@@ -781,6 +799,12 @@ public struct StatusInfo: Codable, Sendable, Hashable {
         case rssBytes = "rss_bytes"
         // Travel mode
         case travelActive = "travel_active"
+        case warnings
+        case openThreats = "open_threats"
+        case updateSources = "update_sources"
+        case scanIsolation = "scan_isolation"
+        case isolationMessage = "isolation_message"
+        case clamdState = "clamd_state"
     }
 
     public init(from decoder: Decoder) throws {
@@ -803,6 +827,53 @@ public struct StatusInfo: Codable, Sendable, Hashable {
         rssBytes = try c.decode(Int.self, forKey: .rssBytes)
         // Travel mode
         travelActive = try c.decodeOr(.travelActive, false)
+        warnings = try c.decodeOr(.warnings, [String]())
+        openThreats = try c.decodeOr(.openThreats, 0)
+        updateSources = try c.decodeOr(.updateSources, [UpdateSourceStatus]())
+        scanIsolation = try c.decodeOr(.scanIsolation, "")
+        isolationMessage = try c.decodeIfPresent(String.self, forKey: .isolationMessage)
+        clamdState = try c.decodeOr(.clamdState, "")
+    }
+}
+
+/// Freshness of one update source (`StatusInfo.updateSources`).
+public struct UpdateSourceStatus: Codable, Sendable, Hashable, Identifiable {
+    /// `db`, `clamav`, `dns_lists`, `components`.
+    public let source: String
+    public let label: String
+    public let enabled: Bool
+    public let lastSuccess: Int64?
+    public let lastError: String?
+    /// No success for more than 3 days.
+    public let stale: Bool
+
+    public var id: String { source }
+    public var lastSuccessDate: Date? { lastSuccess.map(Date.init(unixSeconds:)) }
+
+    public init(source: String, label: String, enabled: Bool, lastSuccess: Int64?, lastError: String?, stale: Bool) {
+        self.source = source
+        self.label = label
+        self.enabled = enabled
+        self.lastSuccess = lastSuccess
+        self.lastError = lastError
+        self.stale = stale
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case source, label, enabled
+        case lastSuccess = "last_success"
+        case lastError = "last_error"
+        case stale
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decode(String.self, forKey: .source)
+        label = try c.decodeOr(.label, source)
+        enabled = try c.decodeOr(.enabled, true)
+        lastSuccess = try c.decodeIfPresent(Int64.self, forKey: .lastSuccess)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        stale = try c.decodeOr(.stale, false)
     }
 }
 

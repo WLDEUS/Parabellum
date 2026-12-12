@@ -156,6 +156,7 @@ extension Request {
         case .quarantinePath: return String(localized: "mettre un fichier en quarantaine")
         case .setPersistenceStatus: return String(localized: "modifier un élément de persistance")
         case .setDns: return String(localized: "désactiver le blocage DNS")
+        case .dnsPause: return String(localized: "mettre le blocage DNS en pause")
         case .setProtection: return String(localized: "mettre la protection en pause")
         case .setDeviceTrust: return String(localized: "faire confiance à un périphérique")
         case .setComponentAutoUpdate: return String(localized: "désactiver la mise à jour automatique d'un composant")

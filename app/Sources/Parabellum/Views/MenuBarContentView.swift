@@ -77,13 +77,11 @@ struct MenuBarContentView: View {
     }
 
     private var headerColor: Color {
-        switch model.connection {
-        case .connected:
-            return model.status?.protection.color ?? .gray
-        case .unreachable:
-            return .red
-        case .connecting:
-            return .gray
+        switch model.menuBarLevel {
+        case .neutral: return .gray
+        case .ok: return .green
+        case .warning: return .orange
+        case .threat: return .red
         }
     }
 
@@ -106,8 +104,23 @@ struct MenuBarContentView: View {
     private var details: some View {
         if let status = model.status {
             VStack(alignment: .leading, spacing: 6) {
+                if status.openThreats > 0 {
+                    Label(
+                        status.openThreats > 1
+                            ? String(localized: "\(status.openThreats) menaces à traiter")
+                            : String(localized: "1 menace à traiter"),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(.red)
+                    .font(.callout.weight(.semibold))
+                }
                 ForEach(status.issues, id: \.self) { issue in
                     Label(issue, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.callout)
+                }
+                ForEach(status.warnings, id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.orange)
                         .font(.callout)
                 }
@@ -166,6 +179,22 @@ struct MenuBarContentView: View {
             .controlSize(.small)
             .disabled(model.isBusy("dns"))
             .padding(.vertical, 4)
+            if model.status?.dnsEnabled == true {
+                if let until = model.adblock?.dns.pausedUntilDate, until > Date() {
+                    MenuActionButton(
+                        title: String(localized: "Reprendre le blocage DNS (en pause jusqu'à \(PBFormat.time(until)))"),
+                        symbol: "play.circle"
+                    ) {
+                        Task { await model.pauseDns(minutes: 0) }
+                    }
+                    .disabled(model.isBusy("dns"))
+                } else {
+                    MenuActionButton(title: String(localized: "Pause du blocage DNS (10 min)"), symbol: "pause.circle") {
+                        Task { await model.pauseDns(minutes: 10) }
+                    }
+                    .disabled(model.isBusy("dns"))
+                }
+            }
 
             if let vpn = model.vpnStatus, vpn.profile != nil || vpn.externalService != nil {
                 Toggle(isOn: vpnBinding(vpn)) {

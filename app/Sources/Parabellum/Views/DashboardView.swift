@@ -27,6 +27,9 @@ struct DashboardView: View {
                         monitorsCard(status.realtime)
                         daemonCard(status)
                     }
+                    if !status.updateSources.isEmpty {
+                        updatesCard(status)
+                    }
                     if !model.posture.isEmpty {
                         postureCard
                     }
@@ -297,6 +300,56 @@ struct DashboardView: View {
                 .disabled(model.updateInProgress)
                 .padding(.top, 4)
             }
+        }
+    }
+
+    /// Last success per update source (macguard: warns after 3 days), scan isolation and clamd.
+    private func updatesCard(_ status: StatusInfo) -> some View {
+        Card(title: String(localized: "Mises à jour et isolation"), symbol: "clock.arrow.2.circlepath") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(status.updateSources.filter(\.enabled)) { src in
+                    HStack {
+                        Text(src.label)
+                        Spacer()
+                        if src.stale {
+                            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                        }
+                        Text(src.lastSuccessDate.map { PBFormat.relative($0) } ?? String(localized: "Jamais"))
+                            .foregroundStyle(src.stale ? Color.orange : Color.secondary)
+                    }
+                    .font(.callout)
+                    .help(src.lastError ?? "")
+                }
+                Divider()
+                InfoRow(label: String(localized: "Analyse des fichiers"), value: isolationText(status.scanIsolation), selectable: false)
+                InfoRow(label: String(localized: "clamd"), value: clamdText(status.clamdState), selectable: false)
+                if let m = status.isolationMessage {
+                    Label(m, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
+    private func isolationText(_ mode: String) -> String {
+        switch mode {
+        case "sandbox": return String(localized: "isolée (non privilégiée, bac à sable)")
+        case "user": return String(localized: "non privilégiée, sans bac à sable")
+        case "off": return String(localized: "dans le daemon root")
+        default: return "—"
+        }
+    }
+
+    private func clamdText(_ state: String) -> String {
+        switch state {
+        case "running": return String(localized: "chargé")
+        case "starting": return String(localized: "chargement…")
+        case "stopped": return String(localized: "déchargé (chargé à la demande)")
+        case "failed": return String(localized: "en échec : clamscan utilisé")
+        case "absent": return String(localized: "non installé")
+        case "off": return String(localized: "désactivé (clamscan)")
+        default: return "—"
         }
     }
 

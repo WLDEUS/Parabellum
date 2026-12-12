@@ -19,6 +19,10 @@ public enum ParabellumURLAction: Equatable, Sendable {
     case pause(minutes: Int)
     /// `parabellum://resume`
     case resume
+    /// `parabellum://dns/pause?minutes=10` (admin): DNS filtering only, configuration unchanged.
+    case dnsPause(minutes: Int)
+    /// `parabellum://dns/resume`
+    case dnsResume
     /// `parabellum://update` or `parabellum://update?target=db|components|app|all`
     case update(target: UpdateTarget)
     /// `parabellum://open/<section>` (the app checks the section exists); `parabellum://open` = dashboard.
@@ -43,6 +47,8 @@ public struct ParabellumURLError: Error, Equatable, LocalizedError, Sendable {
 
 public enum ParabellumURL {
     public static let scheme = "parabellum"
+    /// Longest DNS pause (same as the daemon: a day).
+    public static let maxDnsPauseMinutes = 1440
     /// Longest pause accepted (same as the daemon: 7 days).
     public static let maxPauseMinutes = 7 * 24 * 60
     public static let maxPaths = 20
@@ -163,6 +169,18 @@ public enum ParabellumURL {
             return .success(.pause(minutes: minutes))
         case ["resume"]:
             return done(.resume)
+        case ["dns", "pause"]:
+            if let e = only(["minutes"]) {
+                return .failure(e)
+            }
+            let raw = query["minutes"]?.first ?? "10"
+            guard !raw.isEmpty, raw.count <= 4, raw.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let minutes = Int(raw), (1...maxDnsPauseMinutes).contains(minutes) else {
+                return .failure(ParabellumURLError(String(localized: "Durée de pause DNS invalide (1 à \(maxDnsPauseMinutes) minutes).")))
+            }
+            return .success(.dnsPause(minutes: minutes))
+        case ["dns", "resume"]:
+            return done(.dnsResume)
         case ["update"]:
             if let e = only(["target"]) {
                 return .failure(e)
@@ -214,6 +232,7 @@ public enum ParabellumURL {
         (String(localized: "Désactiver le mode Voyage"), "parabellum://travel/off"),
         ("Pause de 15 minutes", "parabellum://pause?minutes=15"),
         (String(localized: "Reprendre la protection"), "parabellum://resume"),
+        (String(localized: "Pause du blocage DNS (10 min)"), "parabellum://dns/pause?minutes=10"),
         (String(localized: "Tout mettre à jour"), "parabellum://update"),
         (String(localized: "Ouvrir les alertes"), "parabellum://open/alerts"),
     ]
@@ -244,9 +263,10 @@ extension ParabellumURLAction {
         case .vpnDisconnect: return .vpnDisconnect
         case .travelOff: return .travelDisable
         case .pause(let minutes): return .setProtection(pausedMinutes: minutes)
+        case .dnsPause(let minutes): return .dnsPause(minutes: minutes)
         // The Finder actions never act on a link alone: each opens its own window (encrypt, shred) or
         // only creates copies (clean) / opens or locks an encrypted folder.
-        case .scan, .scanDownloads, .vpnConnect, .travelOn, .resume, .update, .open,
+        case .scan, .scanDownloads, .vpnConnect, .travelOn, .resume, .dnsResume, .update, .open,
              .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre: return nil
         }
     }
@@ -266,6 +286,7 @@ extension ParabellumURLAction {
         case .vpnDisconnect: return String(localized: "Un lien demande de couper le VPN.")
         case .travelOff: return String(localized: "Un lien demande de désactiver le mode Voyage.")
         case .pause(let minutes): return String(localized: "Un lien demande de mettre la protection en pause pendant \(Self.duration(minutes)).")
+        case .dnsPause(let minutes): return String(localized: "Un lien demande de mettre le blocage DNS en pause pendant \(Self.duration(minutes)).")
         default: return String(localized: "Un lien demande de réduire la protection.")
         }
     }
