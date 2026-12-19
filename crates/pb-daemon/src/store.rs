@@ -315,6 +315,13 @@ CREATE TABLE daily_reports (
 );
 "#,
     ),
+    // ----- UI latency (audit 2026-12, PERF-7): « all alerts, newest first » without a sort -----
+    (
+        5,
+        r#"
+CREATE INDEX alerts_ts_id ON alerts(ts, id);
+"#,
+    ),
 ];
 
 /// Daily reports kept (newest first).

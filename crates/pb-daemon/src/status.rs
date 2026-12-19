@@ -216,20 +216,21 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
     let fda = full_disk_access(ctx).await;
     let db = merged_db_status(ctx);
     let engine = ctx.engine();
-    let open_alerts = ctx.store.run(|s| s.count_open_alerts()).await.unwrap_or(0);
-    let open_threats = ctx.store.run(|s| s.count_open_threats()).await.unwrap_or(0);
-    let src_inputs = {
-        let db_error = ctx.state().last_update_error.clone();
-        ctx.store
-            .run(move |s| {
-                use crate::scheduler::*;
-                let src = |name: &str| -> crate::store::Result<(Option<i64>, Option<String>)> {
-                    Ok((
-                        s.kv_get_i64(&format!("{KV_SRC_SUCCESS_PREFIX}{name}"))?,
-                        s.kv_get(&format!("{KV_SRC_ERROR_PREFIX}{name}"))?,
-                    ))
-                };
-                Ok(SourceInputs {
+    // One trip to the database thread for everything the status reads there (audit 2026-12, PERF-7:
+    // six separate `spawn_blocking` hops were most of the `status` request's time).
+    let db_error = ctx.state().last_update_error.clone();
+    let (open_alerts, open_threats, src_inputs, last_scan, last_full_scan) = ctx
+        .store
+        .run(move |s| {
+            use crate::scheduler::*;
+            let src = |name: &str| -> crate::store::Result<(Option<i64>, Option<String>)> {
+                Ok((
+                    s.kv_get_i64(&format!("{KV_SRC_SUCCESS_PREFIX}{name}"))?,
+                    s.kv_get(&format!("{KV_SRC_ERROR_PREFIX}{name}"))?,
+                ))
+            };
+            let inputs = (|| {
+                Ok::<_, crate::store::StoreError>(SourceInputs {
                     db_success: s.kv_get_i64(KV_LAST_DB_SUCCESS)?,
                     db_error,
                     clamav: src(SRC_CLAMAV)?,
@@ -237,10 +238,18 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
                     components: src(SRC_COMPONENTS)?,
                     first_run: s.kv_get_i64(KV_FIRST_RUN)?,
                 })
-            })
-            .await
-            .unwrap_or_default()
-    };
+            })()
+            .unwrap_or_default();
+            Ok((
+                s.count_open_alerts().unwrap_or(0),
+                s.count_open_threats().unwrap_or(0),
+                inputs,
+                s.last_scan_finished().ok().flatten(),
+                s.kv_get_i64(crate::fullscan::KV_LAST_DONE).ok().flatten(),
+            ))
+        })
+        .await
+        .unwrap_or_default();
     let update_sources = update_sources(&cfg, &src_inputs, now);
     let iso = crate::scanworker::client::isolation_status();
     let scan_isolation = if cfg.scan.isolation == pb_core::config::ISOLATION_OFF {
@@ -255,20 +264,8 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
         &cfg.scan.isolation,
         &clamd_state,
     );
-    let last_scan = ctx
-        .store
-        .run(|s| s.last_scan_finished())
-        .await
-        .ok()
-        .flatten();
-    let last_full_scan = ctx
-        .store
-        .run(|s| s.kv_get_i64(crate::fullscan::KV_LAST_DONE))
-        .await
-        .ok()
-        .flatten();
     let q = ctx.backends.quarantine.clone();
-    let quarantined = tokio::task::spawn_blocking(move || q.list().map(|l| l.len()).unwrap_or(0))
+    let quarantined = tokio::task::spawn_blocking(move || q.count().unwrap_or(0))
         .await
         .unwrap_or(0);
     let components = ctx.backends.updater.list_components(&ctx.config()).await;

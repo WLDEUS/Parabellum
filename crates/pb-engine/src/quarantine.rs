@@ -627,6 +627,20 @@ impl Quarantine {
     }
 
     /// All entries, newest first. Unreadable entries are skipped with a warning.
+    /// Number of entries (valid ids with a metadata file), without parsing them. An entry whose
+    /// metadata cannot be read is counted here and skipped by [`Quarantine::list`].
+    pub fn count(&self) -> Result<usize, QuarantineError> {
+        Ok(fs::read_dir(&self.dir)?
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .and_then(|n| n.strip_suffix(".json"))
+                    .is_some_and(|id| validate_id(id).is_ok())
+            })
+            .count())
+    }
+
     pub fn list(&self) -> Result<Vec<QuarantineEntry>, QuarantineError> {
         let mut out = Vec::new();
         for e in fs::read_dir(&self.dir)?.flatten() {
@@ -970,12 +984,14 @@ mod tests {
         );
         assert!(json["parent_ino"].as_u64().is_some());
         assert_eq!(f.q.list().unwrap().len(), 1);
+        assert_eq!(f.q.count().unwrap(), 1, "count agrees with list (PERF-7)");
 
         let restored = f.q.restore(&e.id).unwrap();
         assert_eq!(restored, victim);
         assert_eq!(fs::read(&victim).unwrap(), content);
         assert_eq!(fs::metadata(&victim).unwrap().mode() & 0o7777, 0o751);
         assert!(f.q.list().unwrap().is_empty());
+        assert_eq!(f.q.count().unwrap(), 0);
         assert!(matches!(f.q.get(&e.id), Err(QuarantineError::NotFound(_))));
     }
 

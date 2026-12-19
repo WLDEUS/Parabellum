@@ -132,11 +132,17 @@ public enum PrivacySearch {
         )
     }
 
-    private static func parseDay(_ text: String) -> Date? {
+    /// Built once: a `DateFormatter` costs far more to create than to use, and the index is rebuilt
+    /// whenever the privacy lists change (audit 2026-12, PERF-8).
+    private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "UTC")
         f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: String(text.prefix(10)))
+        return f
+    }()
+
+    private static func parseDay(_ text: String) -> Date? {
+        dayFormatter.date(from: String(text.prefix(10)))
     }
 }

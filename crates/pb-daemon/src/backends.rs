@@ -161,6 +161,10 @@ pub trait QuarantineStore: Send + Sync + 'static {
         reason: &str,
     ) -> Result<QuarantineEntry, BackendError>;
     fn list(&self) -> Result<Vec<QuarantineEntry>, BackendError>;
+    /// Entries held, without reading them (the status asks on every event: PERF-7).
+    fn count(&self) -> Result<usize, BackendError> {
+        self.list().map(|l| l.len())
+    }
     fn get(&self, id: &str) -> Result<QuarantineEntry, BackendError>;
     /// Put the file back; returns the restored path.
     fn restore(&self, id: &str) -> Result<PathBuf, BackendError>;
