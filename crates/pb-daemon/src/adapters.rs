@@ -278,6 +278,21 @@ impl pb_engine::VerdictStore for StoreVerdicts {
             }
         }
     }
+
+    // PERF-5: stat entries share the verdict table under their own namespace; the root daemon's
+    // entries (`r:`) are never readable or writable by the scan worker (`w:`, see scanworker::client).
+    fn get_stat(&self, key: &str) -> Option<pb_engine::StatEntry> {
+        let json = self.0.verdict_get(&format!("r:{key}")).ok().flatten()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    fn put_stat(&self, key: &str, entry: &pb_engine::StatEntry) {
+        if let Ok(json) = serde_json::to_string(entry) {
+            let _ = self
+                .0
+                .verdict_put(&format!("r:{key}"), &json, pb_core::now_ts());
+        }
+    }
 }
 
 /// `pb_engine::Quarantine` behind [`QuarantineStore`].

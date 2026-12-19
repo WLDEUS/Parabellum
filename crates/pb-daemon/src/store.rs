@@ -321,7 +321,11 @@ CREATE TABLE daily_reports (
 pub const DAILY_REPORTS_KEPT: i64 = 30;
 
 /// Rows kept in `verdict_cache` (most recently used first); entries of an older engine simply age out.
-pub const VERDICT_CACHE_CAP: i64 = 500_000;
+/// Content verdicts and stat entries (PERF-5: about two rows per file of a whole-disk scan, ~0.4 KB
+/// each) share it: 1.5 M rows cover a Mac of ~700 000 files for ~0.6 GB.
+pub const VERDICT_CACHE_CAP: i64 = 1_500_000;
+/// A used verdict's age is refreshed at most this often (purge: 60 days unused).
+const VERDICT_TOUCH_EVERY: i64 = 25 * 86_400;
 
 /// Counters kept per local day in `daily_stats`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1004,31 +1008,33 @@ impl Store {
 
     /// Cached clean report for a verdict key (`pb_engine::VerdictStore`); refreshes its age.
     pub fn verdict_get(&self, key: &str) -> Result<Option<String>> {
+        // Cached statements (audit 2026-12, PERF-6): a full re-scan does one lookup per file, and
+        // preparing the SQL each time was most of its cost.
         let conn = self.lock();
-        let json: Option<String> = conn
-            .query_row(
-                "SELECT report FROM verdict_cache WHERE key = ?1",
-                [key],
-                |r| r.get(0),
-            )
+        let found: Option<(String, i64)> = conn
+            .prepare_cached("SELECT report, at FROM verdict_cache WHERE key = ?1")?
+            .query_row([key], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        if json.is_some() {
-            // At most one write per entry and day (full scans read hundreds of thousands).
-            let now = pb_core::now_ts();
-            conn.execute(
-                "UPDATE verdict_cache SET at = ?2 WHERE key = ?1 AND at < ?3",
-                params![key, now, now - 86_400],
-            )?;
+        let now = pb_core::now_ts();
+        if let Some((_, at)) = &found {
+            // The age only decides the purge (60 days unused): refreshing it at most every 25 days
+            // keeps every entry a weekly scan uses, with one write per entry and month instead of one
+            // per lookup (a write is ~10x a read: PERF-6).
+            if *at < now - VERDICT_TOUCH_EVERY {
+                conn.prepare_cached("UPDATE verdict_cache SET at = ?2 WHERE key = ?1")?
+                    .execute(params![key, now])?;
+            }
         }
-        Ok(json)
+        Ok(found.map(|(j, _)| j))
     }
 
     pub fn verdict_put(&self, key: &str, report_json: &str, now: i64) -> Result<()> {
-        self.lock().execute(
-            "INSERT INTO verdict_cache(key, report, at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(key) DO UPDATE SET report = excluded.report, at = excluded.at",
-            params![key, report_json, now],
-        )?;
+        self.lock()
+            .prepare_cached(
+                "INSERT INTO verdict_cache(key, report, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET report = excluded.report, at = excluded.at",
+            )?
+            .execute(params![key, report_json, now])?;
         Ok(())
     }
 
@@ -2202,5 +2208,79 @@ mod tests {
             Some(Verdict::Suspicious)
         );
         assert_eq!(parse_enum::<Verdict>("nope"), None);
+    }
+}
+
+/// PERF report (audit 2026-12): cost of one stat-cache lookup in the real database (WAL, on disk).
+/// `cargo test -p pb-daemon --release stat_lookup_cost -- --ignored --nocapture`
+#[cfg(test)]
+mod perf {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn stat_lookup_cost() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("p.sqlite")).unwrap();
+        let entry = pb_engine::StatEntry {
+            sha256: "ab".repeat(32),
+            rules_fp: "cd".repeat(8),
+            clamav_db: Some("27000/Sat Oct 25 2026".into()),
+            at: 1_797_000_000,
+            allowlisted: false,
+            report: pb_core::model::ScanReport {
+                size: 123_456,
+                ..Default::default()
+            },
+        };
+        let json = serde_json::to_string(&entry).unwrap();
+        let n = 50_000;
+        let t = std::time::Instant::now();
+        for i in 0..n {
+            store
+                .verdict_put(&format!("r:st1:{i:032x}"), &json, 1_797_000_000)
+                .unwrap();
+        }
+        let put_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        let t = std::time::Instant::now();
+        for i in 0..n {
+            let j = store
+                .verdict_get(&format!("r:st1:{i:032x}"))
+                .unwrap()
+                .unwrap();
+            let _: pb_engine::StatEntry = serde_json::from_str(&j).unwrap();
+        }
+        let get_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        let t = std::time::Instant::now();
+        for i in 0..n {
+            let _ = store
+                .verdict_get(&format!("r:st1:{i:032x}"))
+                .unwrap()
+                .unwrap();
+        }
+        let sql_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            let _: pb_engine::StatEntry = serde_json::from_str(&json).unwrap();
+        }
+        println!(
+            "PERF-DETAIL sql_only_us={sql_us:.2} json_only_us={:.2}",
+            t.elapsed().as_secs_f64() * 1e6 / n as f64
+        );
+        store
+            .lock()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        let bytes = std::fs::metadata(dir.path().join("p.sqlite"))
+            .unwrap()
+            .len();
+        println!(
+            "PERF-DETAIL db_bytes_per_row={:.0}",
+            bytes as f64 / n as f64
+        );
+        println!(
+            "PERF {{\"measure\":\"stat_cache_sqlite\",\"n\":{n},\"entry_bytes\":{},\"put_us\":{put_us:.2},\"get_us\":{get_us:.2}}}",
+            json.len()
+        );
     }
 }

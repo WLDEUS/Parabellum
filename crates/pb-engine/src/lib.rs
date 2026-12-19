@@ -124,6 +124,10 @@ pub struct ScanOptions {
     pub workers: usize,
     /// ClamAV through this `clamd` socket (files streamed one by one) instead of `clamscan` batches.
     pub clamd_socket: Option<PathBuf>,
+    /// Incremental scans (PERF-5): an unchanged file whose clean verdict is younger than this keeps it
+    /// across ClamAV database updates (our hash DB is still checked every time, and new rules or
+    /// models still invalidate it). 0: every ClamAV database update re-reads every file.
+    pub clamav_recheck_secs: u64,
 }
 
 /// `SF_DATALESS` (`sys/stat.h`): the content lives in the cloud and is fetched when the file is read.
@@ -173,6 +177,7 @@ impl ScanOptions {
             skip_dataless: false,
             workers: 1,
             clamd_socket: None,
+            clamav_recheck_secs: u64::from(cfg.scan.clamav_recheck_days) * 86_400,
         }
     }
 
@@ -279,6 +284,105 @@ impl CacheKey {
 pub trait VerdictStore: Send + Sync {
     fn get(&self, key: &str) -> Option<ScanReport>;
     fn put(&self, key: &str, report: &ScanReport);
+    /// Incremental scans (audit 2026-12, PERF-5): clean verdict of an unchanged file, found from its
+    /// `stat` alone (no read). See [`StatEntry`]. Default: no such cache.
+    fn get_stat(&self, _key: &str) -> Option<StatEntry> {
+        None
+    }
+    fn put_stat(&self, _key: &str, _entry: &StatEntry) {}
+}
+
+/// What an incremental re-scan needs to trust an unchanged file without reading it: its SHA-256 (checked
+/// against the *current* hash DB, which changes every night), the fingerprint of everything else the
+/// verdict depends on (rules, patterns, models, signers, ClamAV, options), and the clean report.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StatEntry {
+    pub sha256: String,
+    pub rules_fp: String,
+    /// ClamAV signature set the verdict was made with (`None`: ClamAV not used).
+    #[serde(default)]
+    pub clamav_db: Option<String>,
+    /// When the file was last fully analysed (Unix seconds).
+    #[serde(default)]
+    pub at: i64,
+    /// Clean because its hash is on an allowlist: reused only while it still is.
+    #[serde(default)]
+    pub allowlisted: bool,
+    pub report: ScanReport,
+}
+
+/// The path's `stat` and the open file's `fstat` name the same, unchanged file.
+fn same_identity(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    (
+        a.dev(),
+        a.ino(),
+        a.len(),
+        a.mtime(),
+        a.mtime_nsec(),
+        a.ctime(),
+        a.ctime_nsec(),
+    ) == (
+        b.dev(),
+        b.ino(),
+        b.len(),
+        b.mtime(),
+        b.mtime_nsec(),
+        b.ctime(),
+        b.ctime_nsec(),
+    )
+}
+
+/// `ClamAV 1.4.1/27000/Sat Oct 25 2026` → (`ClamAV 1.4.1`, `27000/Sat Oct 25 2026`).
+fn split_clamav_version(v: &str) -> (&str, Option<&str>) {
+    match v.split_once('/') {
+        Some((engine, db)) => (engine, Some(db)),
+        None => (v, None),
+    }
+}
+
+/// Key of the stat cache: path (bundle / inert-text decisions depend on it), identity and change
+/// markers of the file, and the options.
+fn stat_key(path: &Path, m: &std::fs::Metadata, opts_fp: u64) -> String {
+    let mut h = Sha256::new();
+    h.update(path.as_os_str().as_encoded_bytes());
+    h.update([0]);
+    h.update(
+        format!(
+            "{}:{}:{}:{}:{}:{}:{}:{:x}",
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec(),
+            opts_fp
+        )
+        .as_bytes(),
+    );
+    // 128 bits are plenty for a cache key and keep a million rows small (PERF-6).
+    format!("st1:{}", hex::encode(&h.finalize()[..16]))
+}
+
+/// SHA-256 of every regular file under `dir` (sorted relative paths and contents): the bundle's rules
+/// and models, whatever their names.
+fn hash_tree(h: &mut Sha256, dir: &Path) {
+    let mut files: Vec<PathBuf> = walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .collect();
+    files.sort();
+    for f in files {
+        let rel = f.strip_prefix(dir).unwrap_or(&f);
+        let bytes = std::fs::read(&f).unwrap_or_default();
+        h.update((rel.as_os_str().len() as u64).to_le_bytes());
+        h.update(rel.as_os_str().as_encoded_bytes());
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
 }
 
 /// The scanning engine. `Send + Sync`; share it behind an `Arc`.
@@ -305,6 +409,9 @@ pub struct Engine {
     scan_cache: Mutex<TwoGenCache<CacheKey, ScanReport>>,
     /// Everything a verdict depends on besides the content and the options (hex SHA-256).
     content_fp: String,
+    /// Same, minus the hash lists and the DB version, and with ClamAV's engine version only: what an
+    /// unchanged file's clean verdict depends on across nightly DB updates (PERF-5).
+    rules_fp: String,
     /// Where DMGs are mounted (default: the daemon's private `tmp/`; the unprivileged scan worker uses
     /// its own folder).
     work_dir: Option<PathBuf>,
@@ -422,6 +529,8 @@ pub(crate) struct Analysis {
     pub cache_key: Option<CacheKey>,
     /// Key in the persistent verdict store (top-level on-disk files, store attached, not allowlisted).
     pub persist_key: Option<String>,
+    /// Stat-cache key and content hash, written with the verdict when it is self-contained (PERF-5).
+    pub stat_key: Option<(String, String)>,
     /// Sent to ClamAV and no answer merged yet: the verdict is incomplete, never persisted.
     pub clamav_pending: bool,
     /// (dev, ino, size, mtime, ctime) of the file we read, checked again after clamscan re-opened it
@@ -445,6 +554,7 @@ impl Analysis {
             trusted: false,
             allowlisted: false,
             persist_key: None,
+            stat_key: None,
             clamav_pending: false,
             clamav_identity: None,
             clamav_path: None,
@@ -780,6 +890,7 @@ impl Engine {
             sign_cache: Mutex::new(TwoGenCache::new(SIGN_CACHE_CAPACITY)),
             scan_cache: Mutex::new(TwoGenCache::new(SCAN_CACHE_CAPACITY)),
             content_fp: String::new(),
+            rules_fp: String::new(),
             work_dir: None,
             mounter: None,
             verdicts: RwLock::new(None),
@@ -787,6 +898,11 @@ impl Engine {
         let mut engine = engine;
         engine.content_fp =
             engine.compute_content_fingerprint(builtin_src.as_deref(), &paths.signatures_dir());
+        engine.rules_fp = engine.compute_rules_fingerprint(
+            builtin_src.as_deref(),
+            &paths.signatures_dir(),
+            bundle.as_deref(),
+        );
         let s = engine.stats();
         tracing::info!(
             db = ?s.db_version, malware_hashes = s.malware_hashes, allow_hashes = s.allow_hashes, yara_rules = s.yara_rules,
@@ -896,6 +1012,114 @@ impl Engine {
         }
         field(format!("{:?}", self.clamav.as_ref().map(|c| c.version.clone())).as_bytes());
         hex::encode(h.finalize())
+    }
+
+    fn compute_rules_fingerprint(
+        &self,
+        builtin: Option<&[u8]>,
+        signatures: &Path,
+        bundle: Option<&Path>,
+    ) -> String {
+        let mut h = Sha256::new();
+        let field = |h: &mut Sha256, b: &[u8]| {
+            h.update((b.len() as u64).to_le_bytes());
+            h.update(b);
+        };
+        field(&mut h, b"rules-fp-1");
+        field(&mut h, env!("CARGO_PKG_VERSION").as_bytes());
+        field(&mut h, builtin.unwrap_or_default());
+        hash_tree(&mut h, signatures);
+        if let Some(b) = bundle {
+            // Everything in the bundle that can change a verdict, except the hash lists (checked
+            // against the current DB at every re-scan) and data no file verdict reads.
+            for sub in ["yara", "ml", "allow", "clamav"] {
+                field(&mut h, sub.as_bytes());
+                hash_tree(&mut h, &b.join(sub));
+            }
+        }
+        field(&mut h, format!("{}", self.stats().yara_rules).as_bytes());
+        for m in &self.model_infos {
+            field(
+                &mut h,
+                format!("{:?}/{:?}/{:?}", m.loaded, m.version, m.threshold).as_bytes(),
+            );
+        }
+        field(
+            &mut h,
+            format!(
+                "{}/{}/{}",
+                self.ml_threshold, self.ml_script_threshold, self.ml_only_untrusted
+            )
+            .as_bytes(),
+        );
+        let clam = self.clamav.as_ref().and_then(|c| c.version.clone());
+        field(
+            &mut h,
+            clam.as_deref()
+                .map(|v| split_clamav_version(v).0)
+                .unwrap_or("")
+                .as_bytes(),
+        );
+        // Stored in every stat entry: 64 bits identify a rule set well enough (a collision only
+        // matters if it also matches an unchanged file's old entry).
+        hex::encode(&h.finalize()[..8])
+    }
+
+    fn put_stat(
+        &self,
+        store: &dyn VerdictStore,
+        key: &str,
+        sha256: String,
+        report: ScanReport,
+        allowlisted: bool,
+    ) {
+        store.put_stat(
+            key,
+            &StatEntry {
+                sha256,
+                rules_fp: self.rules_fp.clone(),
+                clamav_db: self.clamav_db(),
+                at: pb_core::now_ts(),
+                allowlisted,
+                report,
+            },
+        );
+    }
+
+    /// ClamAV's signature-set part of its version (`None` without ClamAV).
+    fn clamav_db(&self) -> Option<String> {
+        let v = self.clamav.as_ref()?.version.as_deref()?;
+        split_clamav_version(v).1.map(str::to_owned)
+    }
+
+    /// PERF-5: clean verdict of an unchanged file from its `stat` alone, re-checked against the current
+    /// hash DB. `None`: the file must be read.
+    fn stat_hit(&self, ctx: &Ctx<'_>, key: &str) -> Option<ScanReport> {
+        let store = self.verdict_store()?;
+        let e = store.get_stat(key)?;
+        if e.rules_fp != self.rules_fp || e.report.verdict != Verdict::Clean {
+            return None;
+        }
+        // ClamAV never runs on allowlisted files: its updates do not concern them.
+        let clam_used = ctx.opts.use_clamav && self.clamav_usable(ctx.opts) && !e.allowlisted;
+        if clam_used {
+            let same_db = e.clamav_db.is_some() && e.clamav_db == self.clamav_db();
+            let young = ctx.opts.clamav_recheck_secs > 0
+                && pb_core::now_ts().saturating_sub(e.at) < ctx.opts.clamav_recheck_secs as i64;
+            if !(same_db || young) || e.clamav_db.is_none() {
+                return None;
+            }
+        }
+        let mut d = [0u8; 32];
+        hex::decode_to_slice(&e.sha256, &mut d).ok()?;
+        // The hash DB changes every night: an unchanged file listed since is analysed again.
+        if self.malware.contains(&d) {
+            return None;
+        }
+        if e.allowlisted != self.is_allowlisted(&d) {
+            return None;
+        }
+        Some(e.report)
     }
 
     fn is_allowlisted(&self, d: &hashdb::Digest) -> bool {
@@ -1392,6 +1616,25 @@ impl Engine {
                     stored.path = String::new();
                     stored.duration_ms = 0;
                     store.put(&key, &stored);
+                    if let Some((sk, sha)) = a.stat_key.take() {
+                        self.put_stat(&*store, &sk, sha, stored, false);
+                    }
+                }
+            }
+        }
+        if a.allowlisted {
+            if let (Some((sk, sha)), Some(store)) = (a.stat_key.take(), self.verdict_store()) {
+                let r = &a.report;
+                if r.verdict == Verdict::Clean
+                    && r.error.is_none()
+                    && r.signing.is_none()
+                    && r.kind != FileKind::AppBundle
+                    && !a.clamav_pending
+                {
+                    let mut stored = r.clone();
+                    stored.path = String::new();
+                    stored.duration_ms = 0;
+                    self.put_stat(&*store, &sk, sha, stored, true);
                 }
             }
         }
@@ -1433,12 +1676,49 @@ impl Engine {
         sink: &mut dyn FnMut(ScanReport),
     ) -> Analysis {
         let mut a = Analysis::new(display);
-        if depth == 0
-            && !ctx.opts.follow_symlinks
-            && std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-        {
-            a.note("symbolic link not followed");
-            return a;
+        let pre = if depth == 0 {
+            let m = if ctx.opts.follow_symlinks {
+                std::fs::metadata(path)
+            } else {
+                std::fs::symlink_metadata(path)
+            };
+            if !ctx.opts.follow_symlinks && m.as_ref().is_ok_and(|m| m.file_type().is_symlink()) {
+                a.note("symbolic link not followed");
+                return a;
+            }
+            m.ok().filter(|m| m.is_file())
+        } else {
+            None
+        };
+        // PERF-5: unchanged file → verdict from `stat` alone, before opening it (in-memory cache, then
+        // the persistent stat cache re-checked against the current hash DB).
+        let mut stat_key_s = None;
+        if let Some(m) = &pre {
+            let key = CacheKey::new(m, ctx.fingerprint);
+            if let Some(mut hit) = self.scan_cache.lock().ok().and_then(|mut c| c.get(&key)) {
+                hit.path = std::mem::take(&mut a.report.path);
+                hit.cached = true;
+                hit.duration_ms = a.started.elapsed().as_millis() as u64;
+                a.report = hit;
+                a.done = true;
+                return a;
+            }
+            let sk = stat_key(path, m, ctx.fingerprint);
+            if let Some(mut hit) = self.stat_hit(ctx, &sk) {
+                hit.path = std::mem::take(&mut a.report.path);
+                hit.size = m.len();
+                hit.cached = true;
+                hit.duration_ms = a.started.elapsed().as_millis() as u64;
+                if let Ok(mut c) = self.scan_cache.lock() {
+                    let mut stored = hit.clone();
+                    stored.path = String::new();
+                    c.insert(key, stored);
+                }
+                a.report = hit;
+                a.done = true;
+                return a;
+            }
+            stat_key_s = Some(sk);
         }
         let opened = if ctx.opts.follow_symlinks && depth == 0 {
             use std::os::unix::fs::OpenOptionsExt;
@@ -1520,10 +1800,27 @@ impl Engine {
             None
         };
         drop(file);
+        if depth == 0 && !partial && self.is_allowlisted(&digest) {
+            // PERF-5: known-good files (allowlists) are the bulk of a system disk; stat-cache them too.
+            a.stat_key = stat_key_s
+                .take()
+                .filter(|_| pre.as_ref().is_some_and(|p| same_identity(p, &meta)))
+                .map(|k| (k, hex::encode(digest)));
+        }
         if depth == 0 && !partial && !self.is_allowlisted(&digest) {
             if let Some(store) = self.verdict_store() {
                 let key = self.persist_key(ctx, path, &digest, &data, tail.as_deref(), truncated);
+                // The stat must still describe what we read (fstat on the open fd).
+                let sk = stat_key_s
+                    .take()
+                    .filter(|_| pre.as_ref().is_some_and(|p| same_identity(p, &meta)));
                 if let Some(mut hit) = store.get(&key) {
+                    if let Some(sk) = sk {
+                        let mut stored = hit.clone();
+                        stored.path = String::new();
+                        stored.duration_ms = 0;
+                        self.put_stat(&*store, &sk, hex::encode(digest), stored, false);
+                    }
                     hit.path = std::mem::take(&mut a.report.path);
                     hit.cached = true;
                     hit.duration_ms = a.started.elapsed().as_millis() as u64;
@@ -1532,6 +1829,7 @@ impl Engine {
                     return a;
                 }
                 a.persist_key = Some(key);
+                a.stat_key = sk.map(|k| (k, hex::encode(digest)));
             }
         }
         let info = ContentInfo {
@@ -1562,6 +1860,7 @@ impl Engine {
             // ClamAV wanted but skipped for this path (unbatchable name): a clean verdict here would let
             // a copy under a normal name skip ClamAV too.
             a.persist_key = None;
+            a.stat_key = None;
         }
         a
     }
@@ -1812,5 +2111,7 @@ fn load_model(
     (model, info)
 }
 
+#[cfg(test)]
+mod perf_bench;
 #[cfg(test)]
 mod tests;

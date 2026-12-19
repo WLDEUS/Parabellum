@@ -1251,3 +1251,142 @@ fn huge_sparse_file_gets_a_partial_fingerprint_fast() {
     );
     assert!(!r.cached);
 }
+
+/// Verdict store that also keeps stat entries (PERF-5).
+#[derive(Default)]
+struct StatVerdicts {
+    v: Mutex<std::collections::HashMap<String, ScanReport>>,
+    s: Mutex<std::collections::HashMap<String, StatEntry>>,
+    stat_gets: std::sync::atomic::AtomicUsize,
+}
+
+impl VerdictStore for StatVerdicts {
+    fn get(&self, key: &str) -> Option<ScanReport> {
+        self.v.lock().unwrap().get(key).cloned()
+    }
+    fn put(&self, key: &str, report: &ScanReport) {
+        self.v.lock().unwrap().insert(key.into(), report.clone());
+    }
+    fn get_stat(&self, key: &str) -> Option<StatEntry> {
+        self.stat_gets.fetch_add(1, Ordering::Relaxed);
+        self.s.lock().unwrap().get(key).cloned()
+    }
+    fn put_stat(&self, key: &str, e: &StatEntry) {
+        self.s.lock().unwrap().insert(key.into(), e.clone());
+    }
+}
+
+/// Rewrites the installed bundle's manifest version: what a nightly DB with unchanged rules looks like.
+fn bump_db_version(paths: &Paths, version: &str) {
+    let m = paths.db_current().join(pb_core::db::MANIFEST_FILE);
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&m).unwrap()).unwrap();
+    v["version"] = serde_json::Value::String(version.into());
+    std::fs::write(&m, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+/// PERF-5 / audit 2026-12: an unchanged file keeps its clean verdict across a new nightly DB without
+/// being read; a file listed in the new DB, a modified file, or new rules are analysed again.
+#[test]
+fn incremental_scan_survives_new_db_but_not_new_threats_or_changes() {
+    let f = fixture();
+    install_bundle(&f.paths, &[], &[], |_| {});
+    let store = Arc::new(StatVerdicts::default());
+    let fresh = || {
+        let e = Engine::load(&f.paths, &Config::default()).unwrap();
+        e.set_verdict_store(store.clone());
+        e
+    };
+    let a = f.data.join("a.sh");
+    std::fs::write(&a, b"#!/bin/sh\necho a\n").unwrap();
+    let later_bad = f.data.join("dropper.sh");
+    std::fs::write(&later_bad, MALWARE_SAMPLE).unwrap();
+
+    let e1 = fresh();
+    assert!(!e1.scan_file(&a, &opts()).cached);
+    assert_eq!(e1.scan_file(&later_bad, &opts()).verdict, Verdict::Clean);
+    assert_eq!(
+        store.s.lock().unwrap().len(),
+        2,
+        "both clean files stat-cached"
+    );
+
+    // Next night: new DB version (content fingerprint changes), same rules → served from stat.
+    bump_db_version(&f.paths, "2026.10.26.1");
+    let e2 = fresh();
+    assert_ne!(e2.content_fingerprint(), e1.content_fingerprint());
+    assert_eq!(e2.rules_fp, e1.rules_fp);
+    let r = e2.scan_file(&a, &opts());
+    assert!(r.cached && r.verdict == Verdict::Clean, "{r:?}");
+    assert_eq!(r.path, a.to_string_lossy());
+
+    // Next night again, and the dropper's hash is now in the DB: never served from the cache.
+    let b = f.paths.db_current();
+    write_digests(&b.join("hashes/malware.sha256"), &[MALWARE_SAMPLE]);
+    bump_db_version(&f.paths, "2026.10.27.1");
+    let e3 = fresh();
+    let r = e3.scan_file(&later_bad, &opts());
+    assert_eq!(r.verdict, Verdict::Malicious, "{r:?}");
+    assert!(!r.cached);
+
+    // Modified file (new mtime / size) → analysed again.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&a, b"#!/bin/sh\necho a changed\n").unwrap();
+    assert!(!e3.scan_file(&a, &opts()).cached);
+    // Its new verdict is cached for the next engine.
+    assert!(fresh().scan_file(&a, &opts()).cached);
+
+    // New bundle rules (same count, other content) → rules fingerprint changes → read again.
+    std::fs::write(
+        b.join("yara/test.yar"),
+        "rule Test_Marker { meta: family = \"MacOS.Test.Marker\" severity = \"high\" description = \"test rule\" \
+         strings: $m = \"PARABELLUM-OTHER-MARKER\" condition: $m }",
+    )
+    .unwrap();
+    bump_db_version(&f.paths, "2026.10.28.1");
+    let e4 = fresh();
+    assert_ne!(e4.rules_fp, e3.rules_fp);
+    assert!(!e4.scan_file(&a, &opts()).cached);
+
+    // Other options → other key.
+    let mut o = opts();
+    o.scan_inert_text = true;
+    assert!(!fresh().scan_file(&a, &o).cached);
+}
+
+#[test]
+fn clamav_version_split() {
+    assert_eq!(
+        split_clamav_version("ClamAV 1.4.1/27000/Sat Oct 25 2026"),
+        ("ClamAV 1.4.1", Some("27000/Sat Oct 25 2026"))
+    );
+    assert_eq!(split_clamav_version("ClamAV 1.4.1"), ("ClamAV 1.4.1", None));
+}
+
+#[test]
+fn incremental_scan_keeps_allowlisted_files_only_while_allowlisted() {
+    let f = fixture();
+    let known = b"#!/bin/sh\n# a known-good helper\n".as_slice();
+    install_bundle(&f.paths, &[], &[known], |_| {});
+    let store = Arc::new(StatVerdicts::default());
+    let fresh = || {
+        let e = Engine::load(&f.paths, &Config::default()).unwrap();
+        e.set_verdict_store(store.clone());
+        e
+    };
+    let p = f.data.join("install-sh");
+    std::fs::write(&p, known).unwrap();
+    assert!(!fresh().scan_file(&p, &opts()).cached);
+    assert_eq!(
+        store.s.lock().unwrap().len(),
+        1,
+        "allowlisted file stat-cached"
+    );
+    bump_db_version(&f.paths, "2026.10.26.1");
+    assert!(fresh().scan_file(&p, &opts()).cached);
+    // Taken off the allowlist the next night → read again.
+    let b = f.paths.db_current();
+    write_digests(&b.join("hashes/allow.sha256"), &[]);
+    bump_db_version(&f.paths, "2026.10.27.1");
+    let r = fresh().scan_file(&p, &opts());
+    assert!(!r.cached, "{r:?}");
+}

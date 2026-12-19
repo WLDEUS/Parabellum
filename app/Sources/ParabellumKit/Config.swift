@@ -180,6 +180,9 @@ public struct ScanConfig: Codable, Sendable, Hashable {
     public var isolation: String = "sandbox"
     /// Folder names real-time events ignore.
     public var watchSkipDirs: [String] = [".git", "node_modules", ".venv", "__pycache__"]
+    /// Incremental scans: days an unchanged file keeps its clean verdict across ClamAV updates (0…90,
+    /// 0 = every ClamAV update re-reads every file).
+    public var clamavRecheckDays: Int = 0
 
     public init() {}
 
@@ -199,6 +202,7 @@ public struct ScanConfig: Codable, Sendable, Hashable {
         case clamdIdleMinutes = "clamd_idle_minutes"
         case isolation
         case watchSkipDirs = "watch_skip_dirs"
+        case clamavRecheckDays = "clamav_recheck_days"
     }
 
     public init(from decoder: Decoder) throws {
@@ -219,6 +223,7 @@ public struct ScanConfig: Codable, Sendable, Hashable {
         clamdIdleMinutes = try c.decodeOr(.clamdIdleMinutes, clamdIdleMinutes)
         isolation = try c.decodeOr(.isolation, isolation)
         watchSkipDirs = try c.decodeOr(.watchSkipDirs, watchSkipDirs)
+        clamavRecheckDays = try c.decodeOr(.clamavRecheckDays, clamavRecheckDays)
     }
 }
 

@@ -88,6 +88,11 @@ pub enum ToWorker {
         rid: u64,
         report: Option<ScanReport>,
     },
+    /// Answer to [`FromWorker::StatGet`] (PERF-5).
+    StatReply {
+        rid: u64,
+        entry: Option<Box<pb_engine::StatEntry>>,
+    },
     /// Answer to [`FromWorker::Attach`].
     Attached {
         rid: u64,
@@ -147,6 +152,16 @@ pub enum FromWorker {
     CachePut {
         key: String,
         report: Box<ScanReport>,
+    },
+    /// Incremental-scan entry of an unchanged file (PERF-5), stored by the daemon under the worker's
+    /// own namespace.
+    StatGet {
+        rid: u64,
+        key: String,
+    },
+    StatPut {
+        key: String,
+        entry: Box<pb_engine::StatEntry>,
     },
     /// Attach a disk image under the worker's `mnt/` folder: `hdiutil` cannot work inside the Seatbelt
     /// profile, so the daemon runs it as the worker's user, outside the sandbox.
@@ -229,5 +244,83 @@ mod tests {
         assert!(read_line(&mut r, &mut buf).is_err());
         // Unknown message types are rejected, not ignored.
         assert!(serde_json::from_str::<FromWorker>(r#"{"t":"exec","cmd":"/bin/sh"}"#).is_err());
+    }
+}
+
+/// PERF report (audit 2026-12): cost of one worker ↔ daemon round trip on the real framing (two OS pipes,
+/// JSON lines, a stat entry of realistic size). `cargo test -p pb-daemon --release pipe_round_trip -- --ignored --nocapture`
+#[cfg(test)]
+mod perf {
+    use super::*;
+    use std::io::BufReader;
+    use std::os::fd::FromRawFd;
+
+    fn pipe() -> (std::fs::File, std::fs::File) {
+        let mut fds = [0; 2];
+        // SAFETY: two valid ints for pipe(2).
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: fresh descriptors we own.
+        unsafe {
+            (
+                std::fs::File::from_raw_fd(fds[0]),
+                std::fs::File::from_raw_fd(fds[1]),
+            )
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn pipe_round_trip() {
+        let (to_d_r, mut to_d_w) = pipe();
+        let (to_w_r, mut to_w_w) = pipe();
+        let entry = pb_engine::StatEntry {
+            sha256: "ab".repeat(32),
+            rules_fp: "cd".repeat(32),
+            clamav_db: Some("27000/Sat Oct 25 2026".into()),
+            at: 1_797_000_000,
+            allowlisted: false,
+            report: ScanReport {
+                path: String::new(),
+                size: 123_456,
+                ..Default::default()
+            },
+        };
+        let daemon = std::thread::spawn(move || {
+            let mut r = BufReader::new(to_d_r);
+            let mut buf = Vec::new();
+            while let Ok(Some(())) = read_line(&mut r, &mut buf) {
+                let msg: FromWorker = serde_json::from_slice(&buf).unwrap();
+                if let FromWorker::StatGet { rid, .. } = msg {
+                    write_msg(
+                        &mut to_w_w,
+                        &ToWorker::StatReply {
+                            rid,
+                            entry: Some(Box::new(entry.clone())),
+                        },
+                    )
+                    .unwrap();
+                }
+            }
+        });
+        let mut r = BufReader::new(to_w_r);
+        let mut buf = Vec::new();
+        let n = 20_000u64;
+        let t = std::time::Instant::now();
+        for rid in 0..n {
+            write_msg(
+                &mut to_d_w,
+                &FromWorker::StatGet {
+                    rid,
+                    key: format!("st1:{}", "0f".repeat(32)),
+                },
+            )
+            .unwrap();
+            read_line(&mut r, &mut buf).unwrap();
+            let _: ToWorker = serde_json::from_slice(&buf).unwrap();
+        }
+        let us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+        println!("PERF {{\"measure\":\"worker_pipe_round_trip_us\",\"n\":{n},\"us\":{us:.2}}}");
+        drop(to_d_w);
+        daemon.join().unwrap();
     }
 }
