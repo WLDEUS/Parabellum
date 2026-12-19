@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// Protocol constants shared with `crates/pb-core/src/ipc.rs` / `paths.rs`.
 public enum DaemonProtocol {
@@ -422,6 +423,13 @@ private enum WriteFailure: Error {
 /// - Requests go through one lazily-opened connection, correlated by `id` (works with concurrent calls).
 ///   The connection is re-opened transparently after a daemon restart.
 /// - Events come from a separate long-lived connection (`subscribe()`), reconnected with backoff.
+/// Points of interest for Instruments (audit 2026-12, PERF-8): one interval per daemon request (send to
+/// answer) and per response decode, named after the command. Free when no trace is recording; see
+/// `scripts/ui-perf.sh`.
+public enum PBSignpost {
+    public static let ipc = OSSignposter(subsystem: "com.wldeus.parabellum", category: .pointsOfInterest)
+}
+
 public actor DaemonClient {
     public nonisolated let socketPath: String
     /// Default per-request timeout. Scans / updates return a job id immediately, so 30 s is plenty.
@@ -446,7 +454,11 @@ public actor DaemonClient {
         auth: String? = nil,
         timeout: TimeInterval = DaemonClient.defaultTimeout
     ) async throws -> T {
+        let state = PBSignpost.ipc.beginInterval("ipc", id: PBSignpost.ipc.makeSignpostID(), "\(request.command, privacy: .public)")
+        defer { PBSignpost.ipc.endInterval("ipc", state) }
         let line = try await send(request, auth: auth, timeout: timeout)
+        let decode = PBSignpost.ipc.beginInterval("decode", id: PBSignpost.ipc.makeSignpostID(), "\(request.command, privacy: .public) \(line.count) B")
+        defer { PBSignpost.ipc.endInterval("decode", decode) }
         return try ResponseDecoding.decode(line, as: T.self)
     }
 

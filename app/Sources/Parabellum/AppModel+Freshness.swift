@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ParabellumKit
 
 /// Stale-while-revalidate loading: every screen shows what is cached immediately, reloads in the background
@@ -74,7 +75,10 @@ extension AppModel {
             return false
         }
         guard freshness.isLatest(key, ticket: ticket) else { return true }
+        // Main-thread cost of putting the answer on screen (Instruments › Points of Interest).
+        let applied = PBSignpost.ipc.beginInterval("apply", id: PBSignpost.ipc.makeSignpostID(), "\(key, privacy: .public)")
         apply(value)
+        PBSignpost.ipc.endInterval("apply", applied)
         freshness.markFresh(key)
         return true
     }

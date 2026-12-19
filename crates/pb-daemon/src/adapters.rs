@@ -343,6 +343,9 @@ impl QuarantineStore for QuarantineAdapter {
     fn list(&self) -> Result<Vec<QuarantineEntry>, BackendError> {
         self.q.list().map_err(qerr)
     }
+    fn count(&self) -> Result<usize, BackendError> {
+        self.q.count().map_err(qerr)
+    }
     fn get(&self, id: &str) -> Result<QuarantineEntry, BackendError> {
         self.q.get(id).map_err(qerr)
     }

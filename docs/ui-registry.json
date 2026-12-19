@@ -5519,7 +5519,7 @@
    "kind": "action",
    "title": "AppModel.cancelPrefetch",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 229,
+   "line": 233,
    "prev": "action:AppModel.callWithFreshAuthorization",
    "next": "action:AppModel.cancelScan"
   },
@@ -5591,7 +5591,7 @@
    "kind": "action",
    "title": "AppModel.concurrently",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 96,
+   "line": 100,
    "prev": "action:AppModel.complaint",
    "next": "action:AppModel.copyToPasteboard"
   },
@@ -5666,7 +5666,7 @@
    "kind": "action",
    "title": "AppModel.due",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 116,
+   "line": 120,
    "prev": "action:AppModel.describe",
    "next": "action:AppModel.externalVolumes"
   },
@@ -5684,7 +5684,7 @@
    "kind": "action",
    "title": "AppModel.fetch",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 68,
+   "line": 69,
    "prev": "action:AppModel.externalVolumes",
    "next": "action:AppModel.finishOnboarding"
   },
@@ -5771,7 +5771,7 @@
    "kind": "action",
    "title": "AppModel.hasLoaded",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 42,
+   "line": 43,
    "prev": "action:AppModel.handleNotificationResponse",
    "next": "action:AppModel.importVpnProfile"
   },
@@ -5804,7 +5804,7 @@
    "kind": "action",
    "title": "AppModel.invalidate",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 37,
+   "line": 38,
    "prev": "action:AppModel.installComponent",
    "next": "action:AppModel.invalidateForEvent"
   },
@@ -5813,7 +5813,7 @@
    "kind": "action",
    "title": "AppModel.invalidateForEvent",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 235,
+   "line": 239,
    "prev": "action:AppModel.invalidate",
    "next": "action:AppModel.isBusy"
   },
@@ -5831,7 +5831,7 @@
    "kind": "action",
    "title": "AppModel.isFirstLoad",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 47,
+   "line": 48,
    "prev": "action:AppModel.isBusy",
    "next": "action:AppModel.loadAdblock"
   },
@@ -6119,7 +6119,7 @@
    "kind": "action",
    "title": "AppModel.markFresh",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 32,
+   "line": 33,
    "prev": "action:AppModel.mainWindowDisappeared",
    "next": "action:AppModel.needsRefresh"
   },
@@ -6128,7 +6128,7 @@
    "kind": "action",
    "title": "AppModel.needsRefresh",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 28,
+   "line": 29,
    "prev": "action:AppModel.markFresh",
    "next": "action:AppModel.open"
   },
@@ -6257,7 +6257,7 @@
    "kind": "action",
    "title": "AppModel.refresh",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 113,
+   "line": 117,
    "ipc": [
     "ipc:report",
     "ipc:scan"
@@ -6270,7 +6270,7 @@
    "kind": "action",
    "title": "AppModel.refreshAfterConnect",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 195,
+   "line": 199,
    "prev": "action:AppModel.refresh",
    "next": "action:AppModel.refreshNotificationStatus"
   },
@@ -6409,7 +6409,7 @@
    "kind": "action",
    "title": "AppModel.revalidate",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 53,
+   "line": 54,
    "prev": "action:AppModel.retryConnection",
    "next": "action:AppModel.revalidateSection"
   },
@@ -6418,7 +6418,7 @@
    "kind": "action",
    "title": "AppModel.revalidateSection",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 108,
+   "line": 112,
    "prev": "action:AppModel.revalidate",
    "next": "action:AppModel.revealIdentity"
   },
@@ -6671,7 +6671,7 @@
    "kind": "action",
    "title": "AppModel.startPrefetch",
    "file": "app/Sources/Parabellum/AppModel+Freshness.swift",
-   "line": 214,
+   "line": 218,
    "prev": "action:AppModel.startFullScan",
    "next": "action:AppModel.startRemoval"
   },
