@@ -248,6 +248,8 @@ jobs:
             -Xswiftc -emit-localized-strings-path -Xswiftc "$RUNNER_TEMP/stringsdata" 2>&1 | tee ../ci-logs/l10n-build.log
       - name: Every French text has its English translation
         run: python3 scripts/check_localization.py --stringsdata "$RUNNER_TEMP/stringsdata" 2>&1 | tee ci-logs/l10n.log
+      - name: UI registry is up to date (python3 scripts/ui_registry.py)
+        run: python3 -I scripts/ui_registry.py --check
       - name: Annotate errors
         if: failure()
         run: python3 -c "$ANNOTATE_PY"
