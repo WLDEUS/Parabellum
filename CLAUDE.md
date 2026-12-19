@@ -17,3 +17,7 @@ installée en root sur le Mac. Avant de committer :
 - Ne jamais affaiblir un contrôle (hygiène, cargo-deny, signature, vérification minisign) pour faire
   passer la CI : corriger la cause.
 - Nom public de l'auteur : « Deus ». Pas de nom réel dans le dépôt ni dans les commits.
+- Interface : pour trouver une vue, un écran, une action ou la commande daemon derrière un bouton, partir de
+  `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev`/`next`) ou de
+  `python3 scripts/ui_registry.py --find <mot>` plutôt que de relire les sources. Après un changement dans
+  `app/`, `make ui-registry` (la CI vérifie que le registre est à jour).

@@ -261,9 +261,34 @@ async fn run_once(ctx: &Arc<Ctx>, cfg: &Arc<Config>, yield_to_user: bool) -> boo
 
 struct Server {
     child: tokio::process::Child,
+    /// Process group of `ollama serve` and its model runner (audit 2026-12, PERF-1).
+    pgid: Option<u32>,
     client: Ollama,
     /// One model server at a time (mail agent, daily report): released when the server stops.
     _slot: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Drop for Server {
+    /// Whatever path drops the handle (error, cancel, daemon stop), the runner never outlives it.
+    fn drop(&mut self) {
+        if let Some(g) = self.pgid.take() {
+            crate::procs::signal_group(g, libc::SIGKILL);
+        }
+    }
+}
+
+/// Folder of every installed Ollama version (`components/ollama`): what [`crate::procs::reap_orphans`]
+/// looks under.
+pub(crate) fn ollama_root(paths: &pb_core::paths::Paths) -> Option<std::path::PathBuf> {
+    pb_updater::ollama_binary(paths)
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_path_buf())
+}
+
+/// Stops model runners left behind by an earlier daemon or version (blocking; call off the runtime).
+pub(crate) fn reap_ollama_orphans(paths: &pb_core::paths::Paths) -> usize {
+    ollama_root(paths).map_or(0, |d| crate::procs::reap_orphans(&d))
 }
 
 fn model_slot() -> Arc<tokio::sync::Mutex<()>> {
@@ -338,8 +363,22 @@ impl LazyOllama {
 
     async fn stop(&self) {
         if let Some(mut s) = self.server.lock().await.take() {
-            let _ = s.child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(10), s.child.wait()).await;
+            // SIGTERM to the whole group lets Ollama unload the model; SIGKILL whatever is left.
+            if let Some(g) = s.pgid {
+                crate::procs::signal_group(g, libc::SIGTERM);
+            } else {
+                let _ = s.child.start_kill();
+            }
+            if tokio::time::timeout(Duration::from_secs(10), s.child.wait())
+                .await
+                .is_err()
+            {
+                let _ = s.child.start_kill();
+                let _ = s.child.wait().await;
+            }
+            drop(s); // SIGKILL to the group (runner included)
+            let paths = self.ctx.paths.clone();
+            let _ = tokio::task::spawn_blocking(move || reap_ollama_orphans(&paths)).await;
             tracing::info!("ollama stopped");
         }
     }
@@ -353,6 +392,13 @@ impl LazyOllama {
             .unwrap_or(true)
         {
             return Err("analyse ClamAV en cours : modèle local reporté".into());
+        }
+        // Audit 2026-12 (PERF-1): runners left by an older daemon go first, and a model of several GB
+        // is never loaded on a Mac that already reports memory pressure.
+        let p = self.ctx.paths.clone();
+        let _ = tokio::task::spawn_blocking(move || reap_ollama_orphans(&p)).await;
+        if !crate::procs::memory_allows_model(crate::procs::memory_pressure_level()) {
+            return Err("mémoire du Mac sous pression : modèle local reporté".into());
         }
         let paths = &self.ctx.paths;
         if pb_updater::read_ollama_pin(paths).is_none() {
@@ -379,20 +425,28 @@ impl LazyOllama {
             .env("OLLAMA_MODELS", &models)
             .env("OLLAMA_KEEP_ALIVE", "5m")
             .env("OLLAMA_NOHISTORY", "1")
+            // One model, one request at a time: Ollama otherwise sizes its context for 4 parallel
+            // requests and may keep several models loaded (audit 2026-12, PERF-1).
+            .env("OLLAMA_MAX_LOADED_MODELS", "1")
+            .env("OLLAMA_NUM_PARALLEL", "1")
             .current_dir(&models)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::from(log))
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // Own process group: stop() and Drop kill the model runner with it.
+            .process_group(0);
         if let Some((uid, gid)) = ids {
             cmd.uid(uid).gid(gid);
         }
         let child = cmd
             .spawn()
             .map_err(|e| format!("lancement d'Ollama : {e}"))?;
+        let pgid = child.id();
         let client = Ollama::new(port, &self.model)?;
         let mut server = Server {
             child,
+            pgid,
             client,
             _slot: slot,
         };
@@ -430,6 +484,7 @@ impl LazyOllama {
             Ok(()) => Ok(server),
             Err(e) => {
                 let _ = server.child.start_kill();
+                drop(server); // whole group
                 Err(e)
             }
         }

@@ -30,7 +30,7 @@ DEV_ROOT := $(ROOT_DIR)/.dev-root
 DEV_SOCKET := $(DEV_ROOT)/run/parabellum.sock
 
 .PHONY: help version dev-check prereqs build build-rust build-swift app pkg install uninstall \
-	test lint fmt keys release-key protect-repo codesign-cert dev-daemon dev-app dev-cli clean distclean
+	test lint fmt ui-registry keys release-key protect-repo codesign-cert dev-daemon dev-app dev-cli clean distclean
 
 help: ## Affiche cette aide
 	@printf 'Parabellum %s (build %s)\n\nUsage : make <cible> [VARIABLE=valeur]\n\n' "$(VERSION)" "$(BUILD_NUMBER)"
@@ -90,6 +90,9 @@ lint: ## cargo fmt --check, clippy -D warnings, shellcheck des scripts
 
 fmt: ## Formate le code Rust
 	cd "$(ROOT_DIR)" && $(CARGO) fmt --all
+
+ui-registry: ## Régénère le registre de l'interface (docs/ui-registry.json, docs/UI-REGISTRY.md)
+	cd "$(ROOT_DIR)" && python3 -I scripts/ui_registry.py
 
 codesign-cert: ## Crée le certificat de signature stable (accès complet au disque conservé) + secrets CI
 	"$(ROOT_DIR)/scripts/setup-codesign-cert.sh"
