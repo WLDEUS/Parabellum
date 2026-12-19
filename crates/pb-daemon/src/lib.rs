@@ -36,6 +36,7 @@ pub mod own;
 pub mod persistence;
 pub mod posture;
 pub mod privacy;
+pub mod procs;
 pub mod realtime;
 pub mod report;
 pub mod router;

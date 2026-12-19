@@ -118,6 +118,12 @@ pub async fn start(opts: DaemonOptions) -> anyhow::Result<Daemon> {
     if let Ok(Some(msg)) = tokio::task::spawn_blocking(move || upd.startup_housekeeping()).await {
         tracing::info!(%msg, "self-update finished");
     }
+    // Audit 2026-12 (PERF-1): model runners orphaned by an earlier daemon (up to ~4 GB each).
+    {
+        let p = ctx.paths.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || crate::mailagent::reap_ollama_orphans(&p)).await;
+    }
     if !scheduler::reload_engine(&ctx).await {
         tracing::warn!("running without a scanning engine (no threat DB yet?)");
     }

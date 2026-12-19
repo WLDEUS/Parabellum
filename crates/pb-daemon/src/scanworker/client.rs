@@ -134,6 +134,42 @@ struct Conn {
     work_dir: Mutex<Option<PathBuf>>,
     /// Detach targets of the images attached for this worker (detached if it dies).
     attached: Mutex<Vec<Vec<String>>>,
+    /// Roots of the scan requests in flight: the only images the worker may ask to attach, besides
+    /// images inside its own `mnt/` (audit 2026-12, SBX-1).
+    scan_roots: Mutex<HashMap<u64, Vec<PathBuf>>>,
+    /// `hdiutil attach` threads running for this worker (audit 2026-12, SBX-3).
+    attaching: std::sync::atomic::AtomicUsize,
+}
+
+/// Concurrent `hdiutil attach` asked by one worker (it attaches one image at a time; a flood means a
+/// broken or hostile worker).
+const MAX_ATTACHING: usize = 4;
+
+/// Largest clean report a worker may store in the verdict cache.
+const MAX_CACHED_REPORT: usize = 64 * 1024;
+
+/// Work folder announced by the worker: `<tmp>/parabellum-scan-<uid>-<id>` and nothing else
+/// (audit 2026-12, SBX-2: a worker could otherwise move the allowed mount root anywhere).
+pub fn work_dir_ok(dir: &Path, uid: u32) -> bool {
+    let base = if cfg!(target_os = "macos") {
+        PathBuf::from("/private/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let prefix = format!("parabellum-scan-{uid}-");
+    dir.parent() == Some(base.as_path())
+        && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.len() > prefix.len()
+                && n.starts_with(&prefix)
+                && n[prefix.len()..].bytes().all(|b| b.is_ascii_hexdigit())
+        })
+}
+
+/// An image the worker may have attached: inside a root of a request in flight, or inside its `mnt/`
+/// (an image found in an image).
+pub fn attach_allowed(image: &Path, roots: &[PathBuf], mount_root: &Path) -> bool {
+    let s = image.to_string_lossy();
+    image.starts_with(mount_root) || path_allowed(&s, roots)
 }
 
 impl Conn {
@@ -163,6 +199,17 @@ impl Conn {
                 .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             return Err("chemin d'image refusé".into());
+        }
+        let roots: Vec<PathBuf> = self
+            .scan_roots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
+        if !attach_allowed(image, &roots, mount_root) {
+            return Err("image hors de l'analyse en cours".into());
         }
         let m = pb_engine::diskimage::hdiutil_attach(
             image,
@@ -219,6 +266,21 @@ impl Conn {
         if !self.alive.load(Ordering::SeqCst) {
             return Err("processus d'analyse arrêté".into());
         }
+        match msg {
+            ToWorker::ScanFile { id, path, .. } => {
+                self.scan_roots
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(*id, vec![path.clone()]);
+            }
+            ToWorker::ScanTree { id, roots, .. } => {
+                self.scan_roots
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(*id, roots.clone());
+            }
+            _ => {}
+        }
         let mut w = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
         write_msg(&mut *w, msg).map_err(|e| {
             self.alive.store(false, Ordering::SeqCst);
@@ -244,6 +306,10 @@ impl Conn {
 
     fn unregister(&self, id: u64) {
         self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
+        self.scan_roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
@@ -420,6 +486,8 @@ impl WorkerEngine {
             cfg_sent: Mutex::new(String::new()),
             work_dir: Mutex::new(None),
             attached: Mutex::new(Vec::new()),
+            scan_roots: Mutex::new(HashMap::new()),
+            attaching: std::sync::atomic::AtomicUsize::new(0),
         });
         // The worker loads its engine with the first message: the (scrubbed) configuration.
         let wc = worker_config(cfg);
@@ -791,7 +859,19 @@ fn reader_loop(
         let Some(c) = conn.upgrade() else { break };
         match msg {
             FromWorker::Ready { info } => {
-                *c.work_dir.lock().unwrap_or_else(|e| e.into_inner()) = info.work_dir.clone();
+                {
+                    // First Ready only, and only a folder shaped like the worker's own.
+                    let mut wd = c.work_dir.lock().unwrap_or_else(|e| e.into_inner());
+                    if wd.is_none() {
+                        match info.work_dir.as_deref() {
+                            Some(d) if work_dir_ok(d, c.uid) => *wd = Some(d.to_path_buf()),
+                            Some(d) => {
+                                tracing::error!(dir = %d.display(), "scan worker announced an unexpected work folder: disk images disabled")
+                            }
+                            None => {}
+                        }
+                    }
+                }
                 if let Some(tx) = ready.take() {
                     let _ = tx.send(*info);
                 }
@@ -801,7 +881,16 @@ fn reader_loop(
                 image,
                 mount_root,
             } => {
-                // hdiutil takes seconds: never block the reader.
+                // hdiutil takes seconds: never block the reader, but bound the threads.
+                if c.attaching.fetch_add(1, Ordering::SeqCst) >= MAX_ATTACHING {
+                    c.attaching.fetch_sub(1, Ordering::SeqCst);
+                    let _ = c.send(&ToWorker::Attached {
+                        rid,
+                        mount: None,
+                        error: Some("trop d'images en cours de montage".into()),
+                    });
+                    continue;
+                }
                 let c2 = c.clone();
                 std::thread::spawn(move || {
                     let (mount, error) = match c2.attach_for_worker(&image, &mount_root) {
@@ -811,6 +900,7 @@ fn reader_loop(
                             (None, Some(e))
                         }
                     };
+                    c2.attaching.fetch_sub(1, Ordering::SeqCst);
                     let _ = c2.send(&ToWorker::Attached { rid, mount, error });
                 });
             }
@@ -846,7 +936,11 @@ fn reader_loop(
                             .as_ref(),
                         serde_json::to_string(&report),
                     ) {
-                        let _ = s.verdict_put(&key, &json, pb_core::now_ts());
+                        // A clean report is a few hundred bytes: a huge one is a worker filling
+                        // root's database (audit 2026-12, SBX-4).
+                        if json.len() <= MAX_CACHED_REPORT {
+                            let _ = s.verdict_put(&key, &json, pb_core::now_ts());
+                        }
                     }
                 }
             }
@@ -1129,6 +1223,47 @@ impl Drop for WorkerEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_dir_must_be_the_workers_own() {
+        let base = if cfg!(target_os = "macos") {
+            PathBuf::from("/private/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        assert!(work_dir_ok(&base.join("parabellum-scan-501-0123abcd"), 501));
+        // Another user's, another place, a crafted name, nothing after the prefix.
+        assert!(!work_dir_ok(&base.join("parabellum-scan-0-0123abcd"), 501));
+        assert!(!work_dir_ok(
+            Path::new("/Users/q/Library/parabellum-scan-501-ab"),
+            501
+        ));
+        assert!(!work_dir_ok(&base.join("parabellum-scan-501-../x"), 501));
+        assert!(!work_dir_ok(&base.join("parabellum-scan-501-"), 501));
+        assert!(!work_dir_ok(Path::new("/"), 501));
+    }
+
+    #[test]
+    fn attach_only_what_is_being_scanned() {
+        let roots = vec![PathBuf::from("/Users/q/Downloads/a.dmg")];
+        let mnt = Path::new("/private/tmp/parabellum-scan-501-ab/mnt");
+        assert!(attach_allowed(
+            Path::new("/Users/q/Downloads/a.dmg"),
+            &roots,
+            mnt
+        ));
+        assert!(attach_allowed(&mnt.join("img-1/inner.dmg"), &roots, mnt));
+        assert!(!attach_allowed(
+            Path::new("/Users/q/Documents/Secret.dmg"),
+            &roots,
+            mnt
+        ));
+        assert!(!attach_allowed(
+            Path::new("/Users/q/Downloads/a.dmg"),
+            &[],
+            mnt
+        ));
+    }
 
     #[test]
     fn report_paths_must_belong_to_the_request() {
