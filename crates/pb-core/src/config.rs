@@ -88,6 +88,11 @@ impl Config {
                 "scan.max_file_size_mb must be > 0".into(),
             ));
         }
+        if self.scan.clamav_recheck_days > 90 {
+            return Err(ConfigError::Invalid(
+                "scan.clamav_recheck_days must be <= 90".into(),
+            ));
+        }
         if self.scan.archive_max_depth > 10 {
             return Err(ConfigError::Invalid(
                 "scan.archive_max_depth must be <= 10".into(),
@@ -398,6 +403,10 @@ pub struct ScanConfig {
     /// Analysis threads of folder scans (manual, full, volumes…): 0 = automatic (half the cores, at most
     /// 6), else 1..=16. One thread walks, the others analyse; ClamAV and heavy files stay one at a time.
     pub threads: u32,
+    /// Incremental scans: an unchanged file keeps its clean verdict across ClamAV database updates for
+    /// this many days (our hash DB is checked at every scan; new rules or models still re-read it).
+    /// 0 (default): every ClamAV update re-reads every file. 0..=90.
+    pub clamav_recheck_days: u32,
 }
 
 /// Upper bound of `scan.threads`.
@@ -453,6 +462,7 @@ impl Default for ScanConfig {
             mount_dmg: true,
             expand_pkg: true,
             threads: 0,
+            clamav_recheck_days: 0,
         }
     }
 }

@@ -70,6 +70,7 @@ struct PipeVerdicts {
     out: Out,
     next: AtomicU64,
     waiting: Waiting<Option<ScanReport>>,
+    stat_waiting: Waiting<Option<pb_engine::StatEntry>>,
 }
 
 impl pb_engine::VerdictStore for PipeVerdicts {
@@ -101,6 +102,38 @@ impl pb_engine::VerdictStore for PipeVerdicts {
             &FromWorker::CachePut {
                 key: key.to_string(),
                 report: Box::new(report.clone()),
+            },
+        );
+    }
+
+    fn get_stat(&self, key: &str) -> Option<pb_engine::StatEntry> {
+        let rid = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.stat_waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(rid, tx);
+        send(
+            &self.out,
+            &FromWorker::StatGet {
+                rid,
+                key: key.to_string(),
+            },
+        );
+        let r = rx.recv_timeout(Duration::from_secs(5)).ok().flatten();
+        self.stat_waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&rid);
+        r
+    }
+
+    fn put_stat(&self, key: &str, entry: &pb_engine::StatEntry) {
+        send(
+            &self.out,
+            &FromWorker::StatPut {
+                key: key.to_string(),
+                entry: Box::new(entry.clone()),
             },
         );
     }
@@ -262,10 +295,12 @@ pub fn run(args: WorkerArgs) -> i32 {
     let stats = engine.stats();
     let adapter = Arc::new(EngineAdapter::new(engine));
     let waiting: Waiting<Option<ScanReport>> = Arc::default();
+    let stat_waiting: Waiting<Option<pb_engine::StatEntry>> = Arc::default();
     adapter.set_verdicts(Arc::new(PipeVerdicts {
         out: out.clone(),
         next: AtomicU64::new(1),
         waiting: waiting.clone(),
+        stat_waiting: stat_waiting.clone(),
     }));
     let info = WorkerInfo {
         db: adapter.db_status(),
@@ -308,6 +343,15 @@ pub fn run(args: WorkerArgs) -> i32 {
                     .remove(&rid)
                 {
                     let _ = tx.send(report);
+                }
+            }
+            ToWorker::StatReply { rid, entry } => {
+                if let Some(tx) = stat_waiting
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&rid)
+                {
+                    let _ = tx.send(entry.map(|b| *b));
                 }
             }
             ToWorker::Attached { rid, mount, error } => {

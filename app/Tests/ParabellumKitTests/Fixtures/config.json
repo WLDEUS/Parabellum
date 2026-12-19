@@ -152,6 +152,7 @@
     "clamav_engine": "clamd",
     "clamav_on_demand": true,
     "clamav_realtime": true,
+    "clamav_recheck_days": 0,
     "clamd_idle_minutes": 10,
     "exclude_paths": [],
     "expand_pkg": true,

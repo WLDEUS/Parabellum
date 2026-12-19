@@ -922,6 +922,43 @@ fn reader_loop(
                 };
                 let _ = c.send(&ToWorker::CacheReply { rid, report });
             }
+            FromWorker::StatGet { rid, key } => {
+                // PERF-5: the worker only ever sees its own namespace (`w:`), never root's (`r:`).
+                let entry = if key.len() <= 512 {
+                    shared
+                        .store
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .and_then(|s| s.verdict_get(&format!("w:{key}")).ok().flatten())
+                        .and_then(|j| serde_json::from_str::<pb_engine::StatEntry>(&j).ok())
+                        .map(Box::new)
+                } else {
+                    None
+                };
+                let _ = c.send(&ToWorker::StatReply { rid, entry });
+            }
+            FromWorker::StatPut { key, entry } => {
+                if key.len() <= 512
+                    && entry.report.verdict == Verdict::Clean
+                    && entry.report.detections.is_empty()
+                    && entry.sha256.len() == 64
+                    && entry.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    if let (Some(s), Ok(json)) = (
+                        shared
+                            .store
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref(),
+                        serde_json::to_string(&entry),
+                    ) {
+                        if json.len() <= MAX_CACHED_REPORT {
+                            let _ = s.verdict_put(&format!("w:{key}"), &json, pb_core::now_ts());
+                        }
+                    }
+                }
+            }
             FromWorker::CachePut { key, report } => {
                 // Only clean verdicts are ever cached by the engine; anything else is refused here.
                 if key.len() <= 512
