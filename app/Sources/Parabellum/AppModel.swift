@@ -186,6 +186,13 @@ final class AppModel {
     var brokers: [BrokerInfo] = []
     var removalRequests: [RemovalRequest] = []
     var removalSummary: RemovalSummary?
+    /// Request whose web form is being filled (one at a time).
+    var runningForm: String?
+    /// Filled form waiting for a decision (review sheet).
+    var formReview: FormReview?
+    /// Request id → why its form is left to the user (daemon's text).
+    var formRefusals: [String: String] = [:]
+    @ObservationIgnored var formDecision: CheckedContinuation<FormDecision, Never>?
     var mailAgent: MailAgentStatus?
     var breaches: [BreachFinding] = []
     var emailAliases: [EmailAlias] = []

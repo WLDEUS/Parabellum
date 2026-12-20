@@ -730,6 +730,9 @@ async fn web_form_plan_result_and_audit() {
         .set_forms_settings(true, BTreeMap::new())
         .await
         .unwrap();
+    // Checking issues no plan: a result is still refused.
+    e.svc.form_check(&id).await.unwrap();
+    assert!(e.svc.state.lock().await.form_plans.is_empty());
     let plan = e.svc.form_plan(&id).await.unwrap();
     assert_eq!(plan.mode, forms::FormMode::Review);
     // A result for a plan the daemon did not issue is refused.
@@ -757,4 +760,92 @@ async fn web_form_plan_result_and_audit() {
     let again = PrivacyService::with_sender(e.paths.clone(), e.hooks.clone(), e.smtp.clone());
     let f = again.forms_settings().await;
     assert!(f.enabled && f.confirmed.contains_key("formonly") && f.submissions.len() == 1);
+}
+
+/// A page that leaves its verified origins pauses everything and raises an alert; so does a form sent
+/// without a visible confirmation (the request then waits for you).
+#[tokio::test]
+async fn web_form_problems_raise_alerts() {
+    use pb_core::model::{FieldFill, FormField, FormRecipe, IdentityKey};
+    let e = env();
+    let brokers = ["one", "two"]
+        .map(|id| {
+            let mut b = broker(id, None, "https://x.example", "global");
+            b.form_origins = vec![format!("https://{id}.example")];
+            b.form_recipe = Some(FormRecipe {
+                fields: vec![FormField {
+                    selector: "#email".into(),
+                    fill: FieldFill::Identity(IdentityKey::Email),
+                }],
+                submit: None,
+                success_text: Some("Merci".into()),
+                success_path: None,
+                captcha: false,
+            });
+            b
+        })
+        .to_vec();
+    let file = BrokersFile {
+        format: 1,
+        sources: BTreeMap::new(),
+        brokers,
+    };
+    std::fs::write(
+        e.paths.db_current().join(PRIVACY_BROKERS),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    e.svc.set_profile(me()).await.unwrap();
+    e.svc
+        .start_removal(&cfg(SendMode::Drafts), None)
+        .await
+        .unwrap();
+    e.svc
+        .set_forms_settings(true, BTreeMap::new())
+        .await
+        .unwrap();
+    let reqs = e.svc.requests().await;
+    let id = |b: &str| reqs.iter().find(|r| r.broker_id == b).unwrap().id.clone();
+    let run = |id: String, submitted: bool, final_url: &'static str| {
+        let svc = e.svc.clone();
+        async move {
+            let plan = svc.form_plan(&id).await.unwrap();
+            svc.form_result(forms::FormResult {
+                request_id: id,
+                recipe_hash: plan.recipe_hash,
+                submitted,
+                final_url: final_url.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        }
+    };
+
+    let (outcome, r) = run(id("one"), true, "https://one.example/rgpd").await;
+    assert_eq!(outcome, forms::Outcome::Unconfirmed);
+    assert_eq!(r.status, RemovalStatus::NeedsYou);
+    // The user closed the review: nothing to alert about.
+    let (outcome, _) = run(id("two"), false, "").await;
+    assert_eq!(outcome, forms::Outcome::NotSent);
+    let (outcome, r) = run(id("two"), false, "https://evil.example/login").await;
+    assert_eq!(outcome, forms::Outcome::Offsite);
+    assert_eq!(r.status, RemovalStatus::NeedsForm);
+
+    let alerts = e.hooks.0.lock().unwrap().clone();
+    let forms_alerts: Vec<_> = alerts
+        .iter()
+        .filter(|a| a.key.starts_with("privacy:form:"))
+        .collect();
+    assert_eq!(forms_alerts.len(), 2);
+    assert_eq!(forms_alerts[0].severity, Severity::Medium);
+    assert_eq!(forms_alerts[1].severity, Severity::High);
+    assert!(forms_alerts[1].message.contains("https://evil.example,"));
+    assert!(forms_alerts[1].message.contains("Rien n'a été envoyé"));
+
+    // Paused until you resume.
+    let refusal = e.svc.form_check(&id("two")).await.unwrap_err();
+    assert!(refusal.to_string().contains("pause"), "{refusal}");
+    e.svc.resume_forms().await.unwrap();
+    e.svc.form_check(&id("two")).await.unwrap();
 }

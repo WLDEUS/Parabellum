@@ -171,6 +171,9 @@ extension Request {
         case .privacySetProfile: return String(localized: "modifier l'identité utilisée pour les demandes RGPD")
         case .privacyStartRemoval: return String(localized: "envoyer des demandes d'effacement en ton nom")
         case .privacyDraft: return String(localized: "préparer un e-mail de demande d'effacement (il contient ton identité)")
+        case .privacyFormPlan: return String(localized: "remplir le formulaire d'un organisme avec ton identité")
+        case .privacySetFormsSettings: return String(localized: "activer l'envoi des formulaires en ton nom")
+        case .privacyFormsResume: return String(localized: "reprendre l'envoi des formulaires")
         case .privacyComplaint: return String(localized: "préparer une plainte CNIL (elle contient ton identité)")
         // Intelligence
         case .intelAllowDomain: return String(localized: "autoriser ce domaine (le modèle ne le signalera plus)")

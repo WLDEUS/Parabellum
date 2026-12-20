@@ -1,0 +1,33 @@
+{
+  "broker_id": "acme",
+  "broker_name": "Acme Data",
+  "fields": [
+    {
+      "fill": {
+        "text": "Camille Martin"
+      },
+      "key": "full_name",
+      "selector": "#name"
+    },
+    {
+      "fill": "check",
+      "selector": "#gdpr"
+    },
+    {
+      "fill": {
+        "choice": "Effacement"
+      },
+      "selector": "#reason"
+    }
+  ],
+  "mode": "review",
+  "origins": [
+    "https://optout.acme.example"
+  ],
+  "recipe_hash": "abababababababababababababababababababababababababababababababab",
+  "request_id": "2f1c8a4e-0000-4000-8000-000000000003",
+  "source": "signed_list",
+  "submit": "button[type=submit]",
+  "success_text": "Votre demande a bien été reçue",
+  "url": "https://optout.acme.example/rgpd"
+}

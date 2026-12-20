@@ -96,3 +96,9 @@
 {"id":96,"requires_admin":false}
 {"id":97,"requires_admin":false}
 {"id":98,"requires_admin":false}
+{"id":99,"requires_admin":false}
+{"id":100,"requires_admin":false}
+{"id":101,"requires_admin":false}
+{"id":102,"requires_admin":true}
+{"id":103,"requires_admin":false}
+{"id":104,"requires_admin":true}

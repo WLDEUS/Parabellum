@@ -316,6 +316,45 @@ struct State {
     form_plans: std::collections::HashMap<String, forms::FormPlan>,
 }
 
+/// Alert for a form run that needs you: a page that left its verified origins (form filling is paused), or
+/// a form sent without a visible confirmation.
+fn form_alert(
+    plan: &forms::FormPlan,
+    res: &forms::FormResult,
+    outcome: forms::Outcome,
+) -> Option<PrivacyAlert> {
+    match outcome {
+        forms::Outcome::Offsite => {
+            let target = forms::origin_of(&res.final_url)
+                .unwrap_or_else(|| "une adresse non vérifiable".into());
+            let sent = if res.submitted {
+                "Le formulaire avait déjà été envoyé : vérifie sur le site de l'organisme."
+            } else {
+                "Rien n'a été envoyé."
+            };
+            Some(PrivacyAlert {
+                severity: Severity::High,
+                title: format!("RGPD : formulaire de {} interrompu", plan.broker_name),
+                message: format!(
+                    "La page a voulu ouvrir {target}, hors des adresses vérifiées pour cet organisme. {sent} \
+Le remplissage des formulaires est en pause."
+                ),
+                key: format!("privacy:form:offsite:{}", plan.request_id),
+            })
+        }
+        forms::Outcome::Unconfirmed => Some(PrivacyAlert {
+            severity: Severity::Medium,
+            title: format!("RGPD : envoi à vérifier chez {}", plan.broker_name),
+            message:
+                "Le formulaire a été envoyé mais la page n'a affiché aucune confirmation reconnue. \
+Vérifie sur le site de l'organisme, puis marque la demande."
+                    .into(),
+            key: format!("privacy:form:unconfirmed:{}", plan.request_id),
+        }),
+        forms::Outcome::Sent | forms::Outcome::NotSent => None,
+    }
+}
+
 /// Local calendar day `YYYY-MM-DD` of `ts`.
 fn local_day(ts: i64) -> String {
     chrono::Local
@@ -1209,8 +1248,18 @@ réclamation (Vie privée › Demandes).",
             .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))
     }
 
+    /// Why this request's web form is left to you, if it is. Issues no plan and reveals no value.
+    pub async fn form_check(&self, id: &str) -> Result<(), PrivacyError> {
+        self.make_plan(id, false).await.map(drop)
+    }
+
     /// The plan for this request's web form, or why it is left to you (see [`forms::plan`]).
     pub async fn form_plan(&self, id: &str) -> Result<forms::FormPlan, PrivacyError> {
+        self.make_plan(id, true).await
+    }
+
+    /// `issue`: remember the plan, so that the app's result for it is accepted.
+    async fn make_plan(&self, id: &str, issue: bool) -> Result<forms::FormPlan, PrivacyError> {
         let brokers = brokers::load(&self.paths.db_current()).map_err(PrivacyError::Unavailable)?;
         let day = local_day(pb_core::now_ts());
         let mut st = self.state.lock().await;
@@ -1222,7 +1271,9 @@ réclamation (Vie privée › Demandes).",
             .ok_or_else(|| PrivacyError::NotFound(format!("demande {id} introuvable")))?;
         let plan = forms::plan(&st.forms, r, &brokers, &st.profile, &day)
             .map_err(|e| PrivacyError::Invalid(e.to_string()))?;
-        st.form_plans.insert(id.to_string(), plan.clone());
+        if issue {
+            st.form_plans.insert(id.to_string(), plan.clone());
+        }
         Ok(plan)
     }
 
@@ -1264,10 +1315,14 @@ réclamation (Vie privée › Demandes).",
         if let Err(e) = forms::append_audit(&self.file(FORM_AUDIT_FILE), &entry) {
             tracing::error!(error = %e, "cannot append to the form audit log");
         }
-        store::save_json(&self.file(FORMS_FILE), &st.forms)
-            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
-        store::save_json(&self.file(REQUESTS_FILE), &st.requests)
-            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
+        let saved = store::save_json(&self.file(FORMS_FILE), &st.forms)
+            .and_then(|()| store::save_json(&self.file(REQUESTS_FILE), &st.requests));
+        drop(st);
+        // Alert even when the state could not be written: the page or the broker still needs a look.
+        if let Some(alert) = form_alert(&plan, &res, outcome) {
+            self.hooks.alert(alert);
+        }
+        saved.map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
         Ok((outcome, out))
     }
 

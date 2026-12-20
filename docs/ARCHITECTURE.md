@@ -174,7 +174,7 @@
   formulaire → statut « à toi de répondre » + alerte. Notes Obsidian (tableau de bord, une note par organisme,
   journal ; section « Mes notes » conservée) écrites par la CLI **en ton nom** ; la base root reste la source de
   vérité, modifier les notes ne peut pas influencer l'agent.
-- **Formulaires web des courtiers (socle, `pb-privacy/src/forms.rs`)** : un formulaire n'est rempli que sur une origine
+- **Formulaires web des courtiers (`pb-privacy/src/forms.rs`)** : un formulaire n'est rempli que sur une origine
   exacte (schéma, hôte, port) listée pour ce courtier dans la liste **signée** (`form_origins`, recettes relues dans
   `pipeline/data/form_recipes.json`) ; un lien reçu par mail doit en plus venir d'un message DKIM/DMARC valide rattaché par
   notre `Message-ID` ou la référence `PB-` (le domaine seul ne suffit pas). Les valeurs viennent uniquement de ton identité,
@@ -182,7 +182,16 @@
   envoi à un courtier (et tout envoi après un changement de recette) : relu par toi ; ensuite automatique. 10 envois par
   jour au plus, jamais deux fois la même demande, pause après 2 échecs ou dès qu'une page quitte ses origines. Journal
   `form-audit.jsonl` (root, 0600, empreintes SHA-256 des valeurs, pas les valeurs). Le daemon ne charge jamais la page : il
-  fournit le plan et vérifie le résultat ; le remplissage se fera dans l'app, en tant qu'utilisateur.
+  fournit le plan (`privacy_form_plan`, accord administrateur : il contient ton identité) et juge le résultat
+  (`privacy_form_result`) ; une page sortie de ses origines ou un envoi sans confirmation lève une alerte.
+- **Remplissage des formulaires (app, `FormRunner.swift`)** : fenêtre WebKit invisible et jetable (aucun cookie ni cache
+  gardé), en tant qu'utilisateur. Toute navigation, redirection ou cadre hors des origines du plan est annulé et arrête tout ;
+  pas de nouvelle fenêtre, de téléchargement, de fichier ni de certificat non reconnu par macOS (empreinte du certificat au
+  journal). Avant de remplir, puis de nouveau juste avant d'envoyer, `FormPage.swift` vérifie la page : destination du
+  formulaire, champs obligatoires tous prévus par la recette, ni mot de passe, ni fichier, ni paiement, valeurs intactes.
+  L'adresse rapportée perd sa partie `?…`, où un formulaire GET met tes données. Les captures restent dans le dossier
+  temporaire de l'app. Limite : les requêtes faites par les scripts de la page (`fetch`, images) ne sont pas des
+  navigations et ne sont pas filtrées ; la relecture des recettes doit en tenir compte.
 - **Outils locaux exécutés par l'utilisateur** : nettoyage des métadonnées et vérification d'un export de mots de passe
   passent par la CLI lancée par l'app, avec les droits de l'utilisateur, jamais par le daemon root.
 

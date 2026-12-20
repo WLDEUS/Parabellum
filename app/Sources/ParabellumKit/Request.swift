@@ -149,6 +149,17 @@ public enum Request: Sendable, Equatable {
     case privacyDraft(requestId: String)
     /// Admin. → `ComplaintDraft`
     case privacyComplaint(requestId: String)
+    /// Refusal text when the form is left to you; otherwise the daemon asks for administrator approval
+    /// (the plan contains your identity). → `FormPlan`
+    case privacyFormPlan(requestId: String)
+    /// What the app did with the plan. → `FormReport`
+    case privacyFormResult(FormResult)
+    /// → `FormsFile`
+    case privacyFormsSettings
+    /// Turning it on is admin. `allowed`: broker id → data classes on top of name and email. → `FormsFile`
+    case privacySetFormsSettings(enabled: Bool, allowed: [String: [DataClass]])
+    /// Lift the pause. Admin. → `FormsFile`
+    case privacyFormsResume
     /// Mail agent (reads the brokers' answers while the Mac is idle). -> `MailAgentStatus`
     case mailAgentStatus
     /// At the next idle moment. -> `MailAgentStatus`
@@ -270,6 +281,11 @@ public enum Request: Sendable, Equatable {
         case .privacyUpdateRequest: return "privacy_update_request"
         case .privacyDraft: return "privacy_draft"
         case .privacyComplaint: return "privacy_complaint"
+        case .privacyFormPlan: return "privacy_form_plan"
+        case .privacyFormResult: return "privacy_form_result"
+        case .privacyFormsSettings: return "privacy_forms_settings"
+        case .privacySetFormsSettings: return "privacy_set_forms_settings"
+        case .privacyFormsResume: return "privacy_forms_resume"
         case .mailAgentStatus: return "mail_agent_status"
         case .mailAgentRun: return "mail_agent_run"
         case .mailAgentRunNow: return "mail_agent_run_now"
@@ -331,8 +347,10 @@ public enum Request: Sendable, Equatable {
              .fullScan, .purgeSnapshots:
             return true
         case .vpnDisconnect, .vpnImportProfile, .vpnRemoveProfile, .restoreFromSnapshot, .privacySetProfile,
-             .privacyDraft, .privacyComplaint, .privacyStartRemoval:
+             .privacyDraft, .privacyComplaint, .privacyStartRemoval, .privacyFormsResume:
             return true
+        case let .privacySetFormsSettings(enabled, _):
+            return enabled
         case .intelAllowDomain, .intelMarkNormal, .intelResetBaseline:
             return true
         // Travel mode
@@ -386,7 +404,7 @@ public enum Request: Sendable, Equatable {
         case .vpnStatus, .vpnConnect, .vpnDisconnect, .vpnRemoveProfile, .vpnLeakTest, .vpnListServices,
              .listNetworks, .guardStatus, .listSnapshots, .createSnapshot, .privacyListBrokers, .privacyListRequests,
              .privacySummary, .breachList, .breachCheckNow, .aliasList, .mailAgentStatus, .mailAgentRun,
-             .mailAgentRunNow:
+             .mailAgentRunNow, .privacyFormsSettings, .privacyFormsResume:
             break
         // Travel mode
         case .travelStatus, .travelEnable, .travelDisable:
@@ -417,6 +435,15 @@ public enum Request: Sendable, Equatable {
             o["request_id"] = .string(requestId)
         case let .privacyComplaint(requestId):
             o["request_id"] = .string(requestId)
+        case let .privacyFormPlan(requestId):
+            o["request_id"] = .string(requestId)
+        case let .privacyFormResult(result):
+            o["result"] = try JSONValue(encoding: result)
+        case let .privacySetFormsSettings(enabled, allowed):
+            o["enabled"] = .bool(enabled)
+            o["allowed"] = .object(allowed.mapValues { classes in
+                .array(classes.map { JSONValue.string($0.rawValue) })
+            })
         case let .aliasCreate(label):
             o["label"] = .string(label)
         case .intelStatus, .intelResetBaseline:

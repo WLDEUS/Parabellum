@@ -713,6 +713,58 @@ async fn admin_commands_need_approval() {
     d.shutdown().await;
 }
 
+/// Web forms over the socket: refusal text before any approval, approval before the identity leaves the
+/// daemon, turning it off never needs approval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_form_commands() {
+    let root = tempfile::tempdir().unwrap();
+    let access = AccessPolicy {
+        dev_bypass: false,
+        root_is_admin: false,
+    };
+    let d = daemon_with(root.path(), true, Some(access)).await;
+    let mut c = Client::connect(&d.ctx().paths.socket, Some(Duration::from_secs(5))).unwrap();
+    for r in [
+        Request::PrivacyFormsResume,
+        Request::PrivacySetFormsSettings {
+            enabled: true,
+            allowed: Default::default(),
+        },
+    ] {
+        let e = c.call_raw(r).unwrap_err();
+        assert_eq!(e.code(), Some(ErrorCode::AuthRequired));
+    }
+    let off = c
+        .call_raw(Request::PrivacySetFormsSettings {
+            enabled: false,
+            allowed: Default::default(),
+        })
+        .unwrap();
+    assert_eq!(off["enabled"], false);
+    assert_eq!(off["paused"], serde_json::Value::Null);
+    assert_eq!(c.call_raw(Request::PrivacyFormsSettings).unwrap(), off);
+    // Why a form cannot be filled (here: no signed broker list in this root) is said at once, not hidden
+    // behind an approval prompt.
+    let e = c
+        .call_raw(Request::PrivacyFormPlan {
+            request_id: "nope".into(),
+        })
+        .unwrap_err();
+    assert_eq!(e.code(), Some(ErrorCode::Unavailable));
+    // A result without a plan issued by this daemon is refused.
+    let e = c
+        .call_raw(Request::PrivacyFormResult {
+            result: FormResult {
+                request_id: "nope".into(),
+                submitted: true,
+                ..Default::default()
+            },
+        })
+        .unwrap_err();
+    assert_eq!(e.code(), Some(ErrorCode::BadRequest));
+    d.shutdown().await;
+}
+
 /// Inert text (`.json`) carrying a payload: left alone at rest (pattern rules skip inert text), scanned
 /// fully and quarantined the moment an interpreter is handed it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

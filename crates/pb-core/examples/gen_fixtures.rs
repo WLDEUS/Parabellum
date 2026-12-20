@@ -825,6 +825,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             next_send_at: Some(1_793_050_000),
         })?,
     )?;
+    let form_plan = FormPlan {
+        request_id: "2f1c8a4e-0000-4000-8000-000000000003".into(),
+        broker_id: "acme".into(),
+        broker_name: "Acme Data".into(),
+        url: "https://optout.acme.example/rgpd".into(),
+        origins: vec!["https://optout.acme.example".into()],
+        source: FormSource::SignedList,
+        mode: FormMode::Review,
+        fields: vec![
+            PlannedField {
+                selector: "#name".into(),
+                key: Some(IdentityKey::FullName),
+                fill: PlannedValue::Text("Camille Martin".into()),
+            },
+            PlannedField {
+                selector: "#gdpr".into(),
+                key: None,
+                fill: PlannedValue::Check,
+            },
+            PlannedField {
+                selector: "#reason".into(),
+                key: None,
+                fill: PlannedValue::Choice("Effacement".into()),
+            },
+        ],
+        submit: Some("button[type=submit]".into()),
+        success_text: Some("Votre demande a bien été reçue".into()),
+        success_path: None,
+        recipe_hash: "ab".repeat(32),
+    };
+    w("form_plan", serde_json::to_value(&form_plan)?)?;
+    w(
+        "form_report",
+        serde_json::to_value(FormReport {
+            outcome: FormOutcome::Unconfirmed,
+            request: removal_request(RemovalStatus::NeedsYou),
+        })?,
+    )?;
     w(
         "mail_draft",
         serde_json::to_value(MailDraft {
@@ -1531,6 +1569,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             backup_id: "00008110-001A2B3C4D5E801E".into(),
             password: None,
         },
+        // ----- Web forms -----
+        Request::PrivacyFormPlan {
+            request_id: "r".into(),
+        },
+        Request::PrivacyFormResult {
+            result: FormResult {
+                request_id: "r".into(),
+                recipe_hash: "ab".repeat(32),
+                submitted: true,
+                confirmed_by_user: true,
+                final_url: "https://optout.acme.example/merci".into(),
+                success_text_seen: true,
+                tls_sha256: "cd".repeat(32),
+                error: None,
+                screenshots: vec!["form-r-before.png".into(), "form-r-after.png".into()],
+            },
+        },
+        Request::PrivacyFormsSettings,
+        Request::PrivacySetFormsSettings {
+            enabled: true,
+            allowed: [(
+                "acme".to_string(),
+                [DataClass::Phone, DataClass::Address].into(),
+            )]
+            .into(),
+        },
+        Request::PrivacySetFormsSettings {
+            enabled: false,
+            allowed: BTreeMap::new(),
+        },
+        Request::PrivacyFormsResume,
     ];
     // Which commands need administrator approval (`auth` or root), same order/ids as requests.jsonl.
     let admin: Vec<String> = reqs

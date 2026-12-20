@@ -113,7 +113,25 @@ final class ProtocolTests: XCTestCase {
             .iphoneBackups,
             .iphoneCheck(backupId: "00008110-001A2B3C4D5E801E", password: "pw"),
             .iphoneCheck(backupId: "00008110-001A2B3C4D5E801E"),
+            // Web forms
+            .privacyFormPlan(requestId: "r"),
+            .privacyFormResult(Self.fixtureFormResult),
+            .privacyFormsSettings,
+            .privacySetFormsSettings(enabled: true, allowed: ["acme": [.phone, .address]]),
+            .privacySetFormsSettings(enabled: false, allowed: [:]),
+            .privacyFormsResume,
         ]
+    }
+
+    private static var fixtureFormResult: FormResult {
+        var result = FormResult(requestId: "r", recipeHash: String(repeating: "ab", count: 32))
+        result.submitted = true
+        result.confirmedByUser = true
+        result.finalUrl = "https://optout.acme.example/merci"
+        result.successTextSeen = true
+        result.tlsSha256 = String(repeating: "cd", count: 32)
+        result.screenshots = ["form-r-before.png", "form-r-after.png"]
+        return result
     }
 
     private static var fixtureIdentity: IdentityProfile {

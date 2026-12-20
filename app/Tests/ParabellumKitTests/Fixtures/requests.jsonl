@@ -96,3 +96,9 @@
 {"id":96,"cmd":"iphone_backups"}
 {"id":97,"cmd":"iphone_check","backup_id":"00008110-001A2B3C4D5E801E","password":"pw"}
 {"id":98,"cmd":"iphone_check","backup_id":"00008110-001A2B3C4D5E801E"}
+{"id":99,"cmd":"privacy_form_plan","request_id":"r"}
+{"id":100,"cmd":"privacy_form_result","result":{"request_id":"r","recipe_hash":"abababababababababababababababababababababababababababababababab","submitted":true,"confirmed_by_user":true,"final_url":"https://optout.acme.example/merci","success_text_seen":true,"tls_sha256":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","error":null,"screenshots":["form-r-before.png","form-r-after.png"]}}
+{"id":101,"cmd":"privacy_forms_settings"}
+{"id":102,"cmd":"privacy_set_forms_settings","enabled":true,"allowed":{"acme":["phone","address"]}}
+{"id":103,"cmd":"privacy_set_forms_settings","enabled":false,"allowed":{}}
+{"id":104,"cmd":"privacy_forms_resume"}
