@@ -489,6 +489,11 @@ impl PrivacyService {
     ) {
         let mut wait = Duration::from_secs(60);
         loop {
+            // Un arrêt déjà signalé (et marqué « vu » par un `changed()` interne à `tick`) ne
+            // réveillerait plus le `select` ci-dessous : on le contrôle explicitement.
+            if *shutdown.borrow() {
+                return;
+            }
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
                 _ = self.kick.notified() => {}
@@ -517,6 +522,9 @@ impl PrivacyService {
             let cfg = config.borrow().clone();
             self.remember_config(&cfg);
             self.tick(&cfg, pb_core::now_ts(), &mut shutdown).await;
+            if *shutdown.borrow() {
+                return;
+            }
         }
     }
 
