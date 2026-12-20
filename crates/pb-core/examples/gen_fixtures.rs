@@ -797,6 +797,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             region: "global".into(),
             category: "marketing".into(),
             source: "eraser".into(),
+            form_origins: Vec::new(),
+            form_recipe: None,
         }])?,
     )?;
     w(

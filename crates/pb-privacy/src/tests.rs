@@ -52,6 +52,8 @@ fn broker(id: &str, email: Option<&str>, website: &str, region: &str) -> BrokerI
         region: region.into(),
         category: "ads".into(),
         source: "datenanfragen".into(),
+        form_origins: Vec::new(),
+        form_recipe: None,
     }
 }
 
@@ -684,4 +686,75 @@ async fn mail_agent_reads_answers_and_never_acts_for_you() {
         .await;
     assert!(rep.error.is_some());
     assert_eq!(e.svc.state.lock().await.agent.last_uid, 15);
+}
+
+#[tokio::test]
+async fn web_form_plan_result_and_audit() {
+    use pb_core::model::{FieldFill, FormField, FormRecipe, IdentityKey};
+    let e = env();
+    let mut form = broker("formonly", None, "https://formonly.example", "global");
+    form.form_origins = vec!["https://formonly.example".into()];
+    form.form_recipe = Some(FormRecipe {
+        fields: vec![
+            FormField {
+                selector: "#name".into(),
+                fill: FieldFill::Identity(IdentityKey::FullName),
+            },
+            FormField {
+                selector: "#email".into(),
+                fill: FieldFill::Identity(IdentityKey::Email),
+            },
+        ],
+        submit: None,
+        success_text: Some("Merci".into()),
+        success_path: None,
+        captcha: false,
+    });
+    let file = BrokersFile {
+        format: 1,
+        sources: BTreeMap::new(),
+        brokers: vec![form],
+    };
+    std::fs::write(
+        e.paths.db_current().join(PRIVACY_BROKERS),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    let c = cfg(SendMode::Drafts);
+    e.svc.set_profile(me()).await.unwrap();
+    e.svc.start_removal(&c, None).await.unwrap();
+    let id = e.svc.requests().await[0].id.clone();
+    // Off by default.
+    assert!(e.svc.form_plan(&id).await.is_err());
+    e.svc
+        .set_forms_settings(true, BTreeMap::new())
+        .await
+        .unwrap();
+    let plan = e.svc.form_plan(&id).await.unwrap();
+    assert_eq!(plan.mode, forms::FormMode::Review);
+    // A result for a plan the daemon did not issue is refused.
+    let mut res = forms::FormResult {
+        request_id: id.clone(),
+        recipe_hash: "forged".into(),
+        submitted: true,
+        confirmed_by_user: true,
+        final_url: "https://formonly.example/merci".into(),
+        success_text_seen: true,
+        ..Default::default()
+    };
+    assert!(e.svc.form_result(res.clone()).await.is_err());
+    let plan = e.svc.form_plan(&id).await.unwrap();
+    res.recipe_hash = plan.recipe_hash.clone();
+    let (outcome, req) = e.svc.form_result(res.clone()).await.unwrap();
+    assert_eq!(outcome, forms::Outcome::Sent);
+    assert_eq!(req.status, RemovalStatus::Sent);
+    // Reported once only.
+    assert!(e.svc.form_result(res).await.is_err());
+    let audit = std::fs::read_to_string(e.paths.privacy_dir().join(FORM_AUDIT_FILE)).unwrap();
+    assert_eq!(audit.lines().count(), 1);
+    assert!(!audit.contains("q@example.fr"));
+    // Persisted: confirmation and counters survive a restart.
+    let again = PrivacyService::with_sender(e.paths.clone(), e.hooks.clone(), e.smtp.clone());
+    let f = again.forms_settings().await;
+    assert!(f.enabled && f.confirmed.contains_key("formonly") && f.submissions.len() == 1);
 }

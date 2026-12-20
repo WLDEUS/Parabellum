@@ -12,6 +12,10 @@ Entries are validated (email syntax as in ``pb_core::config::is_email``, HTTPS U
 lowercased email then by name (Datenanfragen first), and get stable slug ids (prefixed by the source on a
 collision). Fewer than ``MIN_BROKERS`` entries is treated as a failure: the previous bundle's file is kept.
 
+Web forms: ``data/form_recipes.json`` (curated here, reviewed like code) adds, per broker id, the exact origins
+where Parabellum may fill the broker's opt-out form and the recipe (which field gets which identity value).
+Nothing about forms comes from upstream data.
+
 Supply chain: the daemon emails the user's identity to every address of this list. A poisoned upstream could
 add an attacker's address, so upstream data only changes when a reviewed commit bumps the pins.
 """
@@ -23,7 +27,7 @@ import json
 import logging
 import re
 import tarfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -39,6 +43,21 @@ MIN_BROKERS = 50
 MAX_TARBALL = 64 * 1024 * 1024
 MAX_YAML = 8 * 1024 * 1024
 MAX_COMPANY_JSON = 1024 * 1024
+FORM_RECIPES = Path(__file__).resolve().parent / "data" / "form_recipes.json"
+#: Same limits as ``pb_privacy::forms``.
+MAX_FORM_FIELDS = 30
+MAX_FORM_ORIGINS = 4
+IDENTITY_KEYS = (
+    "full_name",
+    "first_name",
+    "last_name",
+    "email",
+    "phone",
+    "postal_address",
+    "country",
+    "birth_date",
+)
+_ORIGIN = re.compile(r"^https://([a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}(:[0-9]{1,5})?$")
 #: Datenanfragen category -> bundle category, in priority order.
 CATEGORY_MAP = (("addresses", "addresses"), ("credit agency", "credit"), ("ads", "ads"))
 ERASER_REGIONS = ("us", "global")
@@ -85,8 +104,10 @@ class Broker:
     region: str
     category: str
     source: str
+    form_origins: list[str] = field(default_factory=list)
+    form_recipe: dict | None = None
 
-    def to_json(self) -> dict[str, str]:
+    def to_json(self) -> dict[str, object]:
         d = {
             "id": self.id,
             "name": self.name,
@@ -96,6 +117,8 @@ class Broker:
             "region": self.region,
             "category": self.category,
             "source": self.source,
+            "form_origins": self.form_origins or None,
+            "form_recipe": self.form_recipe,
         }
         return {k: v for k, v in d.items() if v is not None}
 
@@ -202,6 +225,84 @@ def parse_eraser(yaml_bytes: bytes) -> list[Broker]:
     return out
 
 
+def _text(v: object, what: str, max_len: int = 200) -> str:
+    if not isinstance(v, str) or not v.strip() or len(v) > max_len or any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise ValueError(f"{what}: invalid text {v!r}")
+    return v.strip()
+
+
+def _fill(v: object, what: str) -> object:
+    if v == "check":
+        return "check"
+    if isinstance(v, dict) and len(v) == 1:
+        ((kind, arg),) = v.items()
+        if kind == "identity" and arg in IDENTITY_KEYS:
+            return {"identity": arg}
+        if kind == "choice":
+            return {"choice": _text(arg, what)}
+    raise ValueError(f'{what}: fill must be "check", {{"identity": key}} or {{"choice": text}}, got {v!r}')
+
+
+def validate_form(bid: str, entry: object) -> tuple[list[str], dict]:
+    """One curated entry ``{"origins": [...], "recipe": {...}}``; raises ValueError on anything doubtful."""
+    if not isinstance(entry, dict) or set(entry) != {"origins", "recipe"}:
+        raise ValueError(f"{bid}: expected exactly origins and recipe")
+    origins = entry["origins"]
+    if not isinstance(origins, list) or not 0 < len(origins) <= MAX_FORM_ORIGINS:
+        raise ValueError(f"{bid}: 1 to {MAX_FORM_ORIGINS} origins")
+    for o in origins:
+        if not isinstance(o, str) or not _ORIGIN.match(o) or o.endswith(":443"):
+            raise ValueError(f"{bid}: origin {o!r} is not an exact https origin (lowercase, no path)")
+    r = entry["recipe"]
+    allowed = {"fields", "submit", "success_text", "success_path", "captcha"}
+    if not isinstance(r, dict) or not set(r) <= allowed or "fields" not in r:
+        raise ValueError(f"{bid}: recipe keys must be within {sorted(allowed)} and include fields")
+    fields = r["fields"]
+    if not isinstance(fields, list) or not 0 < len(fields) <= MAX_FORM_FIELDS:
+        raise ValueError(f"{bid}: 1 to {MAX_FORM_FIELDS} fields")
+    out: dict[str, object] = {"fields": []}
+    for i, f in enumerate(fields):
+        what = f"{bid}.fields[{i}]"
+        if not isinstance(f, dict) or set(f) != {"selector", "fill"}:
+            raise ValueError(f"{what}: expected selector and fill")
+        out["fields"].append({"selector": _text(f["selector"], what), "fill": _fill(f["fill"], what)})  # type: ignore[union-attr]
+    for k in ("submit", "success_text"):
+        if k in r:
+            out[k] = _text(r[k], f"{bid}.{k}")
+    if "success_path" in r:
+        p = _text(r["success_path"], f"{bid}.success_path")
+        if not p.startswith("/"):
+            raise ValueError(f"{bid}.success_path must start with /")
+        out["success_path"] = p
+    captcha = r.get("captcha", False)
+    if not isinstance(captcha, bool):
+        raise ValueError(f"{bid}.captcha must be a boolean")
+    out["captcha"] = captcha
+    if not captcha and "success_text" not in out and "success_path" not in out:
+        raise ValueError(f"{bid}: success_text or success_path is required (or captcha: true)")
+    return sorted(set(origins)), out
+
+
+def load_form_recipes(path: Path = FORM_RECIPES) -> dict[str, tuple[list[str], dict]]:
+    """``{"format": 1, "brokers": {"<broker id>": {"origins": [...], "recipe": {...}}}}``."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("brokers"), dict):
+        raise ValueError(f"{path.name}: expected format 1 and a brokers object")
+    return {bid: validate_form(bid, e) for bid, e in doc["brokers"].items()}
+
+
+def attach_forms(brokers: list[Broker], recipes: dict[str, tuple[list[str], dict]]) -> None:
+    """Put the curated form data on the brokers it names (a recipe whose broker vanished is only logged)."""
+    by_id = {b.id: b for b in brokers}
+    for bid, (origins, recipe) in sorted(recipes.items()):
+        b = by_id.get(bid)
+        if b is None:
+            log.warning("form recipe for unknown broker %s ignored", bid)
+            continue
+        b.form_origins = list(origins)
+        b.form_recipe = recipe
+
+
 def merge(*lists: list[Broker]) -> list[Broker]:
     """Deduplicate (lowercased email, then name; earlier lists win), make ids unique, sort by id."""
     emails: set[str] = set()
@@ -241,6 +342,7 @@ def fetch(
     eraser_commit: str,
     countries: tuple[str, ...] = ("all", "fr"),
     min_brokers: int = MIN_BROKERS,
+    form_recipes: Path = FORM_RECIPES,
 ) -> tuple[bytes, int]:
     """Build the file from both pinned upstreams. Raises FetchError on any doubt."""
     for name, c in (("datenanfragen_commit", datenanfragen_commit), ("eraser_commit", eraser_commit)):
@@ -252,6 +354,7 @@ def fetch(
     dn = parse_datenanfragen(tar, countries)
     er = parse_eraser(yml)
     brokers = merge(dn, er)
+    attach_forms(brokers, load_form_recipes(form_recipes))
     log.info("brokers: %d from datenanfragen, %d from eraser, %d after merge", len(dn), len(er), len(brokers))
     if len(brokers) < min_brokers:
         raise FetchError(f"only {len(brokers)} brokers (< {min_brokers}): keeping the previous list")

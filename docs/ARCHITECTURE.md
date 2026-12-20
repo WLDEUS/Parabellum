@@ -174,6 +174,15 @@
   formulaire → statut « à toi de répondre » + alerte. Notes Obsidian (tableau de bord, une note par organisme,
   journal ; section « Mes notes » conservée) écrites par la CLI **en ton nom** ; la base root reste la source de
   vérité, modifier les notes ne peut pas influencer l'agent.
+- **Formulaires web des courtiers (socle, `pb-privacy/src/forms.rs`)** : un formulaire n'est rempli que sur une origine
+  exacte (schéma, hôte, port) listée pour ce courtier dans la liste **signée** (`form_origins`, recettes relues dans
+  `pipeline/data/form_recipes.json`) ; un lien reçu par mail doit en plus venir d'un message DKIM/DMARC valide rattaché par
+  notre `Message-ID` ou la référence `PB-` (le domaine seul ne suffit pas). Les valeurs viennent uniquement de ton identité,
+  via la recette : nom et email par défaut, téléphone, adresse et date de naissance seulement là où tu les autorises. Premier
+  envoi à un courtier (et tout envoi après un changement de recette) : relu par toi ; ensuite automatique. 10 envois par
+  jour au plus, jamais deux fois la même demande, pause après 2 échecs ou dès qu'une page quitte ses origines. Journal
+  `form-audit.jsonl` (root, 0600, empreintes SHA-256 des valeurs, pas les valeurs). Le daemon ne charge jamais la page : il
+  fournit le plan et vérifie le résultat ; le remplissage se fera dans l'app, en tant qu'utilisateur.
 - **Outils locaux exécutés par l'utilisateur** : nettoyage des métadonnées et vérification d'un export de mots de passe
   passent par la CLI lancée par l'app, avec les droits de l'utilisateur, jamais par le daemon root.
 
