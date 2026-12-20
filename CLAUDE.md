@@ -21,3 +21,23 @@ installée en root sur le Mac. Avant de committer :
   `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev`/`next`) ou de
   `python3 scripts/ui_registry.py --find <mot>` plutôt que de relire les sources. Après un changement dans
   `app/`, `make ui-registry` (la CI vérifie que le registre est à jour).
+
+## Orchestration
+
+La session principale planifie, délègue et relit ; elle n'implémente pas.
+
+- Chaque tâche de `PLAN.md` est confiée à l'agent `task-builder`, une tâche par appel, avec le modèle de
+  son champ `Model:`. La session principale lui passe l'identifiant, l'objectif, les fichiers et le done test.
+- Toute recherche dans le code (« où / comment est X ? ») passe par l'agent `explorer`.
+- Une tâche qui touche la détection, les privilèges, l'extension système ou le filtrage réseau
+  (`Security review: oui`) passe par `security-reviewer` avant d'être cochée. Il reçoit seulement le diff
+  et la sortie du done test, jamais le raisonnement du builder. Verdict « fix needed » : nouvelle passe
+  de `task-builder` avec les constats, puis nouvelle revue.
+- Escalade : si `task-builder` échoue deux fois au done test, relancer la tâche avec le modèle `opus`.
+- Après chaque tâche réussie (done test relancé par la session principale, revue passée si demandée) :
+  cocher la tâche dans `PLAN.md` et committer (fichiers ajoutés par nom, règles ci-dessus).
+- `PLAN.md` contient des objectifs, des fichiers et des done tests, jamais de code. Nouvelle tâche :
+  `Goal` en une phrase, `Files` en chemins exacts, `Done test` = une commande qui échoue tant que le
+  travail n'est pas fait.
+- Sessions courtes : une tâche par session ; quand le contexte devient lourd, repartir d'une session
+  neuve sur la tâche suivante de `PLAN.md`.

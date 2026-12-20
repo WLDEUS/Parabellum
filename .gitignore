@@ -78,3 +78,6 @@ __pycache__/
 *.so
 *.app/
 bench-results/
+
+# Claude Code : réglages personnels (les réglages partagés sont dans .claude/settings.json)
+.claude/settings.local.json
