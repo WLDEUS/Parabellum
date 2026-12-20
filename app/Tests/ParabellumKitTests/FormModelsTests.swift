@@ -62,6 +62,19 @@ final class FormModelsTests: XCTestCase {
         }
     }
 
+    func testBlockingRules() throws {
+        let json = try XCTUnwrap(FormBlocklist.rules(origins: ["https://optout.acme.example", "https://a.example:8443"]))
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: [String: Any]]])
+        XCTAssertEqual(rules.map { $0["action"]?["type"] as? String }, ["block"] + Array(repeating: "ignore-previous-rules", count: 4))
+        XCTAssertEqual(rules.map { $0["trigger"]?["url-filter"] as? String }, [
+            ".*", "^data:", "^blob:", #"^https://optout\.acme\.example/"#, #"^https://a\.example:8443/"#,
+        ])
+        // Anything that is not a plain origin: no rules, so no page.
+        for bad in [[], ["http://a.example"], ["https://a.example/"], ["https://a.example/.*"], ["https://.*"], ["https://u@a.example"]] {
+            XCTAssertNil(FormBlocklist.rules(origins: bad), "\(bad)")
+        }
+    }
+
     /// The audit log must not become a second copy of the identity (GET forms put values in the query).
     func testReportedAddressHasNoQuery() throws {
         func reportable(_ s: String) throws -> String { FormOrigin.reportable(try XCTUnwrap(URL(string: s))) }

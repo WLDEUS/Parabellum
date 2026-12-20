@@ -10,6 +10,8 @@ enum FormRunError: Error, Equatable {
     case http(Int)
     case load(String)
     case timeout
+    /// The blocking rules could not be installed: the page is not opened without them.
+    case unprotected
     case page(FormPageProblem)
 
     var message: String {
@@ -19,13 +21,15 @@ enum FormRunError: Error, Equatable {
         case let .http(code): return String(localized: "le site répond par une erreur (\(code))")
         case let .load(detail): return String(localized: "page non chargée : \(detail)")
         case .timeout: return String(localized: "la page n'a pas répondu à temps")
+        case .unprotected: return String(localized: "blocage des autres sites indisponible : page non ouverte")
         case let .page(problem): return problem.message
         }
     }
 }
 
 /// Runs one `FormPlan` in a throwaway, off-screen web view: no cookie or cache kept, no window, no download,
-/// no file picker, and no navigation (redirects and frames included) outside the plan's exact origins. The
+/// no file picker, nothing loaded from another site (`FormBlocklist`), and no navigation (redirects and
+/// frames included) outside the plan's exact origins. The
 /// first attempt to leave them stops everything for good; the address is reported so that the daemon pauses.
 @MainActor
 final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
@@ -54,6 +58,9 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.mediaTypesRequiringUserActionForPlayback = .all
+        config.userContentController.addUserScript(
+            WKUserScript(source: FormBlocklist.noPeerConnections, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         let frame = NSRect(x: 0, y: 0, width: 1024, height: 900)
         webView = WKWebView(frame: frame, configuration: config)
         window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -79,6 +86,7 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
             offsite = URL(string: plan.url)
             throw FormRunError.offsite
         }
+        try await blockOtherSites()
         let timeout = Task { [weak self] in
             try await Task.sleep(nanoseconds: UInt64(Self.loadTimeout * 1_000_000_000))
             self?.finishLoading(.failure(FormRunError.timeout))
@@ -97,9 +105,23 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
             let problem = FormPageProblem(try await run(.fill))
             if offsite != nil { throw FormRunError.offsite }
             guard let problem else { return }
-            guard case .fieldMissing = problem, Date() < deadline else { throw FormRunError.page(problem) }
+            // Scripts of the site itself may still be building the form.
+            switch problem {
+            case .fieldMissing, .blocked: break
+            default: throw FormRunError.page(problem)
+            }
+            guard Date() < deadline else { throw FormRunError.page(problem) }
             try await Task.sleep(nanoseconds: 300_000_000)
         }
+    }
+
+    private func blockOtherSites() async throws {
+        guard let rules = FormBlocklist.rules(origins: plan.origins),
+              let list = try? await WKContentRuleListStore.default().compileContentRuleList(
+                  forIdentifier: "parabellum-form", encodedContentRuleList: rules
+              )
+        else { throw FormRunError.unprotected }
+        webView.configuration.userContentController.add(list)
     }
 
     /// Checks the page again, presses the button and waits for the success marker. Returning normally does
