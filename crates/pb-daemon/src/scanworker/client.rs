@@ -338,6 +338,80 @@ enum Outcome {
     Failed(String),
 }
 
+/// A lazily loaded value dropped after `idle` without use (the in-daemon engine, like clamd).
+struct IdleSlot<T> {
+    inner: Mutex<SlotInner<T>>,
+}
+
+struct SlotInner<T> {
+    value: Option<T>,
+    last_used: Option<Instant>,
+    idle: Duration,
+}
+
+impl<T> Default for IdleSlot<T> {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(SlotInner {
+                value: None,
+                last_used: None,
+                idle: Duration::from_secs(600),
+            }),
+        }
+    }
+}
+
+impl<T: Clone> IdleSlot<T> {
+    /// The value (loaded on demand); counts as a use.
+    fn get_or_load(&self, idle: Duration, load: impl FnOnce() -> Option<T>) -> Option<T> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.idle = idle;
+        if g.value.is_none() {
+            g.value = load();
+        }
+        if g.value.is_some() {
+            g.last_used = Some(Instant::now());
+        }
+        g.value.clone()
+    }
+
+    /// The value if loaded; does not count as a use.
+    fn peek(&self) -> Option<T> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .value
+            .clone()
+    }
+
+    /// Drops the value if unused for `idle` at `now`. Returns whether it was dropped.
+    fn reap_at(&self, now: Instant) -> bool {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let expired = g.value.is_some()
+            && g
+                .last_used
+                .is_none_or(|t| now.saturating_duration_since(t) >= g.idle);
+        if expired {
+            g.value = None;
+            g.last_used = None;
+        }
+        expired
+    }
+}
+
+fn spawn_inproc_reaper(slot: std::sync::Weak<IdleSlot<Arc<EngineAdapter>>>) {
+    std::thread::Builder::new()
+        .name("inproc-engine-reaper".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(30));
+            let Some(s) = slot.upgrade() else { break };
+            if s.reap_at(Instant::now()) {
+                tracing::info!("in-daemon engine unloaded (idle)");
+            }
+        })
+        .ok();
+}
+
 /// [`ScanEngine`] backed by the unprivileged worker.
 pub struct WorkerEngine {
     paths: Paths,
@@ -349,7 +423,7 @@ pub struct WorkerEngine {
     info: Mutex<WorkerInfo>,
     shared: Shared,
     allowlist: Mutex<Vec<String>>,
-    inproc: Mutex<Option<Arc<EngineAdapter>>>,
+    inproc: Arc<IdleSlot<Arc<EngineAdapter>>>,
     next_id: AtomicU64,
 }
 
@@ -402,13 +476,14 @@ impl WorkerEngine {
                 store: Arc::new(Mutex::new(None)),
             },
             allowlist: Mutex::new(Vec::new()),
-            inproc: Mutex::new(None),
+            inproc: Arc::new(IdleSlot::default()),
             next_id: AtomicU64::new(1),
         };
         update_status(|s| {
             s.requested = requested;
             s.message = None;
         });
+        spawn_inproc_reaper(Arc::downgrade(&w.inproc));
         let c = w.spawn(cfg).map_err(BackendError::Failed)?;
         *w.conn.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
         Ok(w)
@@ -722,8 +797,8 @@ impl WorkerEngine {
     }
 
     fn inproc(&self, cfg: &Config) -> Option<Arc<EngineAdapter>> {
-        let mut g = self.inproc.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() {
+        let idle = Duration::from_secs(u64::from(cfg.scan.clamd_idle_minutes.max(1)) * 60);
+        self.inproc.get_or_load(idle, || {
             match EngineLoaderImpl::load_adapter(&self.paths, cfg) {
                 Ok(a) => {
                     tracing::info!(
@@ -741,12 +816,14 @@ impl WorkerEngine {
                     a.set_local_allowlist(
                         &self.allowlist.lock().unwrap_or_else(|e| e.into_inner()),
                     );
-                    *g = Some(a);
+                    Some(a)
                 }
-                Err(e) => tracing::error!(error = %e, "in-daemon engine unavailable"),
+                Err(e) => {
+                    tracing::error!(error = %e, "in-daemon engine unavailable");
+                    None
+                }
             }
-        }
-        g.clone()
+        })
     }
 
     /// Verdict from the hash only (file the worker may not read, not owned by root).
@@ -1192,12 +1269,7 @@ impl ScanEngine for WorkerEngine {
                 hashes: sha256_hex.to_vec(),
             });
         }
-        if let Some(a) = self
-            .inproc
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
+        if let Some(a) = self.inproc.peek() {
             a.set_local_allowlist(sha256_hex);
         }
     }
@@ -1223,6 +1295,35 @@ impl Drop for WorkerEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inproc_engine_unloads_when_idle() {
+        let slot: IdleSlot<u32> = IdleSlot::default();
+        let idle = Duration::from_secs(600);
+        let mut loads = 0;
+        assert_eq!(
+            slot.get_or_load(idle, || {
+                loads += 1;
+                Some(7)
+            }),
+            Some(7)
+        );
+        // Still in use: kept.
+        assert!(!slot.reap_at(Instant::now()));
+        assert_eq!(slot.peek(), Some(7));
+        // Idle for long enough: unloaded.
+        assert!(slot.reap_at(Instant::now() + idle + Duration::from_secs(1)));
+        assert_eq!(slot.peek(), None);
+        // Reloaded on demand.
+        assert_eq!(
+            slot.get_or_load(idle, || {
+                loads += 1;
+                Some(8)
+            }),
+            Some(8)
+        );
+        assert_eq!(loads, 2);
+    }
 
     #[test]
     fn work_dir_must_be_the_workers_own() {
