@@ -890,7 +890,7 @@ mod tests {
 
     #[test]
     fn sync_commands_time_out() {
-        assert!(run_sync("/bin/true", &[], Duration::from_secs(5)));
+        assert!(run_sync("/usr/bin/true", &[], Duration::from_secs(5)));
         assert!(!run_sync("/bin/false", &[], Duration::from_secs(5)));
         let t = std::time::Instant::now();
         assert!(!run_sync(
