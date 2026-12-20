@@ -338,6 +338,7 @@
 "Base de hash" = "Hash database";
 "Base de menaces" = "Threat database";
 "Bienvenue dans Parabellum" = "Welcome to Parabellum";
+"blocage des autres sites indisponible : page non ouverte" = "blocking of other sites unavailable: page not opened";
 "Blocage DNS des pubs et menaces" = "DNS blocking of ads and threats";
 "Blocage DNS désactivé sur cette période." = "DNS blocking was off over this period.";
 "Blocage DNS global" = "Global DNS blocking";
@@ -891,6 +892,8 @@
 "Le dossier ~/Coffre est retiré à chaque verrouillage, pour que rien n'y soit enregistré en clair." = "The ~/Coffre folder is removed at each lock, so nothing is saved there in plain text.";
 "Le délai d'inactivité de l'analyse complète doit être compris entre 0 et %lld minutes." = "The full scan idle delay must be between 0 and %lld minutes.";
 "Le fichier est neutralisé et déplacé ; il reste restaurable depuis l'onglet Quarantaine." = "The file is neutralised and moved; it stays restorable from the Quarantine tab.";
+"le formulaire a besoin d'un autre site, bloqué : %@" = "the form needs another site, which is blocked: %@";
+"le formulaire demande un CAPTCHA : à remplir dans le navigateur" = "the form asks for a CAPTCHA: to fill in in the browser";
 "le formulaire s'envoie vers une adresse non vérifiée : %@" = "the form is sent to an address that is not verified: %@";
 "le formulaire s'ouvre dans une autre fenêtre" = "the form opens in another window";
 "Le jour de l'analyse anti-spyware doit être compris entre 1 (lundi) et 7 (dimanche)." = "The anti-spyware scan day must be between 1 (Monday) and 7 (Sunday).";
