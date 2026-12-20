@@ -481,7 +481,37 @@ async fn starting_a_campaign_sends_without_waiting_for_the_next_pass() {
     }
     assert_eq!(sent, 1);
     stop_tx.send(true).unwrap();
-    task.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("la boucle ne s'est pas arrêtée")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_during_send_spacing_stops_run_promptly() {
+    let mut e = env();
+    // Espacement très long : `send_due` reste bloqué dans son attente après le premier envoi.
+    Arc::get_mut(&mut e.svc).unwrap().spacing = Duration::from_secs(3600);
+    let c = cfg(SendMode::Smtp);
+    e.svc.set_profile(me()).await.unwrap();
+    let (_cfg_tx, cfg_rx) = watch::channel(Arc::new(c.clone()));
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let task = tokio::spawn(e.svc.clone().run(cfg_rx, stop_rx));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    e.svc.start_removal(&c, None).await.unwrap();
+    for _ in 0..250 {
+        if !e.smtp.sent.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(e.smtp.sent.lock().unwrap().len(), 1);
+    // L'arrêt tombe pendant l'attente d'espacement : `run` doit rendre la main aussitôt.
+    stop_tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("la boucle ne s'est pas arrêtée")
+        .unwrap();
 }
 
 #[tokio::test]

@@ -125,15 +125,51 @@ pub(crate) fn watch_targets(cfg: &Config, home: Option<&Path>) -> Vec<PathBuf> {
     expand_paths(&cfg.scan.watch_paths, home)
 }
 
+/// Liens symboliques système d'Apple, possédés par root, et leur cible réelle.
+const SYSTEM_LINKS: [(&str, &str); 3] = [
+    ("/var", "/private/var"),
+    ("/tmp", "/private/tmp"),
+    ("/etc", "/private/etc"),
+];
+
+/// Réécrit un chemin qui passe par un lien système d'Apple (`/var`, `/tmp`, `/etc`) vers sa forme
+/// réelle. Comparaison par composants (`/variable` n'est pas touché) et aucun accès au système de
+/// fichiers : on ne suit jamais un lien contrôlable par un utilisateur.
+fn rewrite_system_link(path: &Path) -> Option<PathBuf> {
+    SYSTEM_LINKS.iter().find_map(|(link, real)| {
+        path.strip_prefix(link)
+            .ok()
+            .map(|rest| Path::new(real).join(rest))
+    })
+}
+
+/// Chemins bruts suivis de leur forme réécrite (sans doublon) : FSEvents rapporte le chemin réel
+/// (`/private/var/…`) alors que la configuration peut passer par `/var`, `/tmp` ou `/etc`.
+fn with_system_links(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(paths.len() * 2);
+    for p in paths {
+        let rewritten = rewrite_system_link(&p);
+        if !out.contains(&p) {
+            out.push(p);
+        }
+        if let Some(r) = rewritten {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
 struct Filter {
     excludes: Vec<PathBuf>,
-    own_root: PathBuf,
+    own_roots: Vec<PathBuf>,
     skip_dirs: Vec<String>,
 }
 
 impl Filter {
     fn accept(&self, path: &Path) -> bool {
-        if path.starts_with(&self.own_root)
+        if under_any(path, &self.own_roots)
             || under_any(path, &self.excludes)
             || is_ignored_artefact(path)
             || crate::util::has_skipped_component(path, &self.skip_dirs)
@@ -223,7 +259,7 @@ impl FileWatcher {
         let mut current_targets: Vec<PathBuf> = Vec::new();
         let mut filter = Filter {
             excludes: Vec::new(),
-            own_root: ctx.paths.root.clone(),
+            own_roots: with_system_links(vec![ctx.paths.root.clone()]),
             skip_dirs: Vec::new(),
         };
         let mut housekeeping =
@@ -237,7 +273,8 @@ impl FileWatcher {
                 reconfigure = false;
                 let cfg = ctx.config.borrow_and_update().clone();
                 let home = user.as_ref().map(|u| u.home.clone());
-                filter.excludes = expand_paths(&cfg.scan.exclude_paths, home.as_deref());
+                filter.excludes =
+                    with_system_links(expand_paths(&cfg.scan.exclude_paths, home.as_deref()));
                 filter.skip_dirs = cfg.scan.watch_skip_dirs.clone();
                 if !(cfg.realtime.enabled && cfg.realtime.fsevents) {
                     if active.take().is_some() || current_targets.is_empty() {
@@ -442,10 +479,55 @@ mod tests {
         .is_empty());
     }
 
+    #[test]
+    fn system_links_are_rewritten_by_component() {
+        let filter = Filter {
+            excludes: with_system_links(vec![
+                PathBuf::from("/var/folders/x"),
+                PathBuf::from("/tmp/y"),
+            ]),
+            own_roots: Vec::new(),
+            skip_dirs: Vec::new(),
+        };
+        assert!(under_any(
+            Path::new("/private/var/folders/x/a.bin"),
+            &filter.excludes
+        ));
+        assert!(under_any(Path::new("/private/tmp/y/b"), &filter.excludes));
+        assert_eq!(
+            with_system_links(vec![PathBuf::from("/variable/z")]),
+            vec![PathBuf::from("/variable/z")]
+        );
+        assert_eq!(
+            with_system_links(vec![PathBuf::from("/etc/a")]),
+            vec![PathBuf::from("/etc/a"), PathBuf::from("/private/etc/a")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn user_symlink_in_exclusion_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let real = base.join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let filter = Filter {
+            excludes: with_system_links(vec![link.clone()]),
+            own_roots: with_system_links(vec![link]),
+            skip_dirs: Vec::new(),
+        };
+        std::fs::write(real.join("a.bin"), b"x").unwrap();
+        assert!(filter.accept(&real.join("a.bin")));
+    }
+
     #[tokio::test]
     async fn reports_new_files_and_stops() {
         let dir = tempfile::tempdir().unwrap();
-        let watched = dir.path().join("watched");
+        // Chemin réel : sur macOS, `/var/folders/…` est un lien vers `/private/var/folders/…`.
+        let base = dir.path().canonicalize().unwrap();
+        let watched = base.join("watched");
         std::fs::create_dir(&watched).unwrap();
         let mut cfg = Config::default();
         cfg.scan.watch_paths = vec![watched.to_string_lossy().into_owned()];
@@ -454,7 +536,7 @@ mod tests {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (tx, mut rx) = mpsc::channel(64);
         let ctx = MonitorContext {
-            paths: Paths::with_root(dir.path().join("pbroot")),
+            paths: Paths::with_root(base.join("pbroot")),
             config: cfg_rx,
             user: None,
             tx,

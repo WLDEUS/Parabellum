@@ -170,6 +170,13 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
           RUST_LOG: info,pb_engine=debug
         run: cargo test --locked --release --target aarch64-apple-darwin -p pb-daemon --test scan_worker_sandbox --test scan_worker 2>&1 | tee ci-logs/scan-worker.log
+      # Tests unitaires Rust de tout le workspace sur macOS : le job Linux ne voit pas les chemins,
+      # outils et appels système propres à macOS (ex. /bin/true absent).
+      - name: cargo test --workspace --lib (macOS)
+        timeout-minutes: 30
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: cargo test --locked --release --target aarch64-apple-darwin --workspace --lib 2>&1 | tee ci-logs/cargo-test-macos.log
       - name: swift build
         working-directory: app
         run: swift build -c release --arch arm64 2>&1 | tee ../ci-logs/swift-build.log
