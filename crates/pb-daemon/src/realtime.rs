@@ -573,7 +573,8 @@ pub async fn scan_script_exec(
         }),
     };
     let verdict = actions::process_report(ctx, report.clone(), &rc, &script).await;
-    if report.sha256.is_some() {
+    // Un rapport en erreur (« non analysé », empreinte seule) n'est pas un verdict à garder 24 h.
+    if report.sha256.is_some() && report.error.is_none() {
         shared.exec_remember(key, verdict, generation);
     }
     record_history(ctx, &report, &md, verdict).await;
@@ -660,7 +661,7 @@ pub async fn scan_exec(ctx: &Arc<Ctx>, shared: &Arc<RealtimeShared>, target: EsP
         (Some(_), None) => true,
         (None, _) => false,
     };
-    if cacheable {
+    if cacheable && report.error.is_none() {
         shared.exec_remember(key, verdict, generation);
     }
     record_history(ctx, &report, &md, verdict).await;

@@ -20,7 +20,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
-- [ ] **T1 · Décharger le moteur « en process » inactif (PERF-4)**
+- [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**
   - Goal: Le moteur chargé dans le daemon root pour les fichiers root illisibles par le worker est libéré après `scan.clamd_idle_minutes` sans usage, comme clamd, et rechargé à la demande.
   - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12.md`
   - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::inproc_engine_unloads_when_idle -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

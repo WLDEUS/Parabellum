@@ -1392,8 +1392,13 @@ mod tests {
         slot.get_or_load_at(Instant::now(), idle, crate::clamd::RETRY_AFTER, load)
     }
 
+    /// `inproc_error` vit dans le statut global : les tests du slot qui le posent ou l'effacent
+    /// ne doivent pas tourner en parallèle.
+    static STATUS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn inproc_engine_unloads_when_idle() {
+        let _status = STATUS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
         let idle = Duration::from_secs(600);
         let mut loads = 0;
@@ -1420,6 +1425,7 @@ mod tests {
 
     #[test]
     fn inproc_slot_kept_while_a_clone_is_alive() {
+        let _status = STATUS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
         let idle = Duration::from_secs(600);
         let held = get_or_load(&slot, idle, || Ok(Arc::new(1))).unwrap();
@@ -1436,6 +1442,7 @@ mod tests {
     /// succès et statut effacé.
     #[test]
     fn inproc_load_failure_sets_status_and_waits_before_retrying() {
+        let _status = STATUS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
         let idle = Duration::from_secs(600);
         let retry = crate::clamd::RETRY_AFTER;
