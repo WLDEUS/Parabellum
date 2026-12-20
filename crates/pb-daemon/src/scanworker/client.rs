@@ -383,13 +383,20 @@ impl<T: Clone> IdleSlot<T> {
             .value
             .clone()
     }
+}
 
-    /// Drops the value if unused for `idle` at `now`. Returns whether it was dropped.
+impl<U> IdleSlot<Arc<U>> {
+    /// Drops the value if unused for `idle` at `now` and no clone is alive (an analysis in
+    /// progress keeps it). Returns whether it was dropped.
     fn reap_at(&self, now: Instant) -> bool {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.value.as_ref().is_some_and(|v| Arc::strong_count(v) > 1) {
+            // Long analysis still running: counts as use.
+            g.last_used = Some(now);
+            return false;
+        }
         let expired = g.value.is_some()
-            && g
-                .last_used
+            && g.last_used
                 .is_none_or(|t| now.saturating_duration_since(t) >= g.idle);
         if expired {
             g.value = None;
@@ -864,6 +871,24 @@ impl WorkerEngine {
         r
     }
 
+    /// Report for an item the in-daemon engine could not analyse (reload failed): never `Clean`.
+    fn inproc_unavailable_report(path: &Path) -> ScanReport {
+        update_status(|s| {
+            s.message = Some("moteur en process indisponible : fichiers root non analysés".into());
+        });
+        let mut r = ScanReport {
+            path: path.to_string_lossy().into_owned(),
+            verdict: Verdict::Suspicious,
+            score: 0.5,
+            error: Some("moteur en process indisponible : non analysé".into()),
+            ..Default::default()
+        };
+        if let Ok(m) = std::fs::symlink_metadata(path) {
+            r.size = m.len();
+        }
+        r
+    }
+
     fn crash_report(path: &Path, why: &str) -> ScanReport {
         ScanReport {
             path: path.to_string_lossy().into_owned(),
@@ -903,6 +928,7 @@ impl WorkerEngine {
                 update_status(|s| s.in_daemon += 1);
                 return a.scan_file(path, cfg, opts);
             }
+            return Self::inproc_unavailable_report(path);
         }
         self.hash_only(path, cfg, "accès refusé")
     }
@@ -1166,6 +1192,12 @@ impl ScanEngine for WorkerEngine {
         if let Some(a) = self.inproc(cfg) {
             update_status(|s| s.in_daemon += refused_root.len() as u64);
             a.scan_tree(&refused_root, cfg, opts, cancel, sink);
+        } else {
+            for p in &refused_root {
+                if !sink(Self::inproc_unavailable_report(p)) {
+                    return;
+                }
+            }
         }
     }
 
@@ -1298,31 +1330,54 @@ mod tests {
 
     #[test]
     fn inproc_engine_unloads_when_idle() {
-        let slot: IdleSlot<u32> = IdleSlot::default();
+        let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
         let idle = Duration::from_secs(600);
         let mut loads = 0;
-        assert_eq!(
-            slot.get_or_load(idle, || {
-                loads += 1;
-                Some(7)
-            }),
-            Some(7)
-        );
+        let v = slot.get_or_load(idle, || {
+            loads += 1;
+            Some(Arc::new(7))
+        });
+        assert_eq!(v.as_deref(), Some(&7));
+        drop(v);
         // Still in use: kept.
         assert!(!slot.reap_at(Instant::now()));
-        assert_eq!(slot.peek(), Some(7));
+        assert_eq!(slot.peek().as_deref(), Some(&7));
         // Idle for long enough: unloaded.
         assert!(slot.reap_at(Instant::now() + idle + Duration::from_secs(1)));
-        assert_eq!(slot.peek(), None);
+        assert!(slot.peek().is_none());
         // Reloaded on demand.
-        assert_eq!(
-            slot.get_or_load(idle, || {
-                loads += 1;
-                Some(8)
-            }),
-            Some(8)
-        );
+        let v = slot.get_or_load(idle, || {
+            loads += 1;
+            Some(Arc::new(8))
+        });
+        assert_eq!(v.as_deref(), Some(&8));
         assert_eq!(loads, 2);
+    }
+
+    #[test]
+    fn inproc_slot_kept_while_a_clone_is_alive() {
+        let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
+        let idle = Duration::from_secs(600);
+        let held = slot.get_or_load(idle, || Some(Arc::new(1))).unwrap();
+        let late = Instant::now() + idle + Duration::from_secs(1);
+        assert!(!slot.reap_at(late));
+        assert!(slot.peek().is_some());
+        drop(held);
+        // The long analysis counted as a use: a full idle period must pass again.
+        assert!(!slot.reap_at(late));
+        assert!(slot.reap_at(late + idle + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn failed_inproc_reload_yields_non_clean_report() {
+        let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
+        assert!(slot.get_or_load(Duration::from_secs(60), || None).is_none());
+        let r = WorkerEngine::inproc_unavailable_report(Path::new("/nonexistent/x"));
+        assert_ne!(r.verdict, Verdict::Clean);
+        assert!(r
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("non analysé")));
     }
 
     #[test]
