@@ -58,6 +58,11 @@ pub struct IsolationStatus {
     pub in_daemon: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// Dernier échec de chargement du moteur « en process » (fichiers root illisibles par le worker) :
+    /// posé à l'échec, effacé au prochain chargement réussi. Tant qu'il est posé, ces fichiers ne sont
+    /// vérifiés que par leur empreinte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inproc_error: Option<String>,
 }
 
 static STATUS: OnceLock<Mutex<IsolationStatus>> = OnceLock::new();
@@ -339,6 +344,9 @@ enum Outcome {
 }
 
 /// A lazily loaded value dropped after `idle` without use (the in-daemon engine, like clamd).
+///
+/// Après un échec de chargement, aucun nouvel essai avant `retry_after` (le chargement se fait sous le
+/// verrou : sans ce délai, chaque fichier root d'une analyse complète relancerait une compilation).
 struct IdleSlot<T> {
     inner: Mutex<SlotInner<T>>,
 }
@@ -347,6 +355,7 @@ struct SlotInner<T> {
     value: Option<T>,
     last_used: Option<Instant>,
     idle: Duration,
+    last_failure: Option<Instant>,
 }
 
 impl<T> Default for IdleSlot<T> {
@@ -356,21 +365,49 @@ impl<T> Default for IdleSlot<T> {
                 value: None,
                 last_used: None,
                 idle: Duration::from_secs(600),
+                last_failure: None,
             }),
         }
     }
 }
 
 impl<T: Clone> IdleSlot<T> {
-    /// The value (loaded on demand); counts as a use.
-    fn get_or_load(&self, idle: Duration, load: impl FnOnce() -> Option<T>) -> Option<T> {
+    /// The value (loaded on demand); counts as a use. `None` if the load fails or if the last failure
+    /// is more recent than `retry_after` at `now` (no new attempt then). The isolation status carries
+    /// the failure (`inproc_error`) until a load succeeds.
+    fn get_or_load_at(
+        &self,
+        now: Instant,
+        idle: Duration,
+        retry_after: Duration,
+        load: impl FnOnce() -> Result<T, String>,
+    ) -> Option<T> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.idle = idle;
         if g.value.is_none() {
-            g.value = load();
+            if g.last_failure
+                .is_some_and(|t| now.saturating_duration_since(t) < retry_after)
+            {
+                return None;
+            }
+            match load() {
+                Ok(v) => {
+                    g.value = Some(v);
+                    g.last_failure = None;
+                    update_status(|s| s.inproc_error = None);
+                }
+                Err(e) => {
+                    g.last_failure = Some(now);
+                    update_status(|s| {
+                        s.inproc_error = Some(format!(
+                            "moteur en process indisponible ({e}) : fichiers root illisibles par l'analyse isolée vérifiés par empreinte seulement"
+                        ));
+                    });
+                }
+            }
         }
         if g.value.is_some() {
-            g.last_used = Some(Instant::now());
+            g.last_used = Some(now);
         }
         g.value.clone()
     }
@@ -805,88 +842,62 @@ impl WorkerEngine {
 
     fn inproc(&self, cfg: &Config) -> Option<Arc<EngineAdapter>> {
         let idle = Duration::from_secs(u64::from(cfg.scan.clamd_idle_minutes.max(1)) * 60);
-        self.inproc.get_or_load(idle, || {
-            match EngineLoaderImpl::load_adapter(&self.paths, cfg) {
-                Ok(a) => {
-                    tracing::info!(
-                        "in-daemon engine loaded for root-owned files the worker cannot read"
-                    );
-                    if let Some(s) = self
-                        .shared
-                        .store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone()
-                    {
-                        a.set_verdict_store(s);
+        self.inproc
+            .get_or_load_at(Instant::now(), idle, crate::clamd::RETRY_AFTER, || {
+                match EngineLoaderImpl::load_adapter(&self.paths, cfg) {
+                    Ok(a) => {
+                        tracing::info!(
+                            "in-daemon engine loaded for root-owned files the worker cannot read"
+                        );
+                        if let Some(s) = self
+                            .shared
+                            .store
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone()
+                        {
+                            a.set_verdict_store(s);
+                        }
+                        a.set_local_allowlist(
+                            &self.allowlist.lock().unwrap_or_else(|e| e.into_inner()),
+                        );
+                        Ok(a)
                     }
-                    a.set_local_allowlist(
-                        &self.allowlist.lock().unwrap_or_else(|e| e.into_inner()),
-                    );
-                    Some(a)
+                    Err(e) => {
+                        tracing::error!(error = %e, "in-daemon engine unavailable");
+                        Err(e.to_string())
+                    }
                 }
-                Err(e) => {
-                    tracing::error!(error = %e, "in-daemon engine unavailable");
-                    None
-                }
-            }
-        })
+            })
     }
 
     /// Verdict from the hash only (file the worker may not read, not owned by root).
     fn hash_only(&self, path: &Path, cfg: &Config, reason: &str) -> ScanReport {
-        update_status(|s| s.hash_only += 1);
-        let started = Instant::now();
-        let mut r = ScanReport {
-            path: path.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
-        if let Ok(m) = std::fs::symlink_metadata(path) {
-            r.size = m.len();
-        }
-        match pb_engine::sha256_file(path) {
-            Ok(h) => {
-                if let Some(FromWorker::Hash {
-                    detection: Some(d), ..
-                }) = self.rpc(
-                    Some(cfg),
-                    |id| ToWorker::LookupHash {
-                        id,
-                        sha256: h.clone(),
-                    },
-                    RPC_TIMEOUT,
-                ) {
-                    r.verdict = Verdict::Malicious;
-                    r.score = 1.0;
-                    r.detections.push(d);
-                }
-                r.sha256 = Some(h);
-                r.error = Some(format!(
-                    "illisible pour l'analyse isolée ({reason}) : empreinte vérifiée seulement"
-                ));
-            }
-            Err(e) => r.error = Some(format!("cannot read: {e}")),
-        }
-        r.duration_ms = started.elapsed().as_millis() as u64;
-        r
+        let note =
+            format!("illisible pour l'analyse isolée ({reason}) : empreinte vérifiée seulement");
+        self.hash_checked(path, cfg, &note)
     }
 
-    /// Report for an item the in-daemon engine could not analyse (reload failed): never `Clean`.
-    fn inproc_unavailable_report(path: &Path) -> ScanReport {
-        update_status(|s| {
-            s.message = Some("moteur en process indisponible : fichiers root non analysés".into());
-        });
-        let mut r = ScanReport {
-            path: path.to_string_lossy().into_owned(),
-            verdict: Verdict::Suspicious,
-            score: 0.5,
-            error: Some("moteur en process indisponible : non analysé".into()),
-            ..Default::default()
-        };
-        if let Ok(m) = std::fs::symlink_metadata(path) {
-            r.size = m.len();
-        }
-        r
+    /// Root-owned item the in-daemon engine could not analyse (load failed or retry delay running).
+    fn inproc_unavailable(&self, path: &Path, cfg: &Config) -> ScanReport {
+        self.hash_checked(path, cfg, INPROC_UNAVAILABLE)
+    }
+
+    fn hash_checked(&self, path: &Path, cfg: &Config, note: &str) -> ScanReport {
+        update_status(|s| s.hash_only += 1);
+        hash_report(path, note, |h| {
+            match self.rpc(
+                Some(cfg),
+                |id| ToWorker::LookupHash {
+                    id,
+                    sha256: h.to_string(),
+                },
+                RPC_TIMEOUT,
+            ) {
+                Some(FromWorker::Hash { detection, .. }) => detection,
+                _ => None,
+            }
+        })
     }
 
     fn crash_report(path: &Path, why: &str) -> ScanReport {
@@ -928,10 +939,55 @@ impl WorkerEngine {
                 update_status(|s| s.in_daemon += 1);
                 return a.scan_file(path, cfg, opts);
             }
-            return Self::inproc_unavailable_report(path);
+            return self.inproc_unavailable(path, cfg);
         }
         self.hash_only(path, cfg, "accès refusé")
     }
+}
+
+/// Note d'un élément root que le moteur en process n'a pas pu analyser (empreinte vérifiée seulement).
+const INPROC_UNAVAILABLE: &str =
+    "moteur en process indisponible : non analysé, empreinte vérifiée seulement";
+
+/// Rapport fondé sur l'empreinte seule : SHA-256 du fichier, puis `lookup` (base d'empreintes du
+/// moteur). Empreinte connue : `Malicious`. Sinon le verdict reste `Clean` **avec** `error` posé : la
+/// convention existante pour « non analysé » (fichier illisible, analyse interrompue), comptée en
+/// erreur et conservée dans le rapport de job, jamais traitée comme menace par `process_report`. Le
+/// `sha256` est toujours rempli quand le fichier a pu être lu (liste de blocage locale, VirusTotal,
+/// « Autoriser »). Un dossier ou un fichier illisible donne seulement l'erreur.
+fn hash_report(
+    path: &Path,
+    note: &str,
+    lookup: impl FnOnce(&str) -> Option<Detection>,
+) -> ScanReport {
+    let started = Instant::now();
+    let mut r = ScanReport {
+        path: path.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let md = std::fs::symlink_metadata(path);
+    if let Ok(m) = &md {
+        r.size = m.len();
+    }
+    if md.as_ref().is_ok_and(|m| m.is_dir()) {
+        r.size = 0;
+        r.error = Some(format!("{note} (dossier)"));
+    } else {
+        match pb_engine::sha256_file(path) {
+            Ok(h) => {
+                if let Some(d) = lookup(&h) {
+                    r.verdict = Verdict::Malicious;
+                    r.score = 1.0;
+                    r.detections.push(d);
+                }
+                r.sha256 = Some(h);
+                r.error = Some(note.to_string());
+            }
+            Err(e) => r.error = Some(format!("{note} ; cannot read: {e}")),
+        }
+    }
+    r.duration_ms = started.elapsed().as_millis() as u64;
+    r
 }
 
 fn reader_loop(
@@ -1194,7 +1250,7 @@ impl ScanEngine for WorkerEngine {
             a.scan_tree(&refused_root, cfg, opts, cancel, sink);
         } else {
             for p in &refused_root {
-                if !sink(Self::inproc_unavailable_report(p)) {
+                if cancel.load(Ordering::Relaxed) || !sink(self.inproc_unavailable(p, cfg)) {
                     return;
                 }
             }
@@ -1328,14 +1384,22 @@ impl Drop for WorkerEngine {
 mod tests {
     use super::*;
 
+    fn get_or_load<T: Clone>(
+        slot: &IdleSlot<T>,
+        idle: Duration,
+        load: impl FnOnce() -> Result<T, String>,
+    ) -> Option<T> {
+        slot.get_or_load_at(Instant::now(), idle, crate::clamd::RETRY_AFTER, load)
+    }
+
     #[test]
     fn inproc_engine_unloads_when_idle() {
         let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
         let idle = Duration::from_secs(600);
         let mut loads = 0;
-        let v = slot.get_or_load(idle, || {
+        let v = get_or_load(&slot, idle, || {
             loads += 1;
-            Some(Arc::new(7))
+            Ok(Arc::new(7))
         });
         assert_eq!(v.as_deref(), Some(&7));
         drop(v);
@@ -1346,9 +1410,9 @@ mod tests {
         assert!(slot.reap_at(Instant::now() + idle + Duration::from_secs(1)));
         assert!(slot.peek().is_none());
         // Reloaded on demand.
-        let v = slot.get_or_load(idle, || {
+        let v = get_or_load(&slot, idle, || {
             loads += 1;
-            Some(Arc::new(8))
+            Ok(Arc::new(8))
         });
         assert_eq!(v.as_deref(), Some(&8));
         assert_eq!(loads, 2);
@@ -1358,7 +1422,7 @@ mod tests {
     fn inproc_slot_kept_while_a_clone_is_alive() {
         let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
         let idle = Duration::from_secs(600);
-        let held = slot.get_or_load(idle, || Some(Arc::new(1))).unwrap();
+        let held = get_or_load(&slot, idle, || Ok(Arc::new(1))).unwrap();
         let late = Instant::now() + idle + Duration::from_secs(1);
         assert!(!slot.reap_at(late));
         assert!(slot.peek().is_some());
@@ -1368,16 +1432,105 @@ mod tests {
         assert!(slot.reap_at(late + idle + Duration::from_secs(1)));
     }
 
+    /// Échec de chargement : statut posé, pas de nouvel essai pendant `RETRY_AFTER`, puis essai,
+    /// succès et statut effacé.
     #[test]
-    fn failed_inproc_reload_yields_non_clean_report() {
+    fn inproc_load_failure_sets_status_and_waits_before_retrying() {
         let slot: IdleSlot<Arc<u32>> = IdleSlot::default();
-        assert!(slot.get_or_load(Duration::from_secs(60), || None).is_none());
-        let r = WorkerEngine::inproc_unavailable_report(Path::new("/nonexistent/x"));
-        assert_ne!(r.verdict, Verdict::Clean);
-        assert!(r
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("non analysé")));
+        let idle = Duration::from_secs(600);
+        let retry = crate::clamd::RETRY_AFTER;
+        let t0 = Instant::now();
+        let mut loads = 0;
+        let v = slot.get_or_load_at(t0, idle, retry, || {
+            loads += 1;
+            Err("règles illisibles".into())
+        });
+        assert!(v.is_none());
+        assert!(isolation_status()
+            .inproc_error
+            .is_some_and(|e| e.contains("règles illisibles")));
+        // Pendant le délai : aucun essai (le chargement serait relancé pour chaque fichier root).
+        let v = slot.get_or_load_at(t0 + retry - Duration::from_secs(1), idle, retry, || {
+            loads += 1;
+            Ok(Arc::new(1))
+        });
+        assert!(v.is_none());
+        assert_eq!(loads, 1);
+        assert!(isolation_status().inproc_error.is_some());
+        // Délai écoulé : nouvel essai, réussi, statut effacé.
+        let v = slot.get_or_load_at(t0 + retry, idle, retry, || {
+            loads += 1;
+            Ok(Arc::new(2))
+        });
+        assert_eq!(v.as_deref(), Some(&2));
+        assert_eq!(loads, 2);
+        assert!(isolation_status().inproc_error.is_none());
+        // Le message de statut général (refus Seatbelt, repli…) n'est pas touché par ce chemin.
+    }
+
+    #[test]
+    fn inproc_fallback_known_hash_is_malicious_with_sha256() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("payload");
+        std::fs::write(&f, b"x").unwrap();
+        let mut asked = None;
+        let r = hash_report(&f, INPROC_UNAVAILABLE, |h| {
+            asked = Some(h.to_string());
+            Some(Detection {
+                engine: DetectionEngine::HashDb,
+                name: "Test.Known".into(),
+                severity: Severity::High,
+                confidence: 1.0,
+                details: None,
+            })
+        });
+        let sha = pb_engine::sha256_file(&f).unwrap();
+        assert_eq!(asked.as_deref(), Some(sha.as_str()));
+        assert_eq!(r.verdict, Verdict::Malicious);
+        assert_eq!(r.sha256.as_deref(), Some(sha.as_str()));
+        assert_eq!(r.detections.len(), 1);
+    }
+
+    /// Empreinte inconnue : « non analysé » visible (erreur, sha256), ni menace ni alerte Quarantaine.
+    #[tokio::test]
+    async fn inproc_fallback_unknown_hash_is_not_a_threat_nor_silent() {
+        use crate::actions::{process_report, ReportContext};
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("sudoers");
+        std::fs::write(&f, b"root ALL=(ALL) ALL\n").unwrap();
+        let r = hash_report(&f, INPROC_UNAVAILABLE, |_| None);
+        assert!(r.detections.is_empty());
+        assert!(r.sha256.is_some());
+        let err = r.error.clone().unwrap();
+        assert!(err.contains("non analysé"), "{err}");
+        // Visible dans le rapport de job : jobs.rs garde tout rapport non Clean ou avec erreur.
+        assert!(r.verdict != Verdict::Clean || r.error.is_some());
+
+        let ctx = Arc::new(crate::ctx::Ctx::new(
+            Paths::with_root(d.path()),
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        for rc in [
+            ReportContext::realtime(),
+            ReportContext {
+                origin: ScanOrigin::FullScan,
+                job_id: Some("j".into()),
+                exec: None,
+            },
+        ] {
+            let v = process_report(&ctx, r.clone(), &rc, &f).await;
+            assert_eq!(v, Verdict::Clean, "pas de menace comptée");
+        }
+        let alerts = ctx.store.run(|s| s.list_alerts(100, true)).await.unwrap();
+        assert!(alerts.is_empty(), "aucune alerte (ni bouton Quarantaine)");
+
+        // Dossier root non parcouru : erreur seulement.
+        let r = hash_report(d.path(), INPROC_UNAVAILABLE, |_| None);
+        assert!(r.sha256.is_none() && r.detections.is_empty());
+        assert!(r.error.is_some_and(|e| e.contains("non analysé")));
     }
 
     #[test]
