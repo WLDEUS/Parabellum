@@ -26,6 +26,10 @@ use crate::requests::StoredRequest;
 use pb_core::model::{
     BrokerInfo, DataClass, FieldFill, FormRecipe, IdentityKey, IdentityProfile, RemovalStatus,
 };
+/// Wire types shared with the app (defined next to the other IPC payloads).
+pub use pb_core::model::{
+    FormMode, FormOutcome as Outcome, FormPlan, FormResult, FormSource, PlannedField, PlannedValue,
+};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,75 +50,9 @@ const MAX_VALUE: usize = 300;
 /// Submissions kept in `forms.json` (the audit log keeps everything).
 const MAX_HISTORY: usize = 1000;
 
-/// Where the form's URL came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FormSource {
-    /// `opt_out_url` of the signed broker list.
-    SignedList,
-    /// A broker's authenticated answer that quotes our Message-ID.
-    MailMessageId,
-    /// A broker's authenticated answer with our `PB-` reference, from the broker's site.
-    MailReference,
-    /// A broker's authenticated answer matched by its domain alone: never enough to act on.
-    MailDomain,
-}
-
-impl FormSource {
-    fn trusted(self) -> bool {
-        !matches!(self, Self::MailDomain)
-    }
-}
-
-/// How the app runs a plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FormMode {
-    /// Filled, then shown to you with a screenshot; sent when you press Send.
-    Review,
-    /// Sent without review: you confirmed this broker's current recipe before.
-    Auto,
-    /// The page has a CAPTCHA: filled, then opened for you to solve and send.
-    Handoff,
-}
-
-/// One field as the app must fill it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlannedField {
-    pub selector: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<IdentityKey>,
-    pub fill: PlannedValue,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlannedValue {
-    Text(String),
-    Check,
-    Choice(String),
-}
-
-/// Everything the app needs to fill one form, and nothing else.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FormPlan {
-    pub request_id: String,
-    pub broker_id: String,
-    pub broker_name: String,
-    pub url: String,
-    /// Every navigation, redirect and the form's `action` must stay on one of these (exact origins).
-    pub origins: Vec<String>,
-    pub source: FormSource,
-    pub mode: FormMode,
-    pub fields: Vec<PlannedField>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub success_text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub success_path: Option<String>,
-    /// Fingerprint of the recipe and origins (what you confirm).
-    pub recipe_hash: String,
+/// Strong enough to act on (a domain-only match never is).
+fn trusted(source: FormSource) -> bool {
+    !matches!(source, FormSource::MailDomain)
 }
 
 /// Why a form is left to you.
@@ -417,7 +355,7 @@ pub fn plan(
         return Err(Refusal::OriginNotAllowed(origin));
     }
     let source = source_of(r, broker).ok_or(Refusal::WeakProvenance)?;
-    if !source.trusted() {
+    if !trusted(source) {
         return Err(Refusal::WeakProvenance);
     }
     if file
@@ -472,43 +410,6 @@ pub fn plan(
         success_path: recipe.success_path.clone(),
         recipe_hash: hash,
     })
-}
-
-/// What the app reports after running a plan.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct FormResult {
-    pub request_id: String,
-    /// The recipe fingerprint of the plan that was run.
-    pub recipe_hash: String,
-    /// `false`: you cancelled the review, or the page check stopped before sending.
-    pub submitted: bool,
-    /// You pressed Send on the review (confirms this broker's recipe for later automatic runs).
-    pub confirmed_by_user: bool,
-    /// Page reached after sending.
-    pub final_url: String,
-    /// The recipe's success text was found on that page.
-    pub success_text_seen: bool,
-    /// SHA-256 of the server's leaf certificate, hex.
-    pub tls_sha256: String,
-    /// Why the app stopped (page check, navigation refused, timeout…).
-    pub error: Option<String>,
-    /// File names of the before/after screenshots (in the privacy directory).
-    pub screenshots: Vec<String>,
-}
-
-/// The daemon's verdict on a [`FormResult`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Outcome {
-    /// Sent and the success marker was seen on an allowed origin.
-    Sent,
-    /// Not sent (cancelled, page check, CAPTCHA left to you): the request stays `needs_form`.
-    NotSent,
-    /// Sent but no success marker: the request goes to `needs_you`.
-    Unconfirmed,
-    /// The page ended outside the allowed origins: form filling pauses.
-    Offsite,
 }
 
 /// Check a result against its plan.

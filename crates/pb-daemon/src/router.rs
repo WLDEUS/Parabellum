@@ -568,6 +568,45 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 .await
                 .map_err(crate::privacy::err)?,
         ),
+        Request::PrivacyFormPlan { request_id } => {
+            let svc = crate::privacy::service(ctx)?;
+            // The refusal first: no password prompt for a form that would be left to the user anyway.
+            svc.form_check(&request_id)
+                .await
+                .map_err(crate::privacy::err)?;
+            if !peer.admin {
+                return Err(IpcError::new(
+                    ErrorCode::AuthRequired,
+                    "ce formulaire sera rempli avec ton identité : autorisation administrateur requise",
+                ));
+            }
+            json(
+                &svc.form_plan(&request_id)
+                    .await
+                    .map_err(crate::privacy::err)?,
+            )
+        }
+        Request::PrivacyFormResult { result } => {
+            let (outcome, request) = crate::privacy::service(ctx)?
+                .form_result(result)
+                .await
+                .map_err(crate::privacy::err)?;
+            json(&FormReport { outcome, request })
+        }
+        Request::PrivacyFormsSettings => {
+            json(&crate::privacy::service(ctx)?.forms_settings().await)
+        }
+        Request::PrivacySetFormsSettings { enabled, allowed } => json(
+            &crate::privacy::service(ctx)?
+                .set_forms_settings(enabled, allowed)
+                .await
+                .map_err(crate::privacy::err)?,
+        ),
+        Request::PrivacyFormsResume => {
+            let svc = crate::privacy::service(ctx)?;
+            svc.resume_forms().await.map_err(crate::privacy::err)?;
+            json(&svc.forms_settings().await)
+        }
         Request::BreachList => json(&crate::privacy::service(ctx)?.breaches().await),
         Request::BreachCheckNow => json(
             &crate::privacy::service(ctx)?

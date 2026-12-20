@@ -25,6 +25,7 @@
 use crate::config::Config;
 use crate::model::*;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Max size of a single JSON line.
 pub const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -315,6 +316,24 @@ pub enum Request {
     /// Complaint text for the supervisory authority (CNIL) about an unanswered request. Contains your
     /// identity: admin. -> [`ComplaintDraft`]
     PrivacyComplaint { request_id: String },
+    /// May this request's web form be filled, and with what? Ineligible: the refusal text (`bad_request`),
+    /// before any approval is asked. Eligible: the plan contains your identity, so the daemon answers
+    /// `auth_required` without administrator approval. -> [`FormPlan`]
+    PrivacyFormPlan { request_id: String },
+    /// What the app did with the plan the daemon issued (only that plan is accepted, once).
+    /// -> [`FormReport`]
+    PrivacyFormResult { result: FormResult },
+    /// Web-form settings, counters and pause reason. -> `FormsFile` (pb-privacy)
+    PrivacyFormsSettings,
+    /// Turn form filling on (admin: it sends in your name) or off, and set per broker the data classes
+    /// allowed on top of name and email. -> `FormsFile`
+    PrivacySetFormsSettings {
+        enabled: bool,
+        #[serde(default)]
+        allowed: BTreeMap<String, BTreeSet<DataClass>>,
+    },
+    /// Lift the pause set after failures or a page that left its verified origins. Admin. -> `FormsFile`
+    PrivacyFormsResume,
     /// Mail agent state and the answers it handled (summaries of your mail: installed app / CLI only).
     /// -> [`MailAgentStatus`]
     MailAgentStatus,
@@ -448,7 +467,10 @@ impl Request {
             | Request::PrivacySetProfile { .. }
             | Request::PrivacyDraft { .. }
             | Request::PrivacyComplaint { .. }
+            | Request::PrivacyFormsResume
             | Request::PrivacyStartRemoval { .. } => true,
+            // Stopping is always possible; nothing is filled while it is off.
+            Request::PrivacySetFormsSettings { enabled, .. } => *enabled,
             // Intelligence: allow-listing and teaching the baseline weaken detection.
             Request::IntelAllowDomain { .. }
             | Request::IntelMarkNormal { .. }
@@ -503,6 +525,10 @@ impl Request {
                 | Request::MailAgentStatus
                 | Request::MailAgentRunNow
                 | Request::PrivacyListRequests
+                | Request::PrivacyFormPlan { .. }
+                | Request::PrivacyFormResult { .. }
+                | Request::PrivacyFormsSettings
+                | Request::PrivacySetFormsSettings { .. }
                 | Request::BreachList
                 | Request::AliasList
                 | Request::InstallComponent { .. }
@@ -846,6 +872,27 @@ mod tests {
                 ..
             }
         ));
+        // Web forms: turning it on or lifting a pause needs approval, turning it off never does.
+        let r: RequestEnvelope = serde_json::from_str(
+            r#"{"id":4,"cmd":"privacy_set_forms_settings","enabled":true,"allowed":{"acme":["phone"]}}"#,
+        )
+        .unwrap();
+        assert!(r.request.requires_admin() && r.request.cli_needs_admin());
+        let off = Request::PrivacySetFormsSettings {
+            enabled: false,
+            allowed: BTreeMap::new(),
+        };
+        assert!(!off.requires_admin() && off.is_mutating());
+        assert!(Request::PrivacyFormsResume.requires_admin());
+        // Identity and broker names: installed app only, never any local process or the CLI alone.
+        let plan = Request::PrivacyFormPlan {
+            request_id: "r".into(),
+        };
+        assert!(plan.is_mutating() && plan.cli_needs_admin());
+        assert!(
+            Request::PrivacyFormsSettings.is_mutating()
+                && Request::PrivacyFormsSettings.cli_needs_admin()
+        );
         let line = String::from_utf8(encode_line(&DaemonEvent::Vpn(VpnStatus::default())).unwrap())
             .unwrap();
         assert!(line.starts_with(r#"{"event":"vpn","data":{"#));

@@ -106,6 +106,7 @@
 "Active l'effacement dans les réglages et renseigne ton identité pour lancer la campagne." = "Turn on erasure in the settings and fill in your identity to start the campaign.";
 "Activer" = "Turn on";
 "Activer dans les réglages" = "Turn on in the settings";
+"activer l'envoi des formulaires en ton nom" = "turn on sending forms in your name";
 "Activer le blocage DNS" = "Turn on DNS blocking";
 "Activer le mode Voyage" = "Turn on Travel mode";
 "Activez le blocage DNS pour analyser les domaines consultés." = "Turn on DNS blocking to analyse the domains you visit.";
@@ -124,6 +125,7 @@
 "Adresse d'expédition (les réponses y arrivent)" = "Sender address (replies arrive there)";
 "Adresse d'écoute" = "Listen address";
 "Adresse de serveur VPN invalide : %@" = "Invalid VPN server address: %@";
+"Adresse e-mail" = "Email address";
 "Adresse IPv4" = "IPv4 address";
 "Adresse matérielle" = "Hardware address";
 "Adresse postale" = "Postal address";
@@ -328,6 +330,7 @@
 "autoriser un fichier signalé comme faux positif" = "allow a file reported as a false positive";
 "Autorisé" = "Allowed";
 "Autre" = "Other";
+"Autre valeur" = "Other value";
 "Autres" = "Others";
 "Autres périphériques USB" = "Other USB devices";
 "Avec un VPN externe, renseigne aussi l'adresse de son serveur dans les réglages pour que le kill switch le laisse passer." = "With an external VPN, also enter its server address in the settings so the kill switch lets it through.";
@@ -353,6 +356,7 @@
 "Bluetooth" = "Bluetooth";
 "Bluetooth coupé" = "Bluetooth turned off";
 "Bluetooth n'a pas pu être %@ (réglez-le dans le Centre de contrôle)" = "Bluetooth could not be %@ (change it in Control Center)";
+"bouton d'envoi introuvable" = "send button not found";
 "Branche l'iPhone, ouvre-le dans le Finder, coche « Sauvegarder toutes les données de l'iPhone sur ce Mac » et « Chiffrer la sauvegarde locale » (plus de données vérifiables), puis « Sauvegarder maintenant ». Remets ensuite la sauvegarde iCloud si tu l'utilises." = "Connect the iPhone, open it in the Finder, select “Back up all of the data on your iPhone to this Mac” and “Encrypt local backup” (more data can be checked), then “Back Up Now”. Switch back to iCloud backup afterwards if you use it.";
 "Brouillon prêt" = "Draft ready";
 "Brouillons ouverts dans Mail (tu envoies)" = "Drafts opened in Mail (you send them)";
@@ -364,6 +368,7 @@
 "Campagne" = "Campaign";
 "Campagne d'effacement" = "Erasure campaign";
 "Caméra" = "Camera";
+"Capture de la page indisponible." = "Page screenshot unavailable.";
 "Catégorie" = "Category";
 "Ce dossier chiffré ne s'ouvre pas avec Touch ID sur ce Mac." = "This encrypted folder does not open with Touch ID on this Mac.";
 "Ce fichier clé n'ouvre pas ce dossier chiffré." = "This key file does not open this encrypted folder.";
@@ -375,8 +380,12 @@
 "Ce réseau n'est pas marqué de confiance : un autre appareil pourrait imiter la page de la box. N'y saisis pas de mot de passe si tu n'es pas sûr d'être chez toi." = "This network is not marked as trusted: another device could imitate the router's page. Do not enter a password there unless you are sure you are at home.";
 "Ce réseau n'est pas marqué de confiance. Une analyse complète envoie un petit paquet à chaque adresse du réseau et interroge Bonjour : sur un Wi-Fi public, cela peut être perçu comme une démarche hostile." = "This network is not marked as trusted. A full scan sends a small packet to every address on the network and queries Bonjour: on public Wi-Fi, this can be seen as hostile.";
 "Celui choisi dans le Finder en cochant « Chiffrer la sauvegarde locale ». Il n'est pas enregistré ; la copie déchiffrée (il faut autant d'espace libre que la sauvegarde) est supprimée à la fin." = "The one chosen in the Finder when you selected “Encrypt local backup”. It is not stored; the decrypted copy (it needs as much free space as the backup) is deleted at the end.";
+"certificat du site refusé" = "site certificate refused";
 "Ces alertes n'ont aucune action en commun : affine la sélection (par type ou gravité)." = "These alerts have no action in common: narrow the selection (by type or severity).";
 "Cette semaine" = "This week";
+"champ caché sur la page : %@" = "field hidden on the page: %@";
+"champ introuvable : %@" = "field not found: %@";
+"champ obligatoire non prévu : %@" = "unexpected required field: %@";
 "Changer" = "Change";
 "Changer le mot de passe du coffre" = "Change the vault password";
 "changer le mot de passe du coffre" = "change the vault password";
@@ -412,6 +421,7 @@
 "Choisissez des fichiers (photos, PDF, documents) : les dossiers ne sont pas nettoyés." = "Choose files (photos, PDFs, documents): folders are not cleaned.";
 "Choisissez un dossier ou un fichier à chiffrer." = "Choose a folder or a file to encrypt.";
 "Chiffrer un fichier" = "Encrypt a File";
+"choix introuvable : %@" = "option not found: %@";
 "Cible de mise à jour inconnue : %@ (db, components, app, all)." = "Unknown update target: %@ (db, components, app, all).";
 "Cibles rapides :" = "Quick targets:";
 "ClamAV" = "ClamAV";
@@ -425,6 +435,7 @@
 "Clé API VirusTotal" = "VirusTotal API key";
 "Clé de récupération" = "Recovery key";
 "Clé générée (recommandé)" = "Generated key (recommended)";
+"Coché" = "Ticked";
 "code %lld" = "code %lld";
 "Coffre" = "Vault";
 "Coffre chiffré" = "Encrypted vault";
@@ -503,6 +514,7 @@
 "dans la corbeille" = "in the Trash";
 "dans le coffre : suppression simple" = "in the vault: simple deletion";
 "Date" = "Date";
+"Date de naissance" = "Date of birth";
 "Date de naissance (AAAA-MM-JJ, facultatif)" = "Date of birth (YYYY-MM-DD, optional)";
 "De confiance" = "Trusted";
 "Demande RGPD" = "GDPR request";
@@ -626,6 +638,7 @@
 "Entrées max. par archive" = "Max. entries per archive";
 "Envoi" = "Sending";
 "Envoi automatique par SMTP" = "Automatic sending via SMTP";
+"Envoyer" = "Send";
 "envoyer des demandes d'effacement en ton nom" = "send erasure requests on your behalf";
 "Envoyer des demandes d'effacement en ton nom ?" = "Send erasure requests on your behalf?";
 "Envoyée" = "Sent";
@@ -696,8 +709,15 @@
 "Forcer le verrouillage (veille, écran) même si des fichiers sont ouverts" = "Force the lock (sleep, screen) even if files are open";
 "Format" = "Format";
 "Formulaire" = "Form";
+"Formulaire de %@" = "%@ form";
+"Formulaire de %@ non envoyé : %@" = "%@ form not sent: %@";
+"Formulaire envoyé à %@ sans confirmation visible : vérifie sur le site." = "Form sent to %@ with no visible confirmation: check on their site.";
+"Formulaire envoyé à %@, mais pas enregistré par le service. Marque la demande comme envoyée pour ne pas l'envoyer deux fois." = "Form sent to %@, but the service did not record it. Mark the request as sent so that it is not sent twice.";
+"Formulaire envoyé à %@. Le délai de réponse d'un mois commence." = "Form sent to %@. The one-month answer deadline starts now.";
 "Formulaire exigé" = "Form required";
+"Formulaire ouvert dans le navigateur. Envoie-le, puis marque la demande comme envoyée." = "Form opened in the browser. Send it, then mark the request as sent.";
 "Formulaire web" = "Web form";
+"Formulaire à remplir toi-même : %@" = "Form left to you: %@";
 "Français" = "French";
 "FSEvents (dossiers surveillés)" = "FSEvents (watched folders)";
 "Fuite" = "Breach";
@@ -824,6 +844,7 @@
 "L'élément « %@ » sera déchargé, et son plist et son programme mis en quarantaine (restaurables)." = "The item “%@” will be unloaded, and its plist and program quarantined (restorable).";
 "La base est vérifiée (signature minisign) avant d'être activée ; la version précédente est gardée pour revenir en arrière." = "The database is checked (minisign signature) before it is activated; the previous version is kept to roll back.";
 "La clé Touch ID de ce dossier chiffré n'existe pas sur ce Mac : utilisez le mot de passe." = "This encrypted folder's Touch ID key does not exist on this Mac: use the password.";
+"la confirmation s'affiche déjà avant l'envoi" = "the confirmation already shows before sending";
 "La connexion au service Parabellum a été interrompue." = "The connection to the Parabellum service was interrupted.";
 "La corbeille actuelle sera vidée définitivement." = "The current Trash will be emptied permanently.";
 "La Corbeille est déjà vide." = "The Trash is already empty.";
@@ -831,6 +852,13 @@
 "La langue des courriers doit être fr ou en." = "The letter language must be fr or en.";
 "La liste des domaines autorisés est limitée à 1000 entrées." = "The list of allowed domains is limited to 1000 entries.";
 "La nouvelle langue s'applique au prochain lancement." = "The new language applies at the next launch.";
+"la page a modifié la valeur de %@" = "the page changed the value of %@";
+"la page a quitté les adresses vérifiées" = "the page left the verified addresses";
+"La page de %@ a quitté les adresses vérifiées : remplissage arrêté et mis en pause." = "The page of %@ left the verified addresses: form filling stopped and paused.";
+"la page demande des données de paiement" = "the page asks for payment details";
+"la page demande un mot de passe ou un fichier" = "the page asks for a password or a file";
+"la page n'a pas répondu à temps" = "the page did not answer in time";
+"la page refuse la valeur de %@" = "the page refuses the value of %@";
 "La profondeur d'archives imbriquées doit être comprise entre 0 et 10." = "The nested archive depth must be between 0 and 10.";
 "La protection temps réel est assurée par parabellumd (LaunchDaemon). Pour le relancer, dans le Terminal :" = "Real-time protection is provided by parabellumd (LaunchDaemon). To restart it, in Terminal:";
 "La protection tourne dans un service système, parabellumd (LaunchDaemon, root). Cette app n'est que l'interface : la quitter n'arrête pas la protection." = "Protection runs in a system service, parabellumd (LaunchDaemon, root). This app is only the interface: quitting it does not stop the protection.";
@@ -863,6 +891,8 @@
 "Le dossier ~/Coffre est retiré à chaque verrouillage, pour que rien n'y soit enregistré en clair." = "The ~/Coffre folder is removed at each lock, so nothing is saved there in plain text.";
 "Le délai d'inactivité de l'analyse complète doit être compris entre 0 et %lld minutes." = "The full scan idle delay must be between 0 and %lld minutes.";
 "Le fichier est neutralisé et déplacé ; il reste restaurable depuis l'onglet Quarantaine." = "The file is neutralised and moved; it stays restorable from the Quarantine tab.";
+"le formulaire s'envoie vers une adresse non vérifiée : %@" = "the form is sent to an address that is not verified: %@";
+"le formulaire s'ouvre dans une autre fenêtre" = "the form opens in another window";
 "Le jour de l'analyse anti-spyware doit être compris entre 1 (lundi) et 7 (dimanche)." = "The anti-spyware scan day must be between 1 (Monday) and 7 (Sunday).";
 "Le kill switch coupe Internet tant que le tunnel n'est pas rétabli. Déconnecte le VPN pour retrouver l'accès direct." = "The kill switch cuts the Internet until the tunnel is back. Disconnect the VPN to get direct access again.";
 "Le ML ne rend jamais un fichier « malveillant » et ne met rien en quarantaine : il signale seulement des fichiers suspects." = "ML never marks a file “malicious” and never quarantines anything: it only flags suspicious files.";
@@ -890,6 +920,7 @@
 "Le seuil d'anomalie doit être compris entre 0,5 et 0,99." = "The anomaly threshold must be between 0.5 and 0.99.";
 "Le seuil de batterie doit être compris entre 0 et 100 %." = "The battery threshold must be between 0 and 100%.";
 "Le seuil ML doit être compris entre 0 et 1." = "The ML threshold must be between 0 and 1.";
+"le site répond par une erreur (%lld)" = "the site answers with an error (%lld)";
 "Lecture de l'état du coffre…" = "Reading the vault status…";
 "Lecture des autorisations de confidentialité…" = "Reading privacy permissions…";
 "Lecture des cookies et mots de passe des navigateurs, du Trousseau ou de portefeuilles crypto par un programme non approuvé, fausse fenêtre de mot de passe (osascript), vérification de mot de passe (dscl), exfiltration (curl). Le programme est arrêté sur une détection sûre." = "Reading of browser cookies and passwords, the Keychain or crypto wallets by an unapproved program, fake password window (osascript), password check (dscl), exfiltration (curl). The program is stopped on a certain detection.";
@@ -901,6 +932,7 @@
 "Les alertes ne s'affichent que dans l'app. Autorise les notifications de Parabellum dans Réglages Système." = "Alerts only show in the app. Allow Parabellum notifications in System Settings.";
 "Les applications ouvertes gardent leurs fichiers : quitte-les pour un nettoyage complet." = "Open apps keep their files: quit them for a complete cleanup.";
 "Les binaires Apple et les applications signées par un Team ID de confiance ne sont jamais arrêtés." = "Apple binaries and apps signed by a trusted Team ID are never stopped.";
+"les champs ne sont pas dans un seul formulaire" = "the fields are not in a single form";
 "Les deux mots de passe diffèrent." = "The two passwords differ.";
 "Les DNS système passent par dnscrypt-proxy en local ; s'il tombe, les DNS d'origine sont restaurés automatiquement." = "System DNS goes through dnscrypt-proxy locally; if it fails, the original DNS servers are restored automatically.";
 "Les domaines passent par le DNS de Parabellum (blocage DNS activé) et sont évalués en mémoire, jamais enregistrés. La référence comportementale reste sur ce Mac. Le blocage ne s'applique qu'aux verdicts du modèle entraîné, jamais aux règles de secours." = "Domains go through Parabellum's DNS (DNS blocking on) and are evaluated in memory, never recorded. The behaviour baseline stays on this Mac. Blocking only applies to the trained model's verdicts, never to the fallback rules.";
@@ -1019,6 +1051,7 @@
 "Nom affiché" = "Display name";
 "Nom Bonjour" = "Bonjour name";
 "Nom complet" = "Full name";
+"Nom de famille" = "Last name";
 "Nom, IP, fabricant…" = "Name, IP, manufacturer…";
 "Nombre" = "Count";
 "Non analysé" = "Not scanned";
@@ -1068,6 +1101,7 @@
 "Ouvrir" = "Open";
 "Ouvrir %@" = "Open %@";
 "Ouvrir aussi avec Touch ID sur ce Mac" = "Also open with Touch ID on this Mac";
+"Ouvrir dans le navigateur" = "Open in the browser";
 "Ouvrir dans ~/Coffre plutôt que dans /Volumes" = "Open in ~/Coffre rather than in /Volumes";
 "Ouvrir l'administration du routeur sur un réseau non fiable ?" = "Open the router administration on an untrusted network?";
 "Ouvrir la configuration du routeur" = "Open the router settings";
@@ -1088,6 +1122,9 @@
 "Ouvrir un dossier chiffré" = "Open an Encrypted Folder";
 "Ouvrir « %@ »" = "Open “%@”";
 "Page %lld / %lld" = "Page %lld / %lld";
+"page inattendue : %@" = "unexpected page: %@";
+"page non chargée : %@" = "page not loaded: %@";
+"Page remplie, avant l'envoi" = "Filled page, before sending";
 "Paquet d'installation (PKG)" = "Installer package (PKG)";
 "Par défaut" = "Default";
 "Parabellum" = "Parabellum";
@@ -1130,6 +1167,7 @@
 "Planifiée" = "Scheduled";
 "Plugin d'autorisation" = "Authorization plug-in";
 "Plus tard" = "Later";
+"plusieurs champs correspondent à %@" = "several fields match %@";
 "Point(s) à corriger" = "Item(s) to fix";
 "Points de restauration locaux du disque (Time Machine local), créés régulièrement et purgés par macOS après environ 24 h. Si des fichiers sont chiffrés, récupère-les ici : la copie est écrite dans ~/Parabellum-Restauration, rien n'est écrasé." = "Local restore points of the disk (local Time Machine), created regularly and purged by macOS after about 24 h. If files are encrypted, recover them here: the copy is written to ~/Parabellum-Restauration, nothing is overwritten.";
 "Points à corriger" = "Items to fix";
@@ -1160,6 +1198,7 @@
 "Protection temps réel" = "Real-time protection";
 "Protocole" = "Protocol";
 "Précédent" = "Previous";
+"Prénom" = "First name";
 "Préparation du rapport…" = "Preparing the report…";
 "Préparer les e-mails à envoyer" = "Prepare the e-mails to send";
 "préparer un e-mail de demande d'effacement (il contient ton identité)" = "prepare an erasure request e-mail (it contains your identity)";
@@ -1211,7 +1250,11 @@
 "Relancer" = "Remind";
 "Relancer maintenant" = "Relaunch now";
 "Relancée" = "Reminded";
+"Relis ce qui sera envoyé. Après cet envoi, les prochains formulaires de cet organisme partiront sans relecture, tant que sa recette ne change pas." = "Check what will be sent. After this one, the next forms to this organisation are sent without review, as long as its recipe does not change.";
 "Remet le fichier à son emplacement d'origine (avec ses droits)" = "Puts the file back in its original location (with its permissions)";
+"Remplir le formulaire" = "Fill in the form";
+"remplir le formulaire d'un organisme avec ton identité" = "fill in an organisation's form with your identity";
+"Remplit le formulaire avec ton identité, uniquement sur une adresse vérifiée de cet organisme" = "Fills in the form with your identity, only on a verified address of this organisation";
 "Rend au Mac la place des fichiers supprimés du coffre (coffre verrouillé)." = "Gives the Mac back the space of files deleted from the vault (vault locked).";
 "Renouveler les demandes" = "Renew the requests";
 "Renseigne ton nom et les adresses e-mail que les courtiers peuvent connaître (plus ton téléphone et ton adresse postale si tu veux qu'ils les effacent aussi)." = "Fill in your name and the e-mail addresses brokers may know (plus your phone and postal address if you want them erased too).";
@@ -1219,6 +1262,7 @@
 "Reporter les analyses sur batterie sous" = "Postpone scans on battery below";
 "Reprendre" = "Resume";
 "Reprendre demande une autorisation administrateur" = "Resuming requires administrator authorization";
+"reprendre l'envoi des formulaires" = "resume sending forms";
 "Reprendre la protection" = "Resume the protection";
 "Reprendre le processus" = "Resume the process";
 "Reprise automatique à %@ (%@)" = "Automatic resume at %@ (%@)";
@@ -1456,6 +1500,7 @@
 "Tuer immédiatement un processus malveillant détecté au lancement" = "Immediately kill a malicious process detected at launch";
 "Tunnel" = "Tunnel";
 "Type" = "Type";
+"type de champ inattendu : %@" = "unexpected field type: %@";
 "Tâche cron" = "Cron job";
 "Téléchargements" = "Downloads";
 "Téléphone" = "Phone";

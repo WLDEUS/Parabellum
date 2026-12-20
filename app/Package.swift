@@ -27,6 +27,12 @@ let package = Package(
             path: "Tests/ParabellumKitTests",
             resources: [.copy("Fixtures")]
         ),
+        // The form runner drives WebKit: it lives in the app, not in the Foundation-only kit.
+        .testTarget(
+            name: "ParabellumAppTests",
+            dependencies: ["Parabellum", "ParabellumKit"],
+            path: "Tests/ParabellumAppTests"
+        ),
     ],
     swiftLanguageVersions: [.v5]
 )

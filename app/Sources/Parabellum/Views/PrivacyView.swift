@@ -26,6 +26,7 @@ struct PrivacyView: View {
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             Picker("Vue", selection: $tab) {
                 ForEach(Tab.allCases) { tab in
@@ -67,6 +68,9 @@ struct PrivacyView: View {
         }
         .onAppear {
             model.revalidateSection(.privacy)
+        }
+        .sheet(item: $model.formReview, onDismiss: { model.decideForm(.cancel) }) { review in
+            FormReviewSheet(review: review) { model.decideForm($0) }
         }
     }
 
@@ -689,6 +693,12 @@ private struct RequestRow: View {
                 if let note = request.note, !note.isEmpty {
                     Text(note).font(.caption).foregroundStyle(.secondary)
                 }
+                if request.status == .needsForm, let refusal = model.formRefusals[request.id] {
+                    Text("Formulaire à remplir toi-même : \(refusal)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer()
             actions
@@ -720,6 +730,19 @@ private struct RequestRow: View {
                 }
                 .disabled(model.isBusy("draft-\(request.id)"))
                 .help("Ouvre l'e-mail prêt à envoyer dans Mail (autorisation administrateur : il contient ton identité)")
+            }
+            if request.status == .needsForm {
+                Button {
+                    Task { await model.fillForm(for: request) }
+                } label: {
+                    if model.runningForm == request.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Remplir le formulaire", systemImage: "square.and.pencil")
+                    }
+                }
+                .disabled(model.runningForm != nil)
+                .help("Remplit le formulaire avec ton identité, uniquement sur une adresse vérifiée de cet organisme")
             }
             if let form = request.optOutUrl {
                 Button {
