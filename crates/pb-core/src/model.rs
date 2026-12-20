@@ -1115,6 +1115,91 @@ pub struct BrokerInfo {
     pub category: String,
     /// `datenanfragen` (CC0) or `eraser` (MIT).
     pub source: String,
+    /// Exact origins (`https://host` or `https://host:port`) where Parabellum may fill this broker's web
+    /// form. Curated and signed with the list; empty: the form is always left to you.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub form_origins: Vec<String>,
+    /// How to fill the form (curated, signed). Never derived from a broker's email or the local model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form_recipe: Option<FormRecipe>,
+}
+
+/// One broker's web form: which field receives which of your identity values, and how success shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormRecipe {
+    pub fields: Vec<FormField>,
+    /// CSS selector of the submit button (default: the form's own submit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submit: Option<String>,
+    /// Text that appears on the page after a successful submission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_text: Option<String>,
+    /// Path prefix of the page reached after a successful submission (same origin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_path: Option<String>,
+    /// The form shows a CAPTCHA: Parabellum fills it, then you solve and send it yourself.
+    #[serde(default)]
+    pub captcha: bool,
+}
+
+/// One field of a [`FormRecipe`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormField {
+    /// CSS selector of the input.
+    pub selector: String,
+    pub fill: FieldFill,
+}
+
+/// What goes into a field: one of your identity values, a tick, or a fixed option of the recipe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldFill {
+    Identity(IdentityKey),
+    /// Tick a checkbox (e.g. "I request the erasure of my data").
+    Check,
+    /// Pick this option of a `<select>` or radio group (fixed text, never personal data).
+    Choice(String),
+}
+
+/// One value of your [`IdentityProfile`] a form may receive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityKey {
+    FullName,
+    FirstName,
+    LastName,
+    /// The contact address (first of `emails`).
+    Email,
+    /// First phone number.
+    Phone,
+    PostalAddress,
+    Country,
+    BirthDate,
+}
+
+impl IdentityKey {
+    /// The data class you allow per broker (see `FormsConfig`).
+    pub fn class(self) -> DataClass {
+        match self {
+            Self::FullName | Self::FirstName | Self::LastName => DataClass::Name,
+            Self::Email => DataClass::Email,
+            Self::Phone => DataClass::Phone,
+            Self::PostalAddress | Self::Country => DataClass::Address,
+            Self::BirthDate => DataClass::BirthDate,
+        }
+    }
+}
+
+/// Groups of personal data a form may receive. `Name` and `Email` are allowed by default; the others only
+/// for the brokers where you ticked them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataClass {
+    Name,
+    Email,
+    Phone,
+    Address,
+    BirthDate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

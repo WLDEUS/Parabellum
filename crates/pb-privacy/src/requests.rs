@@ -37,6 +37,9 @@ pub struct StoredRequest {
     pub next_attempt_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalated_at: Option<i64>,
+    /// Where `opt_out_url` came from when the mail agent set it (see [`crate::forms::source_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form_source: Option<crate::forms::FormSource>,
 }
 
 /// `requests.json`.
@@ -137,6 +140,7 @@ fn new_request(b: &BrokerInfo, now: i64) -> StoredRequest {
         attempts: 0,
         next_attempt_at: None,
         escalated_at: None,
+        form_source: None,
     }
 }
 

@@ -149,7 +149,19 @@ def test_fetch_pinned_and_carry_over(tmp_path) -> None:
     assert n == len(doc["brokers"]) == privacy.count(data) == 7
     assert all("email" in b or "opt_out_url" in b for b in doc["brokers"])
     assert all(
-        set(b) <= {"id", "name", "email", "website", "opt_out_url", "region", "category", "source"}
+        set(b)
+        <= {
+            "id",
+            "name",
+            "email",
+            "website",
+            "opt_out_url",
+            "region",
+            "category",
+            "source",
+            "form_origins",
+            "form_recipe",
+        }
         for b in doc["brokers"]
     )
     with pytest.raises(FetchError, match="only 7 brokers"):
@@ -161,3 +173,56 @@ def test_fetch_pinned_and_carry_over(tmp_path) -> None:
     (prev / "privacy" / "brokers.json").write_bytes(data)
     assert privacy.carry_over(prev) == {privacy.BUNDLE_PATH: data}
     assert privacy.carry_over(tmp_path / "none") == {}
+
+
+def _form_doc(entry: object) -> dict:
+    return {"format": 1, "brokers": {"acme": entry}}
+
+
+GOOD_FORM = {
+    "origins": ["https://optout.acme.example"],
+    "recipe": {
+        "fields": [
+            {"selector": "#name", "fill": {"identity": "full_name"}},
+            {"selector": "#ok", "fill": "check"},
+            {"selector": "#why", "fill": {"choice": "Effacement"}},
+        ],
+        "success_text": "Merci",
+    },
+}
+
+
+def test_form_recipes_are_strict(tmp_path) -> None:
+    path = tmp_path / "f.json"
+    path.write_text(json.dumps(_form_doc(GOOD_FORM)))
+    recipes = privacy.load_form_recipes(path)
+    origins, recipe = recipes["acme"]
+    assert origins == ["https://optout.acme.example"]
+    assert recipe["captcha"] is False and recipe["fields"][1]["fill"] == "check"
+    bad_entries = [
+        {**GOOD_FORM, "origins": ["https://optout.acme.example/rgpd"]},
+        {**GOOD_FORM, "origins": ["http://optout.acme.example"]},
+        {**GOOD_FORM, "origins": ["https://OptOut.acme.example"]},
+        {**GOOD_FORM, "origins": ["https://optout.acme.example:443"]},
+        {**GOOD_FORM, "recipe": {**GOOD_FORM["recipe"], "fields": [{"selector": "#x", "fill": {"identity": "ssn"}}]}},
+        {**GOOD_FORM, "recipe": {"fields": GOOD_FORM["recipe"]["fields"]}},
+        {**GOOD_FORM, "recipe": {**GOOD_FORM["recipe"], "success_path": "merci"}},
+        {**GOOD_FORM, "recipe": {**GOOD_FORM["recipe"], "script": "x"}},
+        {**GOOD_FORM, "extra": 1},
+    ]
+    for entry in bad_entries:
+        path.write_text(json.dumps(_form_doc(entry)))
+        with pytest.raises(ValueError):
+            privacy.load_form_recipes(path)
+    # The file in the repository is valid.
+    privacy.load_form_recipes()
+
+
+def test_forms_attach_to_known_brokers_only() -> None:
+    b = privacy.Broker("acme", "Acme", None, None, "https://optout.acme.example/rgpd", "eu", "ads", "datenanfragen")
+    origins, recipe = privacy.validate_form("acme", GOOD_FORM)
+    privacy.attach_forms([b], {"acme": (origins, recipe), "gone": (origins, recipe)})
+    j = b.to_json()
+    assert j["form_origins"] == ["https://optout.acme.example"] and j["form_recipe"] == recipe
+    plain = privacy.Broker("x", "X", "dpo@x.example", None, None, "eu", "ads", "datenanfragen").to_json()
+    assert "form_origins" not in plain and "form_recipe" not in plain

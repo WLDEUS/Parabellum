@@ -67,6 +67,7 @@ pub fn sanitize(mut b: BrokerInfo) -> Option<BrokerInfo> {
     if b.email.is_none() && b.opt_out_url.is_none() {
         return None;
     }
+    crate::forms::sanitize(&mut b);
     Some(b)
 }
 
@@ -96,6 +97,8 @@ pub(crate) fn sample(id: &str, region: &str, email: Option<&str>) -> BrokerInfo 
         region: region.into(),
         category: "ads".into(),
         source: "datenanfragen".into(),
+        form_origins: Vec::new(),
+        form_recipe: None,
     }
 }
 

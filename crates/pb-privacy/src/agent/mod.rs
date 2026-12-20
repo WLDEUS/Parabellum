@@ -122,6 +122,18 @@ pub enum MatchBy {
     Domain,
 }
 
+impl MatchBy {
+    /// Provenance of a form link found in a message matched this way.
+    pub fn form_source(self) -> crate::forms::FormSource {
+        use crate::forms::FormSource;
+        match self {
+            Self::MessageId => FormSource::MailMessageId,
+            Self::Reference => FormSource::MailReference,
+            Self::Domain => FormSource::MailDomain,
+        }
+    }
+}
+
 fn broker_domain(r: &StoredRequest) -> String {
     r.req
         .broker_email
@@ -203,7 +215,7 @@ pub fn apply(
     r: &mut StoredRequest,
     kind: ReplyKind,
     summary: &str,
-    form_url: Option<String>,
+    form_url: Option<(String, crate::forms::FormSource)>,
     now: i64,
 ) -> Option<RemovalStatus> {
     r.req.last_reply_at = Some(now);
@@ -220,8 +232,9 @@ pub fn apply(
             }
         }
         RemovalStatus::NeedsForm => {
-            if let Some(u) = form_url {
+            if let Some((u, source)) = form_url {
                 r.req.opt_out_url = Some(u);
+                r.form_source = Some(source);
             }
         }
         _ => {}
@@ -259,7 +272,7 @@ pub fn header_summary(kind: ReplyKind) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::requests::StoredRequest;
     use pb_core::model::RemovalRequest;
@@ -290,6 +303,7 @@ mod tests {
             attempts: 0,
             next_attempt_at: None,
             escalated_at: None,
+            form_source: None,
         }
     }
 
@@ -367,7 +381,10 @@ mod tests {
                 &mut r,
                 ReplyKind::FormRequired,
                 "form",
-                Some("https://acme.example/f".into()),
+                Some((
+                    "https://acme.example/f".into(),
+                    crate::forms::FormSource::MailMessageId
+                )),
                 9
             ),
             Some(S::NeedsForm)

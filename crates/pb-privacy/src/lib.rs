@@ -29,6 +29,7 @@ pub mod agent;
 pub mod aliases;
 pub mod breach;
 pub mod brokers;
+pub mod forms;
 mod http;
 pub mod letters;
 pub mod mail;
@@ -298,6 +299,9 @@ const BREACHES_FILE: &str = "breaches.json";
 const ALIASES_FILE: &str = "aliases.json";
 const OUTBOX_FILE: &str = "outbox.json";
 const AGENT_FILE: &str = "agent.json";
+const FORMS_FILE: &str = "forms.json";
+/// Append-only log of every form run (see [`forms::AuditEntry`]).
+pub const FORM_AUDIT_FILE: &str = "form-audit.jsonl";
 
 #[derive(Debug, Default)]
 struct State {
@@ -307,6 +311,9 @@ struct State {
     aliases: AliasesFile,
     outbox: Outbox,
     agent: agent::AgentFile,
+    forms: forms::FormsFile,
+    /// Plans handed to the app and not yet reported (a result is checked against the daemon's own plan).
+    form_plans: std::collections::HashMap<String, forms::FormPlan>,
 }
 
 /// Local calendar day `YYYY-MM-DD` of `ts`.
@@ -393,6 +400,8 @@ impl PrivacyService {
             aliases: store::load_json(&dir.join(ALIASES_FILE)),
             outbox: store::load_json(&dir.join(OUTBOX_FILE)),
             agent: store::load_json(&dir.join(AGENT_FILE)),
+            forms: store::load_json(&dir.join(FORMS_FILE)),
+            form_plans: std::collections::HashMap::new(),
         };
         Self {
             paths,
@@ -800,6 +809,7 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             request_id: String,
             broker_name: String,
             broker_domain: String,
+            matched_by: agent::MatchBy,
         }
         let fetched = items.len() as u32;
         // Phase 1: match (under the lock).
@@ -823,10 +833,11 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                     continue;
                 }
                 match agent::match_request(&mail, &st.requests.requests) {
-                    Some((i, _)) => {
+                    Some((i, matched_by)) => {
                         let r = &st.requests.requests[i];
                         jobs.push(Job {
                             uid,
+                            matched_by,
                             request_id: r.req.id.clone(),
                             broker_name: r.req.broker_name.clone(),
                             broker_domain: r
@@ -908,6 +919,7 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             else {
                 continue;
             };
+            let form_url = form_url.map(|u| (u, j.matched_by.form_source()));
             let new = agent::apply(r, kind, &summary, form_url, now);
             let ev = agent::event(r, kind, &by, &summary, new, now);
             if let Some(s) = new {
@@ -1156,6 +1168,107 @@ réclamation (Vie privée › Demandes).",
         store::save_json(&self.file(REQUESTS_FILE), &st.requests)
             .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
         Ok(out)
+    }
+
+    /// Form filling: your choices and counters (`forms.json`).
+    pub async fn forms_settings(&self) -> forms::FormsFile {
+        self.state.lock().await.forms.clone()
+    }
+
+    /// Turn form filling on or off and set, per broker, the data classes allowed on top of name and email.
+    /// Turning it on also lifts a pause.
+    pub async fn set_forms_settings(
+        &self,
+        enabled: bool,
+        allowed: BTreeMap<String, std::collections::BTreeSet<pb_core::model::DataClass>>,
+    ) -> Result<forms::FormsFile, PrivacyError> {
+        if allowed.len() > 2000 || allowed.keys().any(|k| k.is_empty() || k.len() > 128) {
+            return Err(PrivacyError::Invalid(
+                "choix par organisme invalides".into(),
+            ));
+        }
+        let mut st = self.state.lock().await;
+        if enabled && !st.forms.enabled {
+            st.forms.resume();
+        }
+        st.forms.enabled = enabled;
+        st.forms.allowed = allowed.into_iter().filter(|(_, c)| !c.is_empty()).collect();
+        if !enabled {
+            st.form_plans.clear();
+        }
+        store::save_json(&self.file(FORMS_FILE), &st.forms)
+            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
+        Ok(st.forms.clone())
+    }
+
+    /// Lift a pause (after failures or a page that left its verified origins).
+    pub async fn resume_forms(&self) -> Result<(), PrivacyError> {
+        let mut st = self.state.lock().await;
+        st.forms.resume();
+        store::save_json(&self.file(FORMS_FILE), &st.forms)
+            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))
+    }
+
+    /// The plan for this request's web form, or why it is left to you (see [`forms::plan`]).
+    pub async fn form_plan(&self, id: &str) -> Result<forms::FormPlan, PrivacyError> {
+        let brokers = brokers::load(&self.paths.db_current()).map_err(PrivacyError::Unavailable)?;
+        let day = local_day(pb_core::now_ts());
+        let mut st = self.state.lock().await;
+        let r = st
+            .requests
+            .requests
+            .iter()
+            .find(|r| r.req.id == id)
+            .ok_or_else(|| PrivacyError::NotFound(format!("demande {id} introuvable")))?;
+        let plan = forms::plan(&st.forms, r, &brokers, &st.profile, &day)
+            .map_err(|e| PrivacyError::Invalid(e.to_string()))?;
+        st.form_plans.insert(id.to_string(), plan.clone());
+        Ok(plan)
+    }
+
+    /// What the app did with a plan: checked against the plan the daemon issued, applied to the request,
+    /// written to the audit log.
+    pub async fn form_result(
+        &self,
+        res: forms::FormResult,
+    ) -> Result<(forms::Outcome, RemovalRequest), PrivacyError> {
+        let reminder_days = self.last_config().data_removal.reminder_after_days;
+        let now = pb_core::now_ts();
+        let day = local_day(now);
+        let mut st = self.state.lock().await;
+        let plan = st
+            .form_plans
+            .remove(&res.request_id)
+            .filter(|p| p.recipe_hash == res.recipe_hash)
+            .ok_or_else(|| {
+                PrivacyError::Invalid("aucun formulaire en cours pour cette demande".into())
+            })?;
+        let State {
+            requests, forms: f, ..
+        } = &mut *st;
+        let r = requests
+            .requests
+            .iter_mut()
+            .find(|r| r.req.id == plan.request_id)
+            .ok_or_else(|| {
+                PrivacyError::NotFound(format!("demande {} introuvable", plan.request_id))
+            })?;
+        if r.req.status != RemovalStatus::NeedsForm {
+            return Err(PrivacyError::Invalid(
+                "cette demande n'attend plus de formulaire".into(),
+            ));
+        }
+        let (outcome, _) = forms::apply(f, r, &plan, &res, now, &day, reminder_days);
+        let out = r.req.clone();
+        let entry = forms::audit_entry(&plan, &res, outcome, now);
+        if let Err(e) = forms::append_audit(&self.file(FORM_AUDIT_FILE), &entry) {
+            tracing::error!(error = %e, "cannot append to the form audit log");
+        }
+        store::save_json(&self.file(FORMS_FILE), &st.forms)
+            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
+        store::save_json(&self.file(REQUESTS_FILE), &st.requests)
+            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
+        Ok((outcome, out))
     }
 
     /// The email to send now for this request (first letter, or the reminder when overdue). In drafts mode,
