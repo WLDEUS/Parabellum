@@ -81,7 +81,9 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Loads the page, checks it and fills it. `html`: page content for tests (same address, no network).
-    func prepare(html: String? = nil) async throws {
+    /// `fill: false` (review mode): the page is only loaded, no script of ours touches its fields; `fillPage()`
+    /// does it once the user has pressed "Envoyer".
+    func prepare(html: String? = nil, fill: Bool = true) async throws {
         guard let url = URL(string: plan.url), FormOrigin.isAllowed(url, plan.origins) else {
             offsite = URL(string: plan.url)
             throw FormRunError.offsite
@@ -100,6 +102,11 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: Self.loadTimeout))
             }
         }
+        if fill { try await fillPage() }
+    }
+
+    /// Checks the loaded page and fills it from the plan (retries while the site's own scripts build the form).
+    func fillPage() async throws {
         let deadline = Date().addingTimeInterval(Self.formTimeout)
         while true {
             let problem = FormPageProblem(try await run(.fill))
@@ -169,6 +176,11 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
         let config = WKSnapshotConfiguration()
         config.rect = webView.bounds
         return try? await webView.takeSnapshot(configuration: config)
+    }
+
+    /// Value of a JavaScript expression read in the page (tests: what is in the fields right now).
+    func pageValue(_ expression: String) async throws -> String? {
+        try await webView.callAsyncJavaScript("return \(expression)", contentWorld: .defaultClient) as? String
     }
 
     private func run(_ phase: FormPage.Phase) async throws -> Any? {
