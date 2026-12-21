@@ -1395,13 +1395,17 @@ fn run_bounded<T: Send + 'static>(
             self.0.fetch_sub(1, Ordering::SeqCst);
         }
     }
-    if slots
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-            (n < cap).then_some(n + 1)
-        })
-        .is_err()
-    {
-        return Err(Bounded::Busy);
+    // Prend une place seulement si `n < cap` (boucle `compare_exchange` : `fetch_update` est
+    // déprécié sur les versions récentes et `try_update` n'existe pas en 1.95).
+    let mut n = slots.load(Ordering::SeqCst);
+    loop {
+        if n >= cap {
+            return Err(Bounded::Busy);
+        }
+        match slots.compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break,
+            Err(current) => n = current,
+        }
     }
     let slot = Slot(slots);
     let (tx, rx) = mpsc::channel();
