@@ -17,6 +17,9 @@ public enum FormPageProblem: Equatable, Sendable {
     case invalid(String)
     case noSubmit
     case alreadyConfirmed
+    case captcha
+    /// The form is incomplete and content from this other site was blocked.
+    case blocked(String)
     case unexpected(String)
 
     /// From the script's answer; nil when the page passed.
@@ -43,6 +46,8 @@ public enum FormPageProblem: Equatable, Sendable {
         case "invalid": self = .invalid(detail)
         case "no_submit": self = .noSubmit
         case "already_confirmed": self = .alreadyConfirmed
+        case "captcha": self = .captcha
+        case "blocked": self = .blocked(detail)
         default: self = .unexpected(detail)
         }
     }
@@ -64,6 +69,8 @@ public enum FormPageProblem: Equatable, Sendable {
         case let .invalid(s): return String(localized: "la page refuse la valeur de \(s)")
         case .noSubmit: return String(localized: "bouton d'envoi introuvable")
         case .alreadyConfirmed: return String(localized: "la confirmation s'affiche déjà avant l'envoi")
+        case .captcha: return String(localized: "le formulaire demande un CAPTCHA : à remplir dans le navigateur")
+        case let .blocked(s): return String(localized: "le formulaire a besoin d'un autre site, bloqué : \(s)")
         case let .unexpected(s): return String(localized: "page inattendue : \(s)")
         }
     }
@@ -176,7 +183,14 @@ public enum FormPage {
             || (tag(e) === 'button' && read(HTMLButtonElement.prototype, 'type', e) === 'submit')) || null;
     };
 
+    // Content of other sites is blocked (`FormBlocklist`). A CAPTCHA can then never be solved here.
+    const foreign = () => all('script[src], link[rel~=stylesheet i][href], iframe[src]')
+        .map((e) => attr(e, 'src') || attr(e, 'href')).filter((u) => !origins.includes(origin(u)) && !/^(data|blob|about):/i.test(u));
+    const captcha = () => all('[data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile').length > 0
+        || all('script[src], iframe[src]').some((e) => /captcha|challenges\.cloudflare\.com\/turnstile/i.test(attr(e, 'src')));
+
     const check = () => {
+        if (captcha()) stop('captcha');
         if (all('input[type=password i], input[type=file i]').length > 0) stop('password_or_file');
         for (const e of all('input, select')) {
             const auto = (attr(e, 'autocomplete') || '').toLowerCase();
@@ -247,6 +261,10 @@ public enum FormPage {
         }
         return { ok: true };
     } catch (e) {
+        if (e instanceof Stop && ['field_missing', 'option_missing', 'no_submit', 'not_one_form'].includes(e.code)) {
+            const other = foreign()[0];
+            if (other) return { ok: false, code: 'blocked', detail: origin(other) };
+        }
         if (e instanceof Stop) return { ok: false, code: e.code, detail: e.detail };
         return { ok: false, code: 'unexpected', detail: String(e) };
     }

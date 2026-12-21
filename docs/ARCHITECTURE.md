@@ -190,8 +190,10 @@
   journal). Avant de remplir, puis de nouveau juste avant d'envoyer, `FormPage.swift` vérifie la page : destination du
   formulaire, champs obligatoires tous prévus par la recette, ni mot de passe, ni fichier, ni paiement, valeurs intactes.
   L'adresse rapportée perd sa partie `?…`, où un formulaire GET met tes données. Les captures restent dans le dossier
-  temporaire de l'app. Limite : les requêtes faites par les scripts de la page (`fetch`, images) ne sont pas des
-  navigations et ne sont pas filtrées ; la relecture des recettes doit en tenir compte.
+  temporaire de l'app. Rien n'est chargé depuis un autre site (`FormBlocklist.swift` : règles WebKit sur scripts, images,
+  styles, polices, médias, `fetch`, balises et WebSocket, redirections comprises ; WebRTC retiré) : un traceur ne peut pas
+  copier tes données. Sans ces règles, la page n'est pas ouverte. Un formulaire à CAPTCHA, ou qui n'apparaît pas sans un
+  autre site, t'est laissé. Limite : le site vérifié lui-même reste libre de ce qu'il fait des données reçues.
 - **Outils locaux exécutés par l'utilisateur** : nettoyage des métadonnées et vérification d'un export de mots de passe
   passent par la CLI lancée par l'app, avec les droits de l'utilisateur, jamais par le daemon root.
 
