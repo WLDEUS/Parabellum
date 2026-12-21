@@ -64,13 +64,15 @@ extension AppModel {
         let runner = FormRunner(plan: plan)
         defer { runner.close() }
         do {
-            try await runner.prepare()
+            // Review mode: the live page stays empty until "Envoyer" (the sheet shows the plan's values).
+            try await runner.prepare(fill: plan.mode != .review)
             let before = await runner.snapshot()
             result.screenshots += Self.saveScreenshot(before, requestId: plan.requestId, step: "before")
             if plan.mode == .review {
                 switch await review(plan, before) {
                 case .send:
                     result.confirmedByUser = true
+                    try await runner.fillPage()
                 case .browser:
                     openForm(plan)
                     runner.fill(&result)

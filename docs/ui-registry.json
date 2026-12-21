@@ -5572,7 +5572,7 @@
    "kind": "action",
    "title": "AppModel.announce",
    "file": "app/Sources/Parabellum/AppModel+Forms.swift",
-   "line": 137,
+   "line": 139,
    "prev": "view:PrintSection",
    "next": "action:AppModel.badgeCount"
   },
@@ -6292,7 +6292,7 @@
    "kind": "action",
    "title": "AppModel.openForm",
    "file": "app/Sources/Parabellum/AppModel+Forms.swift",
-   "line": 102,
+   "line": 104,
    "prev": "action:AppModel.openDraft",
    "next": "action:AppModel.openInAppStore"
   },
@@ -6488,7 +6488,7 @@
    "kind": "action",
    "title": "AppModel.reportForm",
    "file": "app/Sources/Parabellum/AppModel+Forms.swift",
-   "line": 109,
+   "line": 111,
    "ipc": [
     "ipc:privacyFormResult"
    ],
@@ -6606,7 +6606,7 @@
    "kind": "action",
    "title": "AppModel.review",
    "file": "app/Sources/Parabellum/AppModel+Forms.swift",
-   "line": 95,
+   "line": 97,
    "prev": "action:AppModel.revealInFinder",
    "next": "action:AppModel.run"
   },
@@ -6712,7 +6712,7 @@
    "kind": "action",
    "title": "AppModel.saveScreenshot",
    "file": "app/Sources/Parabellum/AppModel+Forms.swift",
-   "line": 154,
+   "line": 156,
    "prev": "action:AppModel.saveIdentity",
    "next": "action:AppModel.scanDownloads"
   },
