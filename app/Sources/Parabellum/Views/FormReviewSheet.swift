@@ -31,7 +31,7 @@ struct FormReviewSheet: View {
                     Image(nsImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .accessibilityLabel("Page remplie, avant l'envoi")
+                        .accessibilityLabel("Page, avant remplissage")
                 } else {
                     Text("Capture de la page indisponible.")
                         .foregroundStyle(.secondary)

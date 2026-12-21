@@ -80,10 +80,10 @@ public enum FormPageProblem: Equatable, Sendable {
 /// functions used here. Every DOM property is read through its prototype, because a form whose input is
 /// named `action` or `elements` hides the real property.
 public enum FormPage {
-    /// `fill`: check the page, then fill it. `submit`: check everything again (the page had time to change),
+    /// `check`: only check the page, nothing is written in it (review mode, before the sheet). `fill`: check the page, then fill it. `submit`: check everything again (the page had time to change),
     /// then press the button. `seen`: is the success text on the page?
     public enum Phase: String, Sendable {
-        case fill, submit, seen
+        case check, fill, submit, seen
     }
 
     /// Arguments of `script` for this plan.
@@ -240,6 +240,7 @@ public enum FormPage {
     try {
         if (phase === 'seen') return { ok: true, seen: seen() };
         let page = check();
+        if (phase === 'check') return { ok: true };
         if (phase === 'fill') {
             page.planned.forEach(fill);
             await new Promise((r) => setTimeout(r, 150));

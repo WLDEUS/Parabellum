@@ -102,14 +102,26 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: Self.loadTimeout))
             }
         }
-        if fill { try await fillPage() }
+        if fill { try await fillPage() } else { try await checkPage() }
+    }
+
+    /// Checks the loaded page without writing anything in it (same retries as `fillPage()`): a page the plan
+    /// cannot fill is refused before the review sheet.
+    func checkPage() async throws {
+        try await settle(.check)
     }
 
     /// Checks the loaded page and fills it from the plan (retries while the site's own scripts build the form).
     func fillPage() async throws {
+        // An attempt to leave during the review must not let the page be filled.
+        if offsite != nil { throw FormRunError.offsite }
+        try await settle(.fill)
+    }
+
+    private func settle(_ phase: FormPage.Phase) async throws {
         let deadline = Date().addingTimeInterval(Self.formTimeout)
         while true {
-            let problem = FormPageProblem(try await run(.fill))
+            let problem = FormPageProblem(try await run(phase))
             if offsite != nil { throw FormRunError.offsite }
             guard let problem else { return }
             // Scripts of the site itself may still be building the form.
@@ -179,9 +191,11 @@ final class FormRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Value of a JavaScript expression read in the page (tests: what is in the fields right now).
+    #if DEBUG
     func pageValue(_ expression: String) async throws -> String? {
         try await webView.callAsyncJavaScript("return \(expression)", contentWorld: .defaultClient) as? String
     }
+    #endif
 
     private func run(_ phase: FormPage.Phase) async throws -> Any? {
         try await webView.callAsyncJavaScript(
