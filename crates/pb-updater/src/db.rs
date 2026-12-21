@@ -227,6 +227,9 @@ impl DbUpdater {
 
         // Verify the signature over the whole archive BEFORE unpacking.
         let trusted = verify_file_async(&archive, sig_text, public_key).await?;
+        // La clé DB signe aussi l'état du pipeline et les modèles ML : seul un fichier signé en tant
+        // que bundle de cette version est installable.
+        check_trusted_comment(&trusted, &remote.version)?;
         tracing::info!(version = %remote.version, trusted_comment = %trusted, "DB bundle signature OK");
 
         // Unpack + verify on the blocking pool.
@@ -516,6 +519,20 @@ pub(crate) fn clamav_daily_version(db_dir: &Path) -> Option<String> {
     None
 }
 
+/// Exige que le commentaire de confiance minisign vaille exactement `parabellum-db <version>`.
+/// Refuse un fichier signé par la même clé mais pour un autre rôle (`parabellum-state`,
+/// `parabellum-ml`) ou pour une autre version.
+fn check_trusted_comment(trusted: &str, version: &str) -> Result<(), UpdateError> {
+    let expected = format!("parabellum-db {version}");
+    if trusted == expected {
+        Ok(())
+    } else {
+        Err(UpdateError::Signature(format!(
+            "commentaire de confiance inattendu : « {trusted} » (attendu « {expected} »)"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,8 +658,43 @@ mod tests {
         srv.set("/db/parabellum-db.tar.gz", b.archive.clone());
         srv.set(
             "/db/parabellum-db.tar.gz.minisig",
-            key.sign(&b.archive).into_bytes(),
+            key.sign_with_comment(&b.archive, &format!("parabellum-db {}", b.manifest.version))
+                .into_bytes(),
         );
+    }
+
+    #[test]
+    fn bundle_with_foreign_trusted_comment_is_refused() {
+        let v = "2026.10.25.1";
+        for foreign in [
+            format!("parabellum-state {v}"),
+            format!("parabellum-ml {v}"),
+            "parabellum-db 2026.10.24.1".to_string(),
+            format!("parabellum-db {v} "),
+            String::new(),
+        ] {
+            let err = check_trusted_comment(&foreign, v).unwrap_err();
+            assert!(matches!(err, UpdateError::Signature(_)), "{foreign}: {err}");
+        }
+        check_trusted_comment(&format!("parabellum-db {v}"), v).unwrap();
+    }
+
+    #[tokio::test]
+    async fn bundle_signed_as_pipeline_state_is_not_installed() {
+        let key = TestKey::new();
+        let srv = TestServer::start(vec![]).await;
+        let d = tempfile::tempdir().unwrap();
+        let up = updater(d.path(), &srv, Some(key.public_b64()));
+        let b = make_bundle("2026.10.25.1", false, Extra::None);
+        serve(&srv, &key, &b).await;
+        srv.set(
+            "/db/parabellum-db.tar.gz.minisig",
+            key.sign_with_comment(&b.archive, "parabellum-state 2026.10.25.1")
+                .into_bytes(),
+        );
+        let err = up.check_and_update().await.unwrap_err();
+        assert!(matches!(err, UpdateError::Signature(_)), "{err}");
+        assert!(up.current_manifest().is_none());
     }
 
     fn updater(root: &Path, srv: &TestServer, key: Option<String>) -> DbUpdater {
@@ -798,6 +850,13 @@ mod tests {
         let mut fake = b.manifest.clone();
         fake.version = "2026.12.31.1".into();
         srv.set("/db/manifest.json", serde_json::to_vec(&fake).unwrap());
+        // Le commentaire de confiance annonce la version externe : seule la divergence avec le
+        // manifeste signé à l'intérieur de l'archive doit être en cause ici.
+        srv.set(
+            "/db/parabellum-db.tar.gz.minisig",
+            key.sign_with_comment(&b.archive, "parabellum-db 2026.12.31.1")
+                .into_bytes(),
+        );
         let err = up.check_and_update().await.unwrap_err();
         assert!(matches!(err, UpdateError::Manifest(_)), "{err}");
     }
