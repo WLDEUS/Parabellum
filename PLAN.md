@@ -58,7 +58,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T6 · Exiger le commentaire de confiance du bundle (UPD-1)**
+- [x] **T6 · Exiger le commentaire de confiance du bundle (UPD-1)**
   - Goal: Un fichier signé par la clé DB n'est installé comme bundle que si son commentaire de confiance vaut exactement `parabellum-db <version annoncée>`.
   - Files: `crates/pb-updater/src/db.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-updater --lib db::tests::bundle_with_foreign_trusted_comment_is_refused -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
