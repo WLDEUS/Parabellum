@@ -1127,7 +1127,7 @@
 "Page %lld / %lld" = "Page %lld / %lld";
 "page inattendue : %@" = "unexpected page: %@";
 "page non chargée : %@" = "page not loaded: %@";
-"Page remplie, avant l'envoi" = "Filled page, before sending";
+"Page, avant remplissage" = "Page, before filling";
 "Paquet d'installation (PKG)" = "Installer package (PKG)";
 "Par défaut" = "Default";
 "Parabellum" = "Parabellum";

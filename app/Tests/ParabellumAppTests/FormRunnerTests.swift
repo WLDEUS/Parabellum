@@ -79,6 +79,54 @@ final class FormRunnerTests: XCTestCase {
         XCTAssertEqual(sent.finalUrl, "\(Self.origin)/rgpd")
     }
 
+    /// Review mode: nothing is written in the page before the confirmation; filling and sending come after it.
+    func testReviewModeFillsOnlyAfterSend() async throws {
+        let probe = "document.getElementById('email').value + '|' + document.getElementById('name').value"
+        // Cancelled: the page was loaded but never filled, and nothing is sent.
+        let cancelled = FormRunner(plan: plan())
+        defer { cancelled.close() }
+        try await cancelled.prepare(html: page(script: Self.succeed), fill: false)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let emptyAfterCancel = try await cancelled.pageValue(probe)
+        XCTAssertEqual(emptyAfterCancel, "|")
+        XCTAssertFalse(result(cancelled).submitted)
+
+        // Confirmed: still empty before, filled then sent after.
+        let runner = FormRunner(plan: plan())
+        defer { runner.close() }
+        try await runner.prepare(html: page(script: Self.succeed), fill: false)
+        let emptyBefore = try await runner.pageValue(probe)
+        XCTAssertEqual(emptyBefore, "|")
+        try await runner.fillPage()
+        let filledAfter = try await runner.pageValue(probe)
+        XCTAssertEqual(filledAfter, "c.m@example.com|Camille Martin")
+        try await runner.submit()
+        let sent = result(runner)
+        XCTAssertTrue(sent.submitted && sent.successTextSeen)
+    }
+
+    /// Review mode refuses an invalid page before the sheet, and nothing was written in it.
+    func testReviewModeRefusesInvalidPageWithoutFilling() async throws {
+        for (html, expected) in [
+            (page(extra: "<div class=g-recaptcha data-sitekey=k></div>"), FormPageProblem.captcha),
+            (page(outside: "<input type=password>"), .passwordOrFile),
+            (page(extra: "<input autocomplete=cc-number>"), .payment),
+            (page(extra: "<input name=ssn required>"), .requiredNotPlanned("ssn")),
+            (page(form: "action=https://evil.example/x method=post"), .actionOffsite("https://evil.example")),
+        ] {
+            let runner = FormRunner(plan: plan())
+            defer { runner.close() }
+            do {
+                try await runner.prepare(html: html, fill: false)
+                XCTFail("accepted")
+            } catch {
+                XCTAssertEqual(error as? FormRunError, .page(expected))
+            }
+            let value = try await runner.pageValue("document.getElementById('name').value")
+            XCTAssertEqual(value, "")
+        }
+    }
+
     func testPageChecks() async {
         var got = await problem(page(form: "action=https://evil.example/x method=post"))
         XCTAssertEqual(got, .page(.actionOffsite("https://evil.example")))

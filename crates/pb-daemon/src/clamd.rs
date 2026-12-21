@@ -241,6 +241,21 @@ pub(crate) fn nobody_ids() -> Option<(u32, u32)> {
     (rc == 0 && !result.is_null()).then_some((pwd.pw_uid, pwd.pw_gid))
 }
 
+/// Identité de clamd (fonction pure) : rien à changer hors root ; en root, `nobody` obligatoire
+/// (jamais uid ni gid 0), sinon refus de démarrer.
+pub(crate) fn clamd_ids(
+    euid: u32,
+    nobody: Option<(u32, u32)>,
+) -> Result<Option<(u32, u32)>, String> {
+    if euid != 0 {
+        return Ok(None);
+    }
+    match nobody {
+        Some(ids) if ids.0 != 0 && ids.1 != 0 => Ok(Some(ids)),
+        _ => Err("compte nobody introuvable : refus de lancer clamd en root".into()),
+    }
+}
+
 /// `clamd.conf` for the merged database folder.
 pub fn render_config(dir: &Path, cfg: &Config) -> String {
     let mb = cfg.scan.max_file_size_mb.clamp(1, 4000);
@@ -454,7 +469,9 @@ impl ClamdManager {
 
     fn start_process(&self, cfg: &Config, sandbox: bool) -> Result<Running, String> {
         let bin = find_binary().ok_or("clamd n'est pas installé (brew install clamav)")?;
-        let ids = nobody_ids();
+        // AN-1 : en root, clamd tourne toujours en nobody ; sans ce compte, refus de démarrer.
+        // SAFETY: geteuid has no preconditions.
+        let ids = clamd_ids(unsafe { libc::geteuid() }, nobody_ids())?;
         self.set_status(|s| {
             s.state = "starting".into();
             s.message = None;
@@ -640,6 +657,16 @@ fn process_is_clamd(pid: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamd_never_runs_as_root() {
+        let nobody = Some((4294967294, 4294967294));
+        assert_eq!(clamd_ids(0, nobody), Ok(nobody));
+        assert!(clamd_ids(0, None).is_err());
+        assert!(clamd_ids(0, Some((0, 0))).is_err());
+        assert!(clamd_ids(0, Some((65534, 0))).is_err());
+        assert_eq!(clamd_ids(501, None), Ok(None));
+    }
 
     #[test]
     fn config_limits() {
