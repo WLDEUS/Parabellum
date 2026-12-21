@@ -12,7 +12,7 @@
 //! *last* `": "` (signature names never contain spaces).
 
 use crate::proc;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -61,9 +61,59 @@ pub struct ClamAv {
     pub binary: PathBuf,
     pub version: Option<String>,
     pub db_dirs: Vec<PathBuf>,
-    /// Run as this (uid, gid) instead of root: set when the binary is owned by a regular user
-    /// (e.g. Homebrew), so that a user-writable binary can never be used to gain root.
+    /// Identité (uid, gid) de `nobody` quand le moteur a été chargé en root. clamscan ne tourne
+    /// jamais en root (AN-1) : le chemin est relancé à chaque analyse et peut viser un autre
+    /// fichier qu'au chargement (lien dans un dossier modifiable par l'utilisateur).
     run_as: Option<(u32, u32)>,
+}
+
+/// Choix de l'identité de clamscan (fonction pure, testable sans être root).
+///
+/// - `euid != 0` : rien à abandonner, `Ok(None)` (clamscan hérite de l'utilisateur courant) ;
+/// - `euid == 0` : toujours `nobody` (uid et gid primaire de `getpwnam("nobody")`) ;
+/// - `euid == 0` sans `nobody` utilisable (absent, uid ou gid 0) : `Err`, ClamAV est refusé.
+///
+/// Le propriétaire du binaire est volontairement ignoré : `metadata` suit les liens, et la cible
+/// d'un lien de `/opt/homebrew/bin` est choisie par l'utilisateur (autre uid, gid `admin` ou
+/// `wheel`, qui ouvrirait par exemple le socket du daemon root:admin 0660).
+pub(crate) fn choose_run_as(
+    euid: u32,
+    _bin_owner: (u32, u32),
+    nobody: Option<(u32, u32)>,
+) -> Result<Option<(u32, u32)>, &'static str> {
+    if euid != 0 {
+        return Ok(None);
+    }
+    match nobody {
+        Some(ids) if unprivileged(ids) => Ok(Some(ids)),
+        _ => Err("compte nobody introuvable : clamscan ne peut pas quitter root"),
+    }
+}
+
+/// Ni uid ni gid root.
+fn unprivileged((uid, gid): (u32, u32)) -> bool {
+    uid != 0 && gid != 0
+}
+
+/// Identité à appliquer au lancement, selon l'euid du moment : le worker charge le moteur en root
+/// puis abandonne ses privilèges ; il lance alors clamscan sous sa propre identité (non root).
+/// En root, l'identité non root choisie au chargement est obligatoire, sinon refus.
+pub(crate) fn spawn_ids(
+    euid: u32,
+    run_as: Option<(u32, u32)>,
+) -> Result<Option<(u32, u32)>, &'static str> {
+    if euid != 0 {
+        return Ok(None);
+    }
+    match run_as {
+        Some(ids) if unprivileged(ids) => Ok(Some(ids)),
+        _ => Err("refus de lancer clamscan en root"),
+    }
+}
+
+fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() }
 }
 
 fn dir_has_files(dir: &Path) -> bool {
@@ -91,18 +141,27 @@ impl ClamAv {
             if !meta.is_file() || meta.mode() & 0o111 == 0 {
                 continue;
             }
-            // SAFETY: geteuid has no preconditions.
-            let euid = unsafe { libc::geteuid() };
-            let run_as = if euid == 0 && (meta.uid() != 0 || meta.mode() & 0o022 != 0) {
-                if meta.uid() == 0 {
-                    tracing::warn!(path = %binary.display(), "clamscan is group/world-writable, refusing to run it");
-                    continue;
-                }
-                tracing::info!(path = %binary.display(), uid = meta.uid(), "clamscan not owned by root: it will run as its owner");
-                Some((meta.uid(), meta.gid()))
+            let euid = current_euid();
+            if euid == 0 && meta.uid() == 0 && meta.mode() & 0o022 != 0 {
+                tracing::warn!(path = %binary.display(), "clamscan is group/world-writable, refusing to run it");
+                continue;
+            }
+            // AN-1 : en root, toujours nobody:nobody, sinon refus.
+            let nobody = if euid == 0 {
+                proc::unprivileged_ids()
             } else {
                 None
             };
+            let run_as = match choose_run_as(euid, (meta.uid(), meta.gid()), nobody) {
+                Ok(ids) => ids,
+                Err(why) => {
+                    tracing::warn!(path = %binary.display(), "{why}: ClamAV disabled");
+                    continue;
+                }
+            };
+            if let Some((uid, _)) = run_as {
+                tracing::info!(path = %binary.display(), uid, "clamscan will run as nobody");
+            }
             let mut db_dirs = Vec::new();
             if dir_has_files(official_db) {
                 db_dirs.push(official_db.to_path_buf());
@@ -122,20 +181,21 @@ impl ClamAv {
         None
     }
 
-    fn command(&self, background: bool) -> std::process::Command {
+    fn command(&self, background: bool) -> Result<std::process::Command, &'static str> {
+        let ids = spawn_ids(current_euid(), self.run_as)?;
         let mut cmd = proc::background_command(&self.binary, background);
-        if let Some((uid, gid)) = self.run_as {
+        if let Some((uid, gid)) = ids {
             use std::os::unix::process::CommandExt;
             cmd.uid(uid).gid(gid);
         }
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("LC_ALL", "C");
-        cmd
+        Ok(cmd)
     }
 
     fn query_version(&self) -> Option<String> {
-        let mut cmd = self.command(false);
+        let mut cmd = self.command(false).ok()?;
         cmd.arg("--version");
         let out = proc::run(cmd, None, VERSION_TIMEOUT, None, 4096).ok()?;
         let line = String::from_utf8_lossy(&out.stdout)
@@ -146,18 +206,18 @@ impl ClamAv {
         (!line.is_empty()).then_some(line)
     }
 
-    /// Scans `files` (regular files, absolute paths) in one clamscan run. Returns
-    /// `path -> signature names`. `Err` when clamscan could not run or failed without output.
+    /// Scans `files` (regular files, absolute paths) in one clamscan run. Returns the hits and the
+    /// files clamscan did not analyse. `Err` when clamscan could not run or failed without output.
     pub fn scan_batch(
         &self,
         files: &[PathBuf],
         limits: &ClamLimits,
         cancel: &AtomicBool,
-    ) -> Result<HashMap<PathBuf, Vec<String>>, String> {
+    ) -> Result<ClamBatch, String> {
         if files.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(ClamBatch::default());
         }
-        let mut cmd = self.command(true);
+        let mut cmd = self.command(true)?;
         cmd.args(build_args(&self.db_dirs, limits));
         cmd.arg("--");
         cmd.args(files);
@@ -173,28 +233,96 @@ impl ClamAv {
                 hits.len()
             ));
         }
-        match out.code() {
-            Some(0) | Some(1) => {}
-            Some(2) if !hits.is_empty() => {}
-            other => {
-                let err = String::from_utf8_lossy(&out.stderr);
-                let first = err
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .trim()
-                    .to_owned();
-                if hits.is_empty() {
-                    return Err(format!("clamscan exited with {other:?}: {first}"));
-                }
+        let code = out.code();
+        if !matches!(code, Some(0) | Some(1)) && hits.is_empty() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let first = err
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            return Err(format!("clamscan exited with {code:?}: {first}"));
+        }
+        Ok(batch_result(files, hits, code, &out.stdout, &out.stderr))
+    }
+}
+
+/// Result of one clamscan batch.
+#[derive(Debug, Default)]
+pub struct ClamBatch {
+    /// `path -> signature names`.
+    pub hits: HashMap<PathBuf, Vec<String>>,
+    /// Fichiers que ClamAV n'a pas analysés (illisibles pour `nobody`, erreur de lecture…) : ni
+    /// propres ni infectés, jamais mis en cache comme analysés.
+    pub unscanned: HashSet<PathBuf>,
+}
+
+/// Assemble le résultat d'un lot (fonction pure). Sont « non analysés » : les fichiers nommés dans
+/// une ligne d'erreur de clamscan (stdout ou stderr) et, si le code de sortie n'est ni 0 ni 1 (erreur
+/// que l'on ne sait pas forcément attribuer), tous les fichiers du lot sans détection.
+pub(crate) fn batch_result(
+    files: &[PathBuf],
+    hits: Vec<(PathBuf, String)>,
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> ClamBatch {
+    let mut map: HashMap<PathBuf, Vec<String>> = HashMap::new();
+    for (path, sig) in hits {
+        map.entry(path).or_default().push(sig);
+    }
+    let mut unscanned = error_paths(files, stdout);
+    unscanned.extend(error_paths(files, stderr));
+    if !matches!(code, Some(0) | Some(1)) {
+        unscanned.extend(files.iter().filter(|f| !map.contains_key(*f)).cloned());
+    }
+    ClamBatch {
+        hits: map,
+        unscanned,
+    }
+}
+
+/// Chemins du lot cités dans une ligne d'erreur de clamscan (fonction pure) :
+/// `<chemin>: <raison> ERROR`, `<chemin>: Access denied`, `<chemin>: Permission denied`,
+/// `<chemin>: Can't …`, ou `ERROR: Can't access file <chemin>` / `… Can't open file <chemin>`.
+/// Seuls les chemins du lot sont retenus (comparaison exacte, aucune correspondance partielle).
+pub(crate) fn error_paths(files: &[PathBuf], output: &[u8]) -> HashSet<PathBuf> {
+    let known: HashSet<&[u8]> = files.iter().map(|f| f.as_os_str().as_bytes()).collect();
+    let mut out = HashSet::new();
+    let mut add = |p: &[u8]| {
+        if known.contains(p) {
+            out.insert(PathBuf::from(OsString::from_vec(p.to_vec())));
+        }
+    };
+    for line in output.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.ends_with(b" FOUND") {
+            continue;
+        }
+        // `<chemin>: <raison>` : le chemin peut contenir `": "`, on essaie chaque séparateur.
+        for (i, _) in line.windows(2).enumerate().filter(|(_, w)| *w == b": ") {
+            let reason = &line[i + 2..];
+            if reason.ends_with(b" ERROR")
+                || reason.starts_with(b"Access denied")
+                || reason.starts_with(b"Permission denied")
+                || reason.starts_with(b"Can't")
+            {
+                add(&line[..i]);
             }
         }
-        let mut map: HashMap<PathBuf, Vec<String>> = HashMap::new();
-        for (path, sig) in hits {
-            map.entry(path).or_default().push(sig);
+        // `ERROR: Can't access file <chemin>` (et variantes « open », « read »).
+        for marker in [
+            &b"Can't access file "[..],
+            b"Can't open file ",
+            b"Can't read file ",
+        ] {
+            if let Some(pos) = line.windows(marker.len()).position(|w| w == marker) {
+                add(line[pos + marker.len()..].trim_ascii_end());
+            }
         }
-        Ok(map)
     }
+    out
 }
 
 /// clamscan options (everything except the files).
@@ -309,6 +437,78 @@ LibClamAV Warning: something\n\
     }
 
     #[test]
+    fn root_never_runs_clamscan_as_root() {
+        let nobody = Some((4294967294, 4294967294));
+        // Daemon en root : toujours nobody, quel que soit le propriétaire du fichier visé
+        // (root, utilisateur Homebrew user:admin, autre utilisateur, groupe wheel).
+        for owner in [(0, 0), (501, 80), (502, 20), (501, 0)] {
+            assert_eq!(choose_run_as(0, owner, nobody), Ok(nobody));
+        }
+        // nobody introuvable, ou d'uid / gid 0 : refus.
+        for nb in [None, Some((0, 0)), Some((0, 65534)), Some((65534, 0))] {
+            assert!(choose_run_as(0, (0, 0), nb).is_err());
+            assert!(choose_run_as(0, (501, 80), nb).is_err());
+        }
+        // Pas root : inchangé, aucune identité imposée.
+        assert_eq!(choose_run_as(501, (0, 0), None), Ok(None));
+        assert_eq!(choose_run_as(501, (501, 20), nobody), Ok(None));
+        // Au lancement : en root, jamais sans identité non root (ni uid ni gid 0).
+        assert!(spawn_ids(0, None).is_err());
+        assert!(spawn_ids(0, Some((0, 0))).is_err());
+        assert!(spawn_ids(0, Some((65534, 0))).is_err());
+        assert_eq!(spawn_ids(0, nobody), Ok(nobody));
+        // Worker qui a abandonné root après le chargement : il lance clamscan sous sa propre identité.
+        assert_eq!(spawn_ids(501, nobody), Ok(None));
+        // Aucune combinaison ne retient uid 0, gid 0, le gid du fichier ou admin (80).
+        for owner in [(0, 0), (501, 80), (501, 20)] {
+            for nb in [None, Some((0, 0)), Some((65534, 0)), nobody] {
+                if let Ok(ids) = choose_run_as(0, owner, nb) {
+                    let (u, g) = spawn_ids(0, ids).unwrap().unwrap();
+                    assert!(u != 0 && g != 0 && g != owner.1 && g != 80);
+                    assert_eq!(Some((u, g)), nobody);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unreadable_files_are_not_scanned() {
+        let files: Vec<PathBuf> = ["/x/bad", "/x/root: secret", "/x/ok", "/x/locked", "/x/lock"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let stdout = b"/x/bad: Osx.Test.Bad FOUND\n\
+/x/root: secret: Can't open file or directory ERROR\n\
+/x/other: Access denied\n";
+        let stderr = b"LibClamAV Warning: something\nERROR: Can't access file /x/locked\n";
+        // Sortie 2 avec un résultat : le résultat est gardé, aucun fichier sans détection n'est
+        // considéré comme analysé.
+        let b = batch_result(&files, parse_output(stdout), Some(2), stdout, stderr);
+        assert_eq!(
+            b.hits[&PathBuf::from("/x/bad")],
+            vec!["Osx.Test.Bad".to_string()]
+        );
+        assert!(!b.unscanned.contains(&PathBuf::from("/x/bad")));
+        for f in ["/x/root: secret", "/x/ok", "/x/locked", "/x/lock"] {
+            assert!(b.unscanned.contains(&PathBuf::from(f)), "{f}");
+        }
+        // Extraction seule : chemins exacts du lot, pas de correspondance partielle ni hors lot.
+        let mut e = error_paths(&files, stdout);
+        e.extend(error_paths(&files, stderr));
+        let want: HashSet<PathBuf> = ["/x/root: secret", "/x/locked"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(e, want);
+        // Sortie 1 : seuls les fichiers en erreur sont non analysés.
+        let b = batch_result(&files, parse_output(stdout), Some(1), stdout, stderr);
+        assert_eq!(b.unscanned, want);
+        // Sortie 0 sans erreur : tout est analysé.
+        let b = batch_result(&files, Vec::new(), Some(0), b"", b"");
+        assert!(b.unscanned.is_empty() && b.hits.is_empty());
+    }
+
+    #[test]
     fn fake_clamscan_end_to_end() {
         // A stand-in clamscan script exercising argument passing and output parsing.
         let d = tempfile::tempdir().unwrap();
@@ -339,6 +539,8 @@ LibClamAV Warning: something\n\
         let r = c
             .scan_batch(&files, &limits, &AtomicBool::new(false))
             .unwrap();
+        assert!(r.unscanned.is_empty());
+        let r = r.hits;
         assert_eq!(r.len(), 1);
         assert_eq!(
             r[&PathBuf::from("/x/bad: two")],

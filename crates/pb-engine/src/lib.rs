@@ -1268,7 +1268,7 @@ impl Engine {
         files: &[PathBuf],
         opts: &ScanOptions,
         cancel: &AtomicBool,
-    ) -> Result<std::collections::HashMap<PathBuf, Vec<String>>, String> {
+    ) -> Result<clamav::ClamBatch, String> {
         let mut hits = std::collections::HashMap::new();
         for p in files {
             if cancel.load(Ordering::Relaxed) {
@@ -1282,7 +1282,10 @@ impl Engine {
                 Err(e) => return Err(e),
             }
         }
-        Ok(hits)
+        Ok(clamav::ClamBatch {
+            hits,
+            unscanned: Default::default(),
+        })
     }
 
     fn clamav_merge(
@@ -1292,7 +1295,15 @@ impl Engine {
         opts: &ScanOptions,
         cancel: &AtomicBool,
     ) {
-        if cancel.load(Ordering::Relaxed) || files.is_empty() {
+        if files.is_empty() {
+            return;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            // Analyse annulée avant ClamAV : verdicts incomplets, jamais mis en cache.
+            for a in batch.iter_mut() {
+                a.persist_key = None;
+                a.cache_key = None;
+            }
             return;
         }
         let result = if let Some(sock) = &opts.clamd_socket {
@@ -1303,8 +1314,16 @@ impl Engine {
             return;
         };
         match result {
-            Ok(hits) => {
+            Ok(clamav::ClamBatch { hits, unscanned }) => {
                 for (a, p) in batch.iter_mut().zip(files) {
+                    if unscanned.contains(p) && !hits.contains_key(p) {
+                        // Fichier que clamscan n'a pas pu lire : ClamAV non fait, jamais mis en
+                        // cache comme propre (`clamav_pending` reste vrai).
+                        a.note("clamav: file not analysed by ClamAV (unreadable or scan error)");
+                        a.persist_key = None;
+                        a.cache_key = None;
+                        continue;
+                    }
                     a.clamav_pending = false;
                     let same = std::fs::symlink_metadata(p).ok().map(|m| file_identity(&m))
                         == a.clamav_identity;
@@ -1339,11 +1358,19 @@ impl Engine {
                     }
                 }
             }
-            Err(e) if e == "cancelled" => {}
             Err(e) => {
-                tracing::warn!(error = %e, files = files.len(), "clamscan batch failed");
+                // Lot non analysé par ClamAV (clamscan / clamd en échec, ou annulé) : aucun verdict
+                // de ce lot ne doit être mis en cache comme propre (`clamav_pending` reste vrai).
+                let cancelled = e == "cancelled";
+                if !cancelled {
+                    tracing::warn!(error = %e, files = files.len(), "clamscan batch failed");
+                }
                 for a in batch.iter_mut() {
-                    a.note(format!("clamav: {e}"));
+                    if !cancelled {
+                        a.note(format!("clamav: {e}"));
+                    }
+                    a.persist_key = None;
+                    a.cache_key = None;
                 }
             }
         }
@@ -1814,3 +1841,136 @@ fn load_model(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod clamav_cache_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Store(Mutex<usize>);
+    impl VerdictStore for Store {
+        fn get(&self, _key: &str) -> Option<ScanReport> {
+            None
+        }
+        fn put(&self, _key: &str, _report: &ScanReport) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+
+    /// Un lot clamscan sorti en 2 sans détection (fichier illisible pour `nobody`) ne laisse rien
+    /// dans `scan_cache` ni dans le magasin persistant ; le même lot sorti en 0 y est bien mis.
+    #[test]
+    fn failed_clamav_batch_is_never_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path().join("root"));
+        for d in paths.all_dirs() {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let file = data.join("plain.txt");
+        std::fs::write(&file, b"nothing to see").unwrap();
+        let mut o = ScanOptions {
+            use_clamav: true,
+            ..ScanOptions::default()
+        };
+        o.clamd_socket = None;
+        for (code, cached) in [(2, false), (0, true)] {
+            let mut e = Engine::load(&paths, &Config::default()).unwrap();
+            let bin = data.join(format!("fake-clamscan-{code}"));
+            std::fs::write(
+                &bin,
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'ClamAV 1.4.1/1/test'; exit 0; fi\n\
+                     echo \"LibClamAV Error: cannot open\" >&2\nexit {code}\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            e.clamav =
+                clamav::ClamAv::locate_in(std::iter::once(bin), &paths.clamav_db_dir(), None);
+            assert!(e.stats().clamav_available);
+            e.content_fp = e.compute_content_fingerprint(None, &paths.signatures_dir());
+            let store = Arc::new(Store::default());
+            e.set_verdict_store(store.clone());
+            let first = e.scan_file(&file, &o);
+            assert!(!first.cached);
+            let second = e.scan_file(&file, &o);
+            assert_eq!(second.cached, cached, "exit {code}: scan_cache");
+            assert_eq!(
+                *store.0.lock().unwrap() > 0,
+                cached,
+                "exit {code}: persistent store"
+            );
+        }
+    }
+
+    /// Lot annulé (avant ou pendant clamscan) : verdicts sans ClamAV, jamais mis en cache.
+    #[test]
+    fn cancelled_clamav_batch_is_never_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path().join("root"));
+        for d in paths.all_dirs() {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let data = dir.path().join("data");
+        let tree = data.join("tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        let file = tree.join("plain.bin");
+        std::fs::write(&file, b"nothing to see").unwrap();
+        let slow = data.join("slow");
+        let bin = data.join("fake-clamscan");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'ClamAV 1.4.1/1/test'; exit 0; fi\n\
+                 if [ -e '{}' ]; then sleep 5; fi\nexit 0\n",
+                slow.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let load = || {
+            let mut e = Engine::load(&paths, &Config::default()).unwrap();
+            e.clamav = clamav::ClamAv::locate_in(
+                std::iter::once(bin.clone()),
+                &paths.clamav_db_dir(),
+                None,
+            );
+            assert!(e.stats().clamav_available);
+            e
+        };
+        let o = ScanOptions {
+            use_clamav: true,
+            recursive: true,
+            ..ScanOptions::default()
+        };
+        // Annulation pendant clamscan.
+        let e = load();
+        std::fs::write(&slow, b"").unwrap();
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            e.scan_paths(std::slice::from_ref(&tree), &o, &cancel, &mut |_| {});
+        });
+        std::fs::remove_file(&slow).unwrap();
+        assert!(!e.scan_file(&file, &o).cached, "cancelled during clamscan");
+        // Annulation déjà demandée avant le lot ClamAV.
+        let e = load();
+        let mut batch = vec![Analysis::new(file.to_string_lossy().into_owned())];
+        batch[0].cache_key = Some(CacheKey::new(&std::fs::metadata(&file).unwrap(), 0));
+        batch[0].persist_key = Some("k".into());
+        e.clamav_merge(
+            &mut batch,
+            std::slice::from_ref(&file),
+            &o,
+            &AtomicBool::new(true),
+        );
+        assert!(batch[0].cache_key.is_none() && batch[0].persist_key.is_none());
+    }
+}
