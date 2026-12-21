@@ -37,7 +37,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 
 ## Revue de sécurité avant bêta (docs/AUDIT-2026-12-21.md, constats hauts)
 
-- [ ] **T3 · Ne jamais lancer clamscan / clamd en root (AN-1)**
+- [x] **T3 · Ne jamais lancer clamscan / clamd en root (AN-1)**
   - Goal: Quand le daemon ou le worker tourne en root, clamscan et clamd ne s'exécutent jamais en root (toujours `nobody` ou l'utilisateur du worker), et sont refusés si cet abandon de privilèges est impossible.
   - Files: `crates/pb-engine/src/clamav.rs`, `crates/pb-daemon/src/clamd.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-engine --lib clamav::tests::root_never_runs_clamscan_as_root -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
