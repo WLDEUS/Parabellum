@@ -124,6 +124,11 @@ pub struct ScanOptions {
     pub workers: usize,
     /// ClamAV through this `clamd` socket (files streamed one by one) instead of `clamscan` batches.
     pub clamd_socket: Option<PathBuf>,
+    /// Fichiers vérifiés par l'appelant (audit AN-2) : `(chemin, st_dev, st_ino)` relevés par `lstat`.
+    /// Non vide : chaque fichier de premier niveau doit y figurer, est ouvert sans suivre de lien, et
+    /// son `fstat` doit donner le même `dev` / `ino`, `uid 0`, aucun droit d'écriture groupe ou
+    /// « autres » et un seul lien physique ; sinon il n'est pas analysé.
+    pub pinned: Vec<(PathBuf, u64, u64)>,
 }
 
 /// `SF_DATALESS` (`sys/stat.h`): the content lives in the cloud and is fetched when the file is read.
@@ -173,6 +178,7 @@ impl ScanOptions {
             skip_dataless: false,
             workers: 1,
             clamd_socket: None,
+            pinned: Vec::new(),
         }
     }
 
@@ -1440,7 +1446,19 @@ impl Engine {
             a.note("symbolic link not followed");
             return a;
         }
-        let opened = if ctx.opts.follow_symlinks && depth == 0 {
+        let pinned = !ctx.opts.pinned.is_empty() && depth == 0;
+        let pin = if pinned {
+            match ctx.opts.pinned.iter().find(|(p, _, _)| p == path) {
+                Some(&(_, dev, ino)) => Some((dev, ino)),
+                None => {
+                    a.note("fichier non vérifié : non analysé");
+                    return a;
+                }
+            }
+        } else {
+            None
+        };
+        let opened = if ctx.opts.follow_symlinks && depth == 0 && !pinned {
             use std::os::unix::fs::OpenOptionsExt;
             std::fs::OpenOptions::new()
                 .read(true)
@@ -1466,6 +1484,18 @@ impl Engine {
         if !meta.is_file() {
             a.note("not a regular file");
             return a;
+        }
+        if let Some((dev, ino)) = pin {
+            use std::os::unix::fs::MetadataExt;
+            if meta.dev() != dev
+                || meta.ino() != ino
+                || meta.uid() != 0
+                || meta.mode() & 0o022 != 0
+                || meta.nlink() != 1
+            {
+                a.note("fichier changé depuis la vérification : non analysé");
+                return a;
+            }
         }
         let size = meta.len();
         a.report.size = size;

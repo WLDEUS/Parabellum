@@ -44,14 +44,14 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T4 · Ne pas croire les refus du worker (AN-2)**
+- [x] **T4 · Ne pas croire les refus du worker (AN-2)**
   - Goal: Le moteur en process root n'analyse que des fichiers réguliers `uid 0` réellement illisibles par le worker, ouverts sans suivre les liens, et un faux refus signale le worker comme compromis.
   - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::false_refusal_is_not_scanned_as_root -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
 
-- [ ] **T5 · Empreinte bornée dans le repli du daemon (AN-3)**
+- [x] **T5 · Empreinte bornée dans le repli du daemon (AN-3)**
   - Goal: Le repli par empreinte du daemon applique la politique FILE-1 (empreinte partielle au-delà de `FULL_HASH_LIMIT` ou pour un fichier creux, jamais comparée) et ne bloque pas un créneau temps réel.
   - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::fallback_hash_is_bounded_for_huge_files -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

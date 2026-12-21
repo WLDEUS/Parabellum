@@ -1251,3 +1251,64 @@ fn huge_sparse_file_gets_a_partial_fingerprint_fast() {
     );
     assert!(!r.cached);
 }
+
+/// Audit AN-2 : un fichier « épinglé » par le daemon n'est analysé que si `fstat` redonne le même
+/// `dev` / `ino`, `uid 0` et aucun droit d'écriture groupe / « autres » ; jamais un lien ni un
+/// fichier hors de la liste.
+#[test]
+fn pinned_files_must_match_the_checked_identity() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let f = fixture();
+    let e = Engine::load(&f.paths, &Config::default()).unwrap();
+    let p = f.data.join("eicar.com");
+    std::fs::write(&p, EICAR).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let m = std::fs::symlink_metadata(&p).unwrap();
+    let pin = |dev, ino| ScanOptions {
+        pinned: vec![(p.clone(), dev, ino)],
+        ..opts()
+    };
+    // Autre inode que celui vérifié : pas d'analyse.
+    let r = e.scan_file(&p, &pin(m.dev(), m.ino() + 1));
+    assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+    assert!(r.error.as_deref().unwrap_or("").contains("changé"), "{r:?}");
+    // Même identité : analysé seulement si le fichier appartient à root (test lancé en root).
+    let r = e.scan_file(&p, &pin(m.dev(), m.ino()));
+    // SAFETY: geteuid n'a pas de précondition.
+    if unsafe { libc::geteuid() } == 0 {
+        assert_eq!(r.verdict, Verdict::Malicious, "{r:?}");
+        // Modifiable par le groupe : refusé.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o620)).unwrap();
+        let r = e.scan_file(&p, &pin(m.dev(), m.ino()));
+        assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+        // Second lien physique : refusé.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::hard_link(&p, f.data.join("second")).unwrap();
+        let r = e.scan_file(&p, &pin(m.dev(), m.ino()));
+        assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+        assert!(r.error.as_deref().unwrap_or("").contains("changé"), "{r:?}");
+    } else {
+        assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+    }
+    // Lien vers le fichier épinglé : jamais suivi.
+    let l = f.data.join("lien");
+    std::os::unix::fs::symlink(&p, &l).unwrap();
+    let lm = std::fs::symlink_metadata(&l).unwrap();
+    let r = e.scan_file(
+        &l,
+        &ScanOptions {
+            pinned: vec![(l.clone(), lm.dev(), lm.ino())],
+            follow_symlinks: true,
+            ..opts()
+        },
+    );
+    assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+    // Fichier hors de la liste : pas d'analyse.
+    let other = f.data.join("autre.com");
+    std::fs::write(&other, EICAR).unwrap();
+    let (reports, _) = collect(&e, std::slice::from_ref(&other), &pin(m.dev(), m.ino()));
+    assert!(
+        reports.iter().all(|r| r.verdict == Verdict::Clean),
+        "{reports:?}"
+    );
+}
