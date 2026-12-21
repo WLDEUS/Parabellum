@@ -34,3 +34,40 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
   - Bloqué par : la sortie de `log show --last 10m --predicate 'sender == "Sandbox"' | grep parabellumd` pendant une analyse DMG / PKG, à fournir par Q.
+
+## Revue de sécurité avant bêta (docs/AUDIT-2026-12-21.md, constats hauts)
+
+- [ ] **T3 · Ne jamais lancer clamscan / clamd en root (AN-1)**
+  - Goal: Quand le daemon ou le worker tourne en root, clamscan et clamd ne s'exécutent jamais en root (toujours `nobody` ou l'utilisateur du worker), et sont refusés si cet abandon de privilèges est impossible.
+  - Files: `crates/pb-engine/src/clamav.rs`, `crates/pb-daemon/src/clamd.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-engine --lib clamav::tests::root_never_runs_clamscan_as_root -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T4 · Ne pas croire les refus du worker (AN-2)**
+  - Goal: Le moteur en process root n'analyse que des fichiers réguliers `uid 0` réellement illisibles par le worker, ouverts sans suivre les liens, et un faux refus signale le worker comme compromis.
+  - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::false_refusal_is_not_scanned_as_root -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T5 · Empreinte bornée dans le repli du daemon (AN-3)**
+  - Goal: Le repli par empreinte du daemon applique la politique FILE-1 (empreinte partielle au-delà de `FULL_HASH_LIMIT` ou pour un fichier creux, jamais comparée) et ne bloque pas un créneau temps réel.
+  - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::fallback_hash_is_bounded_for_huge_files -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T6 · Exiger le commentaire de confiance du bundle (UPD-1)**
+  - Goal: Un fichier signé par la clé DB n'est installé comme bundle que si son commentaire de confiance vaut exactement `parabellum-db <version annoncée>`.
+  - Files: `crates/pb-updater/src/db.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-updater --lib db::tests::bundle_with_foreign_trusted_comment_is_refused -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T7 · Formulaires RGPD : rien ne part avant « Envoyer » (FORM-1)**
+  - Goal: Avec le blocage des origines non vérifiées (commit `505bcf2`) en place, en mode relecture la page n'est remplie qu'après le clic sur « Envoyer ».
+  - Files: `app/Sources/Parabellum/FormRunner.swift`, `app/Sources/Parabellum/AppModel+Forms.swift`, `app/Tests/ParabellumAppTests/FormRunnerTests.swift`
+  - Done test: `cd app && swift test --filter FormRunnerTests.testReviewModeFillsOnlyAfterSend 2>&1 | grep -q 'Executed 1 test, with 0 failures'` (macOS)
+  - Model: sonnet
+  - Security review: oui
