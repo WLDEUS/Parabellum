@@ -24,6 +24,7 @@ PROGRAMS = {
     ),
     "broken_signature_in_apple_folder": ("/Library/Apple/broken", [("arm64", APPLE, 0)], True),
     "one_bad_architecture": ("/Library/Apple/mixed", [("x86_64", "", 0), ("arm64e", APPLE, 1)], True),
+    "one_architecture_without_authority": ("/Library/Apple/half", [("x86_64", APPLE, 1), ("arm64", None, 1)], True),
     "no_signature_information": ("/Library/Apple/unknown", [("arm64", None, None)], True),
     "apple_binary_elsewhere": ("/Users/Shared/XProtect", [("arm64", APPLE, 1)], True),
     "adhoc_python": ("/opt/homebrew/bin/python3", [("arm64", "", 1)], True),
@@ -63,9 +64,11 @@ def test_only_apples_own_signed_programs_are_quiet(db, query, case):
     assert bool(run(db, query)) is reported
 
 
-@pytest.mark.parametrize("folder", ["/Library/Apple", "/System/Library", "/usr/libexec"])
+@pytest.mark.parametrize(
+    "folder", ["/Library/Apple/../..", "/System/Library/../..", "/usr/libexec/../..", "/System/Volumes/Data"]
+)
 def test_launchd_path_leaving_an_apple_folder_is_reported(db, folder):
-    path = f"{folder}/../../Users/Shared/x"
+    path = f"{folder}/Users/Shared/x"
     db.execute("INSERT INTO launchd VALUES ('/Library/LaunchDaemons/x.plist', 'x', ?)", (path,))
     for hash_resources in (0, 1):
         db.execute(
