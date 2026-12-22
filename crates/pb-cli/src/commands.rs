@@ -19,6 +19,9 @@ pub const EXIT_ERROR: i32 = 2;
 const MAX_CONFIG_FILE: u64 = 1024 * 1024;
 /// Max wait for an update to finish.
 const UPDATE_WAIT: Duration = Duration::from_secs(30 * 60);
+/// Delay between two looks at a running job: short at first, then doubled up to the maximum.
+const POLL_FIRST: Duration = Duration::from_millis(100);
+const POLL_MAX: Duration = Duration::from_secs(1);
 
 /// CLI errors.
 #[derive(Debug, thiserror::Error)]
@@ -690,36 +693,68 @@ fn run_job(
         })?;
         return Ok(EXIT_OK);
     }
-    c.subscribe()?;
     let j: JobStarted = c.call(req)?;
     if !cli.json {
         writeln!(io.out, "{what} {} lancée…", j.job_id)?;
         io.out.flush()?;
     }
-    c.set_timeout(None)?;
     let mut shown = false;
-    loop {
-        match c.next_event()? {
-            DaemonEvent::ScanProgress(s) if s.job_id == j.job_id => {
-                if io.progress && !cli.json {
-                    write!(io.err, "\r\x1b[2K{}", format::progress(&s))?;
-                    io.err.flush()?;
-                    shown = true;
-                }
-            }
-            DaemonEvent::ScanFinished(s) if s.job_id == j.job_id => break,
-            _ => {}
+    let mut pause = POLL_FIRST;
+    let summary = loop {
+        let s = job_summary(c, &j.job_id)?;
+        if !matches!(s.state, JobState::Queued | JobState::Running) {
+            break s;
         }
-    }
+        if io.progress && !cli.json {
+            write!(io.err, "\r\x1b[2K{}", format::progress(&s))?;
+            io.err.flush()?;
+            shown = true;
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(POLL_MAX);
+    };
     if shown {
         writeln!(io.err)?;
     }
-    c.set_timeout(Some(Duration::from_secs(cli.timeout.max(1))))?;
-    let d: ScanJobDetail = c.call(Request::GetJob {
+    let d = match c.call::<ScanJobDetail>(Request::GetJob {
         job_id: j.job_id.clone(),
-    })?;
+    }) {
+        Ok(d) => d,
+        // Without sudo the service keeps paths and detections to itself: counters only.
+        Err(ClientError::Daemon(e)) if e.code == ErrorCode::AuthRequired => {
+            if summary.threats > 0 || summary.errors > 0 {
+                writeln!(
+                    io.err,
+                    "parabellum : fichiers concernés visibles dans l'app, ou avec : sudo \
+                     \"/Library/Application Support/Parabellum/bin/parabellum\" job {}",
+                    j.job_id
+                )?;
+            }
+            ScanJobDetail {
+                summary,
+                findings: vec![],
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
     emit(cli, io, &d, format::job)?;
     Ok(scan_exit_code(&d.summary))
+}
+
+/// State of one job, from the job list: the only view of a job the service gives without sudo (paths
+/// hidden). `ScanFinished` / `ScanProgress` events never reach such a client, waiting for them hangs.
+fn job_summary(c: &mut Client, job_id: &str) -> Result<ScanJobSummary, CliError> {
+    // The service lists running jobs whatever their age; a job that has just ended may sit behind more
+    // recent ones.
+    for limit in [50, 1_000] {
+        let list: Vec<ScanJobSummary> = c.call(Request::ListJobs { limit })?;
+        if let Some(s) = list.into_iter().find(|s| s.job_id == job_id) {
+            return Ok(s);
+        }
+    }
+    Err(CliError::Usage(format!(
+        "analyse {job_id} introuvable : le service n'a pas pu en enregistrer le résultat"
+    )))
 }
 
 /// 1 when threats were found, 2 when the scan failed, else 0.
@@ -786,6 +821,94 @@ mod tests {
         assert_eq!(scan_exit_code(&s), EXIT_ERROR);
         s.threats = 2;
         assert_eq!(scan_exit_code(&s), EXIT_THREATS);
+    }
+
+    /// Fake service seen by the CLI without sudo: scan events are never sent, the job list hides the
+    /// paths, the detail of a job needs an administrator. Reports `running` on the first look.
+    fn untrusted_service(path: PathBuf, threats: u64) -> std::thread::JoinHandle<()> {
+        use std::io::{BufRead, BufReader};
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            // A client that waits for an event fails the test instead of hanging it.
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut w = s.try_clone().unwrap();
+            let mut looks = 0;
+            for line in BufReader::new(s).lines() {
+                let Ok(line) = line else { return };
+                let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
+                let resp = match env.request {
+                    Request::Subscribe => ResponseEnvelope::ok_empty(env.id),
+                    Request::Scan { .. } => ResponseEnvelope::ok(
+                        env.id,
+                        &JobStarted {
+                            job_id: "j1".into(),
+                        },
+                    ),
+                    Request::ListJobs { .. } => {
+                        looks += 1;
+                        let job = ScanJobSummary {
+                            job_id: "j1".into(),
+                            origin: ScanOrigin::Manual,
+                            paths: vec![HIDDEN.into()],
+                            state: if looks > 1 {
+                                JobState::Finished
+                            } else {
+                                JobState::Running
+                            },
+                            started_at: 1,
+                            finished_at: (looks > 1).then_some(2),
+                            files_scanned: 3,
+                            bytes_scanned: 4,
+                            threats,
+                            errors: 0,
+                            current_path: None,
+                        };
+                        ResponseEnvelope::ok(env.id, &vec![job])
+                    }
+                    _ => ResponseEnvelope::err(
+                        env.id,
+                        IpcError::new(ErrorCode::AuthRequired, "sudo"),
+                    ),
+                };
+                w.write_all(&encode_line(&resp).unwrap()).unwrap();
+            }
+        })
+    }
+
+    #[test]
+    fn scan_without_sudo_ends_with_the_counters() {
+        for (threats, code) in [(0, EXIT_OK), (2, EXIT_THREATS)] {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("s.sock");
+            let h = untrusted_service(sock.clone(), threats);
+            let cli = Cli::try_parse_args([
+                "parabellum",
+                "--socket",
+                sock.to_str().unwrap(),
+                "scan",
+                "/x",
+            ])
+            .unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let got = run(
+                &cli,
+                &mut Output {
+                    out: &mut out,
+                    err: &mut err,
+                    progress: false,
+                    is_root: false,
+                },
+            );
+            h.join().unwrap();
+            let (out, err) = (
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            );
+            assert_eq!(got, code, "{out}{err}");
+            assert!(out.contains(&format!("{threats} menace(s)")), "{out}");
+            assert_eq!(err.contains("job j1"), threats > 0, "{err}");
+        }
     }
 
     #[test]
