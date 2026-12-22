@@ -6,7 +6,10 @@
 //! - **What it cannot read**: a file the worker is refused is never handed to root's parsers when the
 //!   refusal could be attacker-made (`chmod 000` on one's own file): the daemon hashes it and checks
 //!   the hash only. Root-owned files the worker cannot read (writing them already took root) go to the
-//!   in-process engine, loaded only the first time it is needed.
+//!   in-process engine, loaded only the first time it is needed — after the daemon checked the refusal
+//!   (audit AN-2) : fichier régulier `uid 0` lu par `lstat`, dossiers du chemin verrouillés par root, bits
+//!   de mode qui interdisent vraiment la lecture au worker. Un dossier, un lien ou un faux refus n'est
+//!   jamais analysé en root ; un faux refus arrête le worker (voir `classify_refusal`).
 //! - **Crashes**: requests of a worker that died are retried once on a fresh worker; a file that
 //!   crashes it twice is reported as suspicious (`Evasion.ScannerCrash`) and never retried as root.
 //!   Restarts are rate-limited ([`MAX_RESTARTS`] per [`RESTART_WINDOW`]).
@@ -27,7 +30,7 @@ use std::io::{BufRead, BufReader};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -56,6 +59,9 @@ pub struct IsolationStatus {
     pub hash_only: u64,
     /// Root-owned files scanned inside the daemon.
     pub in_daemon: u64,
+    /// Refus d'accès du worker démentis par les droits du fichier (audit AN-2) : worker arrêté.
+    #[serde(default)]
+    pub suspect_refusals: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     /// Dernier échec de chargement du moteur « en process » (fichiers root illisibles par le worker) :
@@ -126,6 +132,365 @@ pub fn is_permission_error(err: &str) -> bool {
         || err.contains("Operation not permitted")
 }
 
+/// Refus par les droits POSIX (`EACCES`), le seul que les bits de mode permettent de vérifier.
+/// `EPERM` vient de TCC, de SIP ou d'un profil : les bits n'en disent rien.
+fn is_eacces(err: &str) -> bool {
+    err.contains("os error 13") || err.contains("Permission denied")
+}
+
+/// Identité du worker telle que le noyau la voit : `sandbox::drop_privileges` ne lui laisse que
+/// son gid principal comme groupe.
+#[derive(Debug, Clone, PartialEq)]
+struct WorkerCred {
+    uid: u32,
+    gids: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum NodeKind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+/// Métadonnées d'un élément lues par `lstat` (jamais en suivant un lien).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Node {
+    kind: NodeKind,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+    /// `st_nlink` : plus d'un lien physique, le fichier a pu être relié ailleurs par un autre.
+    nlink: u64,
+}
+
+impl Node {
+    fn of(m: &std::fs::Metadata) -> Self {
+        let t = m.file_type();
+        let kind = if t.is_symlink() {
+            NodeKind::Symlink
+        } else if t.is_dir() {
+            NodeKind::Dir
+        } else if t.is_file() {
+            NodeKind::File
+        } else {
+            NodeKind::Other
+        };
+        Self {
+            kind,
+            uid: m.uid(),
+            gid: m.gid(),
+            mode: m.mode() & 0o7777,
+            nlink: m.nlink(),
+        }
+    }
+
+    /// Le worker a le bit `bit` (4 = lecture, 1 = traversée) : classe propriétaire, sinon groupe,
+    /// sinon « autres », comme le noyau (la première classe qui s'applique décide). Les ACL sont
+    /// ignorées : une ACL qui accorde la lecture rend le refus vrai (fichier analysé en root alors que
+    /// le worker aurait pu le lire, sans danger nouveau : il est root et non modifiable) ; une ACL qui
+    /// refuse la lecture d'un fichier root aux bits ouverts fait signaler le worker à tort, cas que
+    /// macOS ne pose pas sur ses fichiers système. Dans le doute le fichier compte comme lisible,
+    /// donc il n'est pas analysé en root.
+    fn worker_has(&self, w: &WorkerCred, bit: u32) -> bool {
+        if w.uid == 0 {
+            return true;
+        }
+        let shift = if self.uid == w.uid {
+            6
+        } else if w.gids.contains(&self.gid) {
+            3
+        } else {
+            0
+        };
+        (self.mode >> shift) & bit != 0
+    }
+
+    /// Dossier qu'aucun autre que root ne peut modifier : propriétaire root, pas d'écriture groupe ni
+    /// « autres ». Le bit collant ne suffit pas : dans `/private/tmp` ou `/Users/Shared` (1777),
+    /// l'utilisateur crée un fichier 000 (refus réel du worker) puis le remplace par `rename` par un
+    /// lien physique vers un fichier root de son choix.
+    fn locked_dir(&self) -> bool {
+        self.kind == NodeKind::Dir && self.uid == 0 && self.mode & 0o022 == 0
+    }
+}
+
+/// Ce que le daemon fait d'un « accès refusé » annoncé par le worker (audit AN-2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RefusalCheck {
+    /// Pas un élément root (ou disparu) : traitement d'avant, empreinte seule pour un fichier.
+    NotRoot { regular_file: bool },
+    /// Fichier régulier root, non modifiable par groupe ni « autres », réellement illisible par le
+    /// worker, dans des dossiers que seul root modifie : moteur en process.
+    Verified,
+    /// Dossier root : jamais parcouru en root. Le parcourir demanderait de revérifier chaque entrée
+    /// et chaque sous-dossier ; un dossier système illisible par l'utilisateur reste signalé en
+    /// erreur (couverture réduite assumée, voir AN-2 dans `docs/AUDIT-2026-12-21.md`).
+    Dir,
+    /// Lien symbolique ou fichier spécial : jamais ouvert en root.
+    NotRegular,
+    /// Un dossier du chemin est modifiable par un autre que root : le fichier pourrait être échangé
+    /// entre la vérification et l'ouverture, et ses droits ne prouvent rien (lien physique posé par
+    /// l'utilisateur, droits d'un dossier à lui changés entre-temps). Chaîne illisible : même cas.
+    /// Ni analyse root ni empreinte (un lien physique vers un fichier root illisible ferait remonter
+    /// son SHA-256), worker non signalé.
+    UnsafeParent,
+    /// Fichier root modifiable par groupe ou « autres » : son contenu ne prouve pas qu'il vient de
+    /// root. Empreinte seule.
+    WritableFile,
+    /// Fichier root à plusieurs liens physiques : un autre nom, ailleurs, désigne le même fichier ;
+    /// ni analyse root ni conclusion sur le worker. Empreinte seule (chaîne verrouillée).
+    /// macOS n'a pas l'équivalent de `protected_hardlinks` : un utilisateur peut `link()` un fichier
+    /// root d'un dossier qu'il traverse vers un dossier à lui (même volume). Un worker compromis peut
+    /// donc obtenir `HardLinked` au lieu de `FalseRefusal` et éviter d'être signalé ; aucune
+    /// élévation pour autant, puisque ni l'un ni l'autre n'est analysé en root.
+    HardLinked,
+    /// Le worker pouvait lire le fichier et l'a dit refusé (`EACCES`), alors que seul root peut
+    /// changer ces droits (chaîne verrouillée) : worker suspect. Empreinte seule.
+    FalseRefusal,
+    /// Lisible selon les bits (chaîne verrouillée) mais refus `EPERM` (TCC, SIP) : rien ne permet de
+    /// trancher. Empreinte seule.
+    Unverifiable,
+    /// Chemin canonique hors des racines de la demande (ou impossible à résoudre) : ni analyse root
+    /// ni empreinte.
+    OutsideRoots,
+    /// Dossier parent sur un volume non fiable : non local (réseau, FUSE : uid et droits choisis par
+    /// le serveur), ou, sur macOS, monté par un autre que root ou sans respect des propriétaires
+    /// (image disque attachée par l'utilisateur : il y fabrique une chaîne « verrouillée » et des
+    /// fichiers root ;
+    /// lectures qui peuvent bloquer) : ni analyse root ni empreinte.
+    RemoteVolume,
+    /// Vérification trop longue (volume lent ou bloqué) ou trop de vérifications en cours : ni
+    /// analyse root ni empreinte.
+    Stalled,
+}
+
+impl RefusalCheck {
+    /// Erreur du rapport quand l'élément n'est pas analysé en root.
+    fn note(self) -> &'static str {
+        match self {
+            Self::Dir => "dossier refusé par le worker : non parcouru, non analysé",
+            Self::NotRegular => "lien ou fichier spécial refusé par le worker : non analysé",
+            Self::UnsafeParent => {
+                "refus du worker sur un fichier root : parent modifiable (ou illisible), non analysé"
+            }
+            Self::WritableFile => {
+                "refus du worker sur un fichier root modifiable par d'autres que root : non analysé en root"
+            }
+            Self::HardLinked => {
+                "refus du worker sur un fichier root à plusieurs liens physiques : non analysé en root"
+            }
+            Self::FalseRefusal => "refus du worker non vérifié : non analysé en root",
+            Self::Unverifiable => {
+                "refus du worker non vérifiable (protection système) : non analysé en root"
+            }
+            Self::OutsideRoots => {
+                "refus du worker sur un chemin hors de la demande une fois résolu : non analysé"
+            }
+            Self::RemoteVolume => {
+                "refus du worker sur un volume non fiable (réseau, FUSE, image montée par l'utilisateur) : non analysé en root"
+            }
+            Self::Stalled => {
+                "vérification du refus du worker trop longue ou saturée : non analysé en root"
+            }
+            Self::NotRoot { .. } | Self::Verified => "",
+        }
+    }
+
+    /// Fichier régulier non analysé en root mais dont l'empreinte (bornée, `O_NOFOLLOW`, sans
+    /// analyse du contenu) reste vérifiée : seulement sur une chaîne verrouillée par root.
+    fn hash_only(self) -> bool {
+        matches!(
+            self,
+            Self::WritableFile | Self::HardLinked | Self::FalseRefusal | Self::Unverifiable
+        )
+    }
+}
+
+/// Décision pure sur les métadonnées : `file` (lu par `lstat`), `ancestors` = dossiers de son chemin
+/// canonique, de `/` au parent direct (`None` : chemin illisible), `eacces` : le worker a dit
+/// `EACCES` (sinon `EPERM`).
+///
+/// La chaîne est vérifiée **avant** les droits : si un dossier n'est pas verrouillé par root, un
+/// utilisateur a pu fabriquer le refus (lien physique vers un fichier root 0644 dans un dossier à
+/// lui, `chmod 000` puis `755` sur ce dossier entre le refus et le `lstat`) ; conclure au faux refus
+/// lui permettrait de faire arrêter le vrai worker. Une chaîne verrouillée, elle, ne change que par
+/// root : des droits lisibles y prouvent que le refus annoncé est faux.
+fn classify_refusal(
+    file: &Node,
+    ancestors: Option<&[Node]>,
+    w: &WorkerCred,
+    eacces: bool,
+) -> RefusalCheck {
+    match file.kind {
+        NodeKind::Symlink | NodeKind::Other => return RefusalCheck::NotRegular,
+        NodeKind::Dir if file.uid == 0 => return RefusalCheck::Dir,
+        NodeKind::Dir => {
+            return RefusalCheck::NotRoot {
+                regular_file: false,
+            }
+        }
+        NodeKind::File if file.uid != 0 => return RefusalCheck::NotRoot { regular_file: true },
+        NodeKind::File => {}
+    }
+    let Some(ancestors) = ancestors else {
+        return RefusalCheck::UnsafeParent;
+    };
+    if !ancestors.iter().all(Node::locked_dir) {
+        return RefusalCheck::UnsafeParent;
+    }
+    // Ni `Verified` ni `FalseRefusal` sur un fichier à plusieurs noms (voir `HardLinked` : sur macOS
+    // ce lien a pu être posé par l'utilisateur, ce cas ne prouve rien sur le worker).
+    if file.nlink != 1 {
+        return RefusalCheck::HardLinked;
+    }
+    // Le worker lit le fichier s'il traverse tous les dossiers du chemin et a le bit de lecture.
+    let readable = ancestors.iter().all(|d| d.worker_has(w, 1)) && file.worker_has(w, 4);
+    if readable {
+        return if eacces {
+            RefusalCheck::FalseRefusal
+        } else {
+            RefusalCheck::Unverifiable
+        };
+    }
+    if file.mode & 0o022 != 0 {
+        return RefusalCheck::WritableFile;
+    }
+    RefusalCheck::Verified
+}
+
+/// Résultat de [`check_refusal`].
+#[derive(Debug, Clone, PartialEq)]
+struct Checked {
+    check: RefusalCheck,
+    /// Chemin canonique (parent résolu, dernier composant jamais suivi) : le seul à ouvrir en root.
+    canon: PathBuf,
+    /// `st_dev` / `st_ino` relevés par le `lstat` de la vérification (0 si absent) : le moteur en
+    /// process refuse un fichier ouvert dont l'identité diffère.
+    dev: u64,
+    ino: u64,
+    /// `st_uid` du même `lstat`.
+    uid: u32,
+}
+
+/// Identité `(st_dev, st_ino, st_uid)` relevée à la vérification : toute lecture root ultérieure
+/// (empreinte comprise) exige le même fichier par `fstat` du descripteur ouvert. Un dossier du chemin
+/// changé en lien entre-temps (`O_NOFOLLOW` ne protège que le dernier composant) mène à un autre
+/// fichier, donc à un refus.
+type Pin = (u64, u64, u32);
+
+impl Checked {
+    fn pin(&self) -> Pin {
+        (self.dev, self.ino, self.uid)
+    }
+}
+
+/// [`classify_refusal`] sur le disque : `lstat` du chemin canonique et de chacun de ses dossiers.
+/// Le chemin canonique doit rester sous une des racines (canonicalisées) de la demande : un worker
+/// ne peut pas faire lire par root, même pour une empreinte, un fichier atteint par un lien placé
+/// dans un dossier du chemin. Tous les dossiers d'un `Verified` sont verrouillés par root :
+/// personne d'autre ne peut échanger le fichier après la vérification.
+///
+/// `canonicalize`, `statfs` et `lstat` peuvent bloquer sur un volume FUSE ou SMB tenu par
+/// l'utilisateur : tout tourne dans un fil borné ([`run_bounded`], [`CHECK_BUDGET`],
+/// [`MAX_CHECKING`] vérifications en cours ou abandonnées), sinon `Stalled`.
+fn check_refusal(path: &Path, roots: &[PathBuf], w: &WorkerCred, eacces: bool) -> Checked {
+    let (p, r, cred) = (path.to_path_buf(), roots.to_vec(), w.clone());
+    run_bounded(&CHECKING, MAX_CHECKING, CHECK_BUDGET, move || {
+        check_refusal_now(&p, &r, &cred, eacces)
+    })
+    .unwrap_or_else(|_| Checked {
+        check: RefusalCheck::Stalled,
+        canon: path.to_path_buf(),
+        dev: 0,
+        ino: 0,
+        uid: u32::MAX,
+    })
+}
+
+/// Durée maximale d'une vérification de refus.
+const CHECK_BUDGET: Duration = Duration::from_secs(5);
+/// Vérifications de refus en cours ou abandonnées (fil bloqué) au plus.
+const MAX_CHECKING: usize = 8;
+static CHECKING: AtomicUsize = AtomicUsize::new(0);
+
+/// [`check_refusal`] sans borne de temps (dans le fil borné).
+fn check_refusal_now(path: &Path, roots: &[PathBuf], w: &WorkerCred, eacces: bool) -> Checked {
+    let mut out = Checked {
+        check: RefusalCheck::NotRoot {
+            regular_file: false,
+        },
+        canon: path.to_path_buf(),
+        dev: 0,
+        ino: 0,
+        uid: u32::MAX,
+    };
+    let parent = match (path.parent(), path.file_name()) {
+        (Some(p), Some(n)) => std::fs::canonicalize(p)
+            .ok()
+            .inspect(|c| out.canon = c.join(n)),
+        _ => None,
+    };
+    let Some(parent) = parent else {
+        // Introuvable : rapport du worker conservé ; présent mais irrésoluble : rien en root.
+        if std::fs::symlink_metadata(path).is_ok() {
+            out.check = RefusalCheck::OutsideRoots;
+        }
+        return out;
+    };
+    let inside = roots
+        .iter()
+        .any(|r| std::fs::canonicalize(r).is_ok_and(|r| out.canon.starts_with(&r)));
+    if !inside {
+        out.check = RefusalCheck::OutsideRoots;
+        return out;
+    }
+    // Volume du parent canonique avant tout `lstat` du fichier.
+    if !local_path(&parent).unwrap_or(false) {
+        out.check = RefusalCheck::RemoteVolume;
+        return out;
+    }
+    let Ok(m) = std::fs::symlink_metadata(&out.canon) else {
+        return out;
+    };
+    out.dev = m.dev();
+    out.ino = m.ino();
+    out.uid = m.uid();
+    let ancestors: Option<Vec<Node>> = parent
+        .ancestors()
+        .map(|a| std::fs::symlink_metadata(a).ok().map(|m| Node::of(&m)))
+        .collect::<Option<Vec<_>>>()
+        .map(|mut v| {
+            v.reverse();
+            v
+        });
+    out.check = classify_refusal(&Node::of(&m), ancestors.as_deref(), w, eacces);
+    out
+}
+
+/// Journal et état d'isolation d'un faux refus (le worker est arrêté par l'appelant à la fin de sa
+/// demande).
+fn note_suspect_refusal(path: &Path) {
+    tracing::warn!(path = %path.display(), "scan worker claimed a refusal on a file it can read: worker will be stopped as suspect");
+    update_status(|s| {
+        s.suspect_refusals = s.suspect_refusals.saturating_add(1);
+        s.message = Some(format!(
+            "processus d'analyse suspect : refus d'accès démenti sur {} ; arrêté",
+            path.display()
+        ));
+    });
+}
+
+/// Rapport d'un refus que le daemon n'analyse pas.
+fn refusal_report(path: &Path, check: RefusalCheck) -> ScanReport {
+    ScanReport {
+        path: path.to_string_lossy().into_owned(),
+        error: Some(check.note().to_string()),
+        ..Default::default()
+    }
+}
+
 struct Conn {
     child: Mutex<Child>,
     stdin: Mutex<ChildStdin>,
@@ -178,6 +543,15 @@ pub fn attach_allowed(image: &Path, roots: &[PathBuf], mount_root: &Path) -> boo
 }
 
 impl Conn {
+    /// uid / groupes de ce worker tels que le noyau les voit : `sandbox::drop_privileges` ne lui
+    /// laisse que son gid principal.
+    fn cred(&self) -> WorkerCred {
+        WorkerCred {
+            uid: self.uid,
+            gids: vec![self.gid],
+        }
+    }
+
     fn run_as(&self) -> Option<(u32, u32)> {
         // SAFETY: geteuid has no preconditions.
         (unsafe { libc::geteuid() } == 0).then_some((self.uid, self.gid))
@@ -756,7 +1130,7 @@ impl WorkerEngine {
         build: impl Fn(u64) -> ToWorker,
         roots: &[PathBuf],
         cancel: Option<&AtomicBool>,
-        on_report: &mut dyn FnMut(ScanReport) -> bool,
+        on_report: &mut dyn FnMut(ScanReport, &Arc<Conn>) -> bool,
     ) -> Outcome {
         let c = match self.connection(cfg) {
             Ok(c) => c,
@@ -781,7 +1155,7 @@ impl WorkerEngine {
                         tracing::error!(path = %report.path, "scan worker reported a path that was not asked: dropped");
                         continue;
                     }
-                    if !on_report(*report) && !cancel_sent {
+                    if !on_report(*report, &c) && !cancel_sent {
                         let _ = c.send(&ToWorker::Cancel { id });
                         cancel_sent = true;
                     }
@@ -872,20 +1246,20 @@ impl WorkerEngine {
     }
 
     /// Verdict from the hash only (file the worker may not read, not owned by root).
-    fn hash_only(&self, path: &Path, cfg: &Config, reason: &str) -> ScanReport {
+    fn hash_only(&self, path: &Path, cfg: &Config, reason: &str, pin: Pin) -> ScanReport {
         let note =
             format!("illisible pour l'analyse isolée ({reason}) : empreinte vérifiée seulement");
-        self.hash_checked(path, cfg, &note)
+        self.hash_checked(path, cfg, &note, pin)
     }
 
     /// Root-owned item the in-daemon engine could not analyse (load failed or retry delay running).
-    fn inproc_unavailable(&self, path: &Path, cfg: &Config) -> ScanReport {
-        self.hash_checked(path, cfg, INPROC_UNAVAILABLE)
+    fn inproc_unavailable(&self, path: &Path, cfg: &Config, pin: Pin) -> ScanReport {
+        self.hash_checked(path, cfg, INPROC_UNAVAILABLE, pin)
     }
 
-    fn hash_checked(&self, path: &Path, cfg: &Config, note: &str) -> ScanReport {
+    fn hash_checked(&self, path: &Path, cfg: &Config, note: &str, pin: Pin) -> ScanReport {
         update_status(|s| s.hash_only += 1);
-        hash_report(path, note, |h| {
+        hash_report_pinned(path, note, Some(pin), |h| {
             match self.rpc(
                 Some(cfg),
                 |id| ToWorker::LookupHash {
@@ -926,6 +1300,7 @@ impl WorkerEngine {
         path: &Path,
         cfg: &Config,
         opts: &ScanOpts,
+        conn: &Arc<Conn>,
     ) -> ScanReport {
         let refused = report.error.as_deref().is_some_and(is_permission_error)
             && report.sha256.is_none()
@@ -933,15 +1308,51 @@ impl WorkerEngine {
         if !refused {
             return report;
         }
-        let owner_root = std::fs::symlink_metadata(path).is_ok_and(|m| m.uid() == 0);
-        if owner_root {
-            if let Some(a) = self.inproc(cfg) {
-                update_status(|s| s.in_daemon += 1);
-                return a.scan_file(path, cfg, opts);
+        let eacces = report.error.as_deref().is_some_and(is_eacces);
+        let roots = [path.to_path_buf()];
+        let k = check_refusal(path, &roots, &conn.cred(), eacces);
+        match k.check {
+            RefusalCheck::NotRoot { .. } => self.hash_at(&k, path, cfg, "accès refusé"),
+            RefusalCheck::Verified => {
+                if let Some(a) = self.inproc(cfg) {
+                    update_status(|s| s.in_daemon += 1);
+                    let mut r = a.scan_file_pinned(&k.canon, k.dev, k.ino, cfg, opts);
+                    r.path = path.to_string_lossy().into_owned();
+                    return r;
+                }
+                let mut r = self.inproc_unavailable(&k.canon, cfg, k.pin());
+                r.path = path.to_string_lossy().into_owned();
+                r
             }
-            return self.inproc_unavailable(path, cfg);
+            check => {
+                let r = self.refused_unscanned(path, &k, cfg);
+                if check == RefusalCheck::FalseRefusal {
+                    // La demande est finie : le worker qui a répondu est arrêté maintenant.
+                    note_suspect_refusal(path);
+                    conn.kill();
+                }
+                r
+            }
         }
-        self.hash_only(path, cfg, "accès refusé")
+    }
+
+    /// Empreinte seule (bornée, `O_NOFOLLOW`) du fichier vérifié `canon`, rapportée sous `shown`.
+    fn hash_at(&self, k: &Checked, shown: &Path, cfg: &Config, reason: &str) -> ScanReport {
+        let mut r = self.hash_only(&k.canon, cfg, reason, k.pin());
+        r.path = shown.to_string_lossy().into_owned();
+        r
+    }
+
+    /// Refus non analysé en root : empreinte seule pour un fichier régulier (avec l'erreur
+    /// explicite), simple erreur sinon (dossier, lien, chemin hors de la demande).
+    fn refused_unscanned(&self, shown: &Path, k: &Checked, cfg: &Config) -> ScanReport {
+        if k.check.hash_only() {
+            let note = format!("{} ; empreinte vérifiée seulement", k.check.note());
+            let mut r = self.hash_checked(&k.canon, cfg, &note, k.pin());
+            r.path = shown.to_string_lossy().into_owned();
+            return r;
+        }
+        refusal_report(shown, k.check)
     }
 }
 
@@ -949,15 +1360,307 @@ impl WorkerEngine {
 const INPROC_UNAVAILABLE: &str =
     "moteur en process indisponible : non analysé, empreinte vérifiée seulement";
 
+/// Durée maximale du hachage complet du repli : au-delà, le fichier est signalé non analysé plutôt que
+/// de tenir un créneau temps réel.
+const HASH_FALLBACK_BUDGET: Duration = Duration::from_secs(20);
+/// Même rapport taille / espace alloué que le moteur (FILE-1) pour reconnaître un fichier creux.
+const SPARSE_RATIO: u64 = 8;
+
+/// Hachages du repli en cours ou abandonnés (fil bloqué dans `open` ou `read`, descripteur root
+/// encore ouvert) au plus : au-delà, refus explicite plutôt qu'épuisement des descripteurs.
+const MAX_HASHING: usize = 4;
+static HASHING: AtomicUsize = AtomicUsize::new(0);
+
+/// Échec d'une opération bornée.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Bounded {
+    /// Plafond atteint : rien n'a été lancé.
+    Busy,
+    /// Délai dépassé : le fil continue seul et garde sa place jusqu'à sa vraie fin.
+    TimedOut,
+}
+
+/// Lance `f` dans un fil dédié et l'attend au plus `budget`. `slots` compte les fils vivants (en
+/// cours ou abandonnés) : une place se libère seulement quand le fil se termine vraiment, et au-delà
+/// de `cap` rien n'est lancé.
+fn run_bounded<T: Send + 'static>(
+    slots: &'static AtomicUsize,
+    cap: usize,
+    budget: Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Bounded> {
+    struct Slot(&'static AtomicUsize);
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    // Prend une place seulement si `n < cap` (boucle `compare_exchange` : `fetch_update` est
+    // déprécié sur les versions récentes et `try_update` n'existe pas en 1.95).
+    let mut n = slots.load(Ordering::SeqCst);
+    loop {
+        if n >= cap {
+            return Err(Bounded::Busy);
+        }
+        match slots.compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break,
+            Err(current) => n = current,
+        }
+    }
+    let slot = Slot(slots);
+    let (tx, rx) = mpsc::channel();
+    // Échec du lancement : la fermeture (et `slot`) est rendue tout de suite, la place aussi.
+    std::thread::Builder::new()
+        .name("bounded-fs".into())
+        .spawn(move || {
+            let _slot = slot;
+            let _ = tx.send(f());
+        })
+        .map_err(|_| Bounded::Busy)?;
+    rx.recv_timeout(budget).map_err(|_| Bounded::TimedOut)
+}
+
+/// Résultat du hachage de repli : taille et nature lues par `fstat` du descripteur.
+struct Fallback {
+    size: u64,
+    dir: bool,
+    sha: std::io::Result<String>,
+}
+
+fn timed_out_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        "hachage trop long : empreinte abandonnée, non analysé",
+    )
+}
+
+/// SHA-256 intégral d'un fichier, avec la politique FILE-1 du moteur : au-delà de `FULL_HASH_LIMIT`
+/// ou pour un fichier creux, pas d'empreinte (une empreinte partielle ne serait jamais comparée) et
+/// une erreur ; la taille est lue par `fstat` sur le descripteur ouvert (`O_NOFOLLOW`, `O_NONBLOCK`),
+/// avant toute lecture. Le hachage est aussi borné en temps par `budget`.
+#[cfg(test)]
+fn bounded_sha256(path: &Path, budget: Duration) -> std::io::Result<String> {
+    fallback_hash(path, budget, None).sha
+}
+
+/// Tout le repli par empreinte (`statfs` du parent, `open`, `fstat`, `fstatfs`, lectures) dans un
+/// fil borné ([`run_bounded`], [`MAX_HASHING`]) : un volume FUSE ou SMB qui bloque n'importe quel
+/// appel ne tient pas le créneau de l'appelant au-delà du budget.
+fn fallback_hash(path: &Path, budget: Duration, pin: Option<Pin>) -> Fallback {
+    let p = path.to_path_buf();
+    let wait = budget.saturating_add(Duration::from_millis(200));
+    match run_bounded(&HASHING, MAX_HASHING, wait, move || {
+        fallback_hash_now(&p, budget, pin)
+    }) {
+        Ok(mut fb) => {
+            if fb
+                .sha
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
+            {
+                fb.sha = Err(timed_out_error());
+            }
+            fb
+        }
+        Err(b) => Fallback {
+            size: 0,
+            dir: false,
+            sha: Err(match b {
+                Bounded::TimedOut => timed_out_error(),
+                Bounded::Busy => std::io::Error::other(
+                    "trop de hachages en cours ou bloqués : empreinte non calculée, non analysé",
+                ),
+            }),
+        },
+    }
+}
+
+/// [`fallback_hash`] sans borne (dans le fil borné). Avec `pin` : le `fstat` du descripteur doit
+/// redonner le `dev` / `ino` / `uid` de la vérification (audit AN-2). Refusé hors volume local
+/// (parent puis descripteur) et pour un fichier « dataless » (le lire le téléchargerait).
+fn fallback_hash_now(path: &Path, budget: Duration, pin: Option<Pin>) -> Fallback {
+    let mut fb = Fallback {
+        size: 0,
+        dir: false,
+        sha: Ok(String::new()),
+    };
+    fb.sha = fallback_hash_into(path, budget, pin, &mut fb.size, &mut fb.dir);
+    fb
+}
+
+fn fallback_hash_into(
+    path: &Path,
+    budget: Duration,
+    pin: Option<Pin>,
+    size_out: &mut u64,
+    dir_out: &mut bool,
+) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::OpenOptionsExt;
+    let remote = || {
+        Error::new(
+            ErrorKind::Unsupported,
+            "volume non fiable (réseau, FUSE, image montée par l'utilisateur) : empreinte non calculée, non analysé",
+        )
+    };
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if !local_path(parent)? {
+            return Err(remote());
+        }
+    }
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    let m = f.metadata()?;
+    *size_out = m.len();
+    if m.is_dir() {
+        *dir_out = true;
+        return Err(Error::new(ErrorKind::InvalidInput, "dossier"));
+    }
+    if !m.is_file() {
+        return Err(Error::new(ErrorKind::InvalidInput, "not a regular file"));
+    }
+    if pin.is_some_and(|(dev, ino, uid)| m.dev() != dev || m.ino() != ino || m.uid() != uid) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "fichier changé depuis la vérification : empreinte non calculée",
+        ));
+    }
+    if pb_engine::is_dataless(&m) {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "fichier dans le nuage (dataless) : empreinte non calculée, non analysé",
+        ));
+    }
+    let size = m.len();
+    let allocated = m.blocks().saturating_mul(512);
+    if size > pb_engine::FULL_HASH_LIMIT
+        || (size > pb_engine::IN_MEMORY_LIMIT && allocated.saturating_mul(SPARSE_RATIO) < size)
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "fichier trop gros / creux : empreinte partielle, non analysé",
+        ));
+    }
+    if !local_volume(&f) {
+        return Err(remote());
+    }
+    hash_reader(f, budget)
+}
+
+/// `MNT_LOCAL` (`sys/mount.h`).
+const MNT_LOCAL: u64 = 0x0000_1000;
+/// `MNT_IGNORE_OWNERSHIP` (= `MNT_UNKNOWNPERMISSIONS`, `sys/mount.h`) : propriétaires ignorés.
+const MNT_IGNORE_OWNERSHIP: u64 = 0x0020_0000;
+
+/// Décision pure, macOS : volume fiable pour une lecture root d'après `statfs` (`f_flags`,
+/// `f_owner`, `f_fstypename`). Local (`MNT_LOCAL`), pas macFUSE, monté par root (`f_owner == 0` :
+/// une image attachée par l'utilisateur avec `hdiutil`, sans root, a `f_owner` = son uid) et
+/// propriétaires respectés (sans `MNT_IGNORE_OWNERSHIP`, sinon tout fichier y paraît à qui le lit).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_volume_trusted(flags: u64, owner: u32, fstypename: &[u8]) -> bool {
+    let fuse = fstypename.starts_with(b"macfuse")
+        || fstypename.starts_with(b"osxfuse")
+        || fstypename.starts_with(b"fuse");
+    flags & MNT_LOCAL != 0 && flags & MNT_IGNORE_OWNERSHIP == 0 && owner == 0 && !fuse
+}
+
+/// Volume fiable pour une lecture root d'après `statfs` (macOS : [`mac_volume_trusted`] ;
+/// ailleurs, sans `f_owner` : type absent de la liste des types réseau / FUSE connus).
+fn statfs_is_local(st: &libc::statfs) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: `f_fstypename` est une chaîne C terminée par NUL écrite par le noyau.
+        let name = unsafe { std::ffi::CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_bytes();
+        mac_volume_trusted(u64::from(st.f_flags), st.f_owner, name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // NFS, SMB, CIFS, SMB2, FUSE, AFS, Ceph, 9P, Lustre (`linux/magic.h`).
+        const REMOTE: [u64; 9] = [
+            0x6969,
+            0x517B,
+            0xFF53_4D42,
+            0xFE53_4D42,
+            0x6573_5546,
+            0x5346_414F,
+            0x00C3_6400,
+            0x0102_1997,
+            0x0BD0_0BD0,
+        ];
+        let t = (st.f_type as u64) & 0xFFFF_FFFF;
+        !REMOTE.contains(&t)
+    }
+}
+
+/// Le descripteur est sur un volume local (`fstatfs`) ; échec : non local.
+fn local_volume(f: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `statfs` est une structure C sans pointeur ; tout motif de bits nul est valide.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: descripteur ouvert (emprunté à `f`) et pointeur vers une `statfs` locale valide.
+    if unsafe { libc::fstatfs(f.as_raw_fd(), &mut st) } != 0 {
+        return false;
+    }
+    statfs_is_local(&st)
+}
+
+/// Le chemin (un dossier) est sur un volume local (`statfs`).
+fn local_path(p: &Path) -> std::io::Result<bool> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    // SAFETY: `statfs` est une structure C sans pointeur ; tout motif de bits nul est valide.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: chaîne C valide terminée par NUL et pointeur vers une `statfs` locale valide.
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(statfs_is_local(&st))
+}
+
+/// SHA-256 de `r`, budget vérifié entre deux lectures (le fil borné couvre une lecture bloquée).
+fn hash_reader<R: std::io::Read>(mut r: R, budget: Duration) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::ErrorKind;
+    let started = Instant::now();
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        if started.elapsed() > budget {
+            return Err(timed_out_error());
+        }
+        match r.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
 /// Rapport fondé sur l'empreinte seule : SHA-256 du fichier, puis `lookup` (base d'empreintes du
 /// moteur). Empreinte connue : `Malicious`. Sinon le verdict reste `Clean` **avec** `error` posé : la
 /// convention existante pour « non analysé » (fichier illisible, analyse interrompue), comptée en
 /// erreur et conservée dans le rapport de job, jamais traitée comme menace par `process_report`. Le
 /// `sha256` est toujours rempli quand le fichier a pu être lu (liste de blocage locale, VirusTotal,
 /// « Autoriser »). Un dossier ou un fichier illisible donne seulement l'erreur.
+#[cfg(test)]
 fn hash_report(
     path: &Path,
     note: &str,
+    lookup: impl FnOnce(&str) -> Option<Detection>,
+) -> ScanReport {
+    hash_report_pinned(path, note, None, lookup)
+}
+
+/// `hash_report` avec l'identité `pin` exigée du fichier haché (voir [`fallback_hash_now`]).
+fn hash_report_pinned(
+    path: &Path,
+    note: &str,
+    pin: Option<Pin>,
     lookup: impl FnOnce(&str) -> Option<Detection>,
 ) -> ScanReport {
     let started = Instant::now();
@@ -965,15 +1668,13 @@ fn hash_report(
         path: path.to_string_lossy().into_owned(),
         ..Default::default()
     };
-    let md = std::fs::symlink_metadata(path);
-    if let Ok(m) = &md {
-        r.size = m.len();
-    }
-    if md.as_ref().is_ok_and(|m| m.is_dir()) {
+    let fb = fallback_hash(path, HASH_FALLBACK_BUDGET, pin);
+    r.size = fb.size;
+    if fb.dir {
         r.size = 0;
         r.error = Some(format!("{note} (dossier)"));
     } else {
-        match pb_engine::sha256_file(path) {
+        match fb.sha {
             Ok(h) => {
                 if let Some(d) = lookup(&h) {
                     r.verdict = Verdict::Malicious;
@@ -1138,7 +1839,7 @@ impl ScanEngine for WorkerEngine {
         let roots = [path.to_path_buf()];
         let mut last = String::new();
         for attempt in 0..2 {
-            let mut got: Option<ScanReport> = None;
+            let mut got: Option<(ScanReport, Arc<Conn>)> = None;
             let outcome = self.run_scan(
                 cfg,
                 |id| ToWorker::ScanFile {
@@ -1149,19 +1850,21 @@ impl ScanEngine for WorkerEngine {
                 },
                 &roots,
                 None,
-                &mut |r| {
-                    got = Some(r);
+                &mut |r, c| {
+                    got = Some((r, c.clone()));
                     true
                 },
             );
             match outcome {
                 Outcome::Reports => {
-                    let r = got.unwrap_or_else(|| ScanReport {
-                        path: path.to_string_lossy().into_owned(),
-                        error: Some("aucun résultat du processus d'analyse".into()),
-                        ..Default::default()
-                    });
-                    return self.reroute(r, path, cfg, opts);
+                    return match got {
+                        Some((r, c)) => self.reroute(r, path, cfg, opts, &c),
+                        None => ScanReport {
+                            path: path.to_string_lossy().into_owned(),
+                            error: Some("aucun résultat du processus d'analyse".into()),
+                            ..Default::default()
+                        },
+                    };
                 }
                 Outcome::Failed(e) => {
                     return ScanReport {
@@ -1188,7 +1891,10 @@ impl ScanEngine for WorkerEngine {
         sink: ReportSink<'_>,
     ) {
         let lease = crate::clamd::lease(cfg, opts);
-        let mut refused_root: Vec<PathBuf> = Vec::new();
+        // (vérification réussie, chemin annoncé par le worker)
+        let mut refused_root: Vec<(Checked, PathBuf)> = Vec::new();
+        // Worker qui a démenti ses propres droits : arrêté une fois la demande finie.
+        let mut suspect: Option<Arc<Conn>> = None;
         let mut stop = false;
         let outcome = self.run_scan(
             cfg,
@@ -1200,24 +1906,40 @@ impl ScanEngine for WorkerEngine {
             },
             roots,
             Some(cancel),
-            &mut |r| {
+            &mut |r, c| {
                 if r.error.as_deref().is_some_and(is_permission_error)
                     && r.sha256.is_none()
                     && !r.path.contains("!/")
                 {
                     let p = PathBuf::from(&r.path);
-                    if std::fs::symlink_metadata(&p).is_ok_and(|m| m.uid() == 0) {
-                        refused_root.push(p);
-                        return true;
-                    }
-                    if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
-                        let h = self.hash_only(&p, cfg, "accès refusé");
-                        if !sink(h) {
-                            stop = true;
-                            return false;
+                    let eacces = r.error.as_deref().is_some_and(is_eacces);
+                    let k = check_refusal(&p, roots, &c.cred(), eacces);
+                    let out = match k.check {
+                        RefusalCheck::Verified => {
+                            refused_root.push((k, p));
+                            return true;
                         }
-                        return true;
+                        RefusalCheck::NotRoot {
+                            regular_file: false,
+                        } => r,
+                        RefusalCheck::NotRoot { regular_file: true } => {
+                            self.hash_at(&k, &p, cfg, "accès refusé")
+                        }
+                        check => {
+                            if check == RefusalCheck::FalseRefusal {
+                                // Pas d'arrêt au milieu de l'arbre (les autres rapports de la
+                                // demande seraient perdus) : compté maintenant, arrêté après `Done`.
+                                note_suspect_refusal(&p);
+                                suspect = Some(c.clone());
+                            }
+                            self.refused_unscanned(&p, &k, cfg)
+                        }
+                    };
+                    if !sink(out) {
+                        stop = true;
+                        return false;
                     }
+                    return true;
                 }
                 if !sink(r) {
                     stop = true;
@@ -1241,16 +1963,48 @@ impl ScanEngine for WorkerEngine {
                 }
             }
         }
+        if let Some(c) = suspect {
+            c.kill();
+        }
         if stop || cancel.load(Ordering::Relaxed) || refused_root.is_empty() {
             return;
         }
-        // Root-owned folders / files the console user cannot open (system areas of a full scan).
+        // Fichiers réguliers root réellement illisibles par le worker (vérifiés par `check_refusal`) :
+        // le moteur en process reçoit leur chemin canonique, les rapports reprennent le chemin annoncé.
         if let Some(a) = self.inproc(cfg) {
             update_status(|s| s.in_daemon += refused_root.len() as u64);
-            a.scan_tree(&refused_root, cfg, opts, cancel, sink);
+            let pinned: Vec<(PathBuf, u64, u64)> = refused_root
+                .iter()
+                .map(|(k, _)| (k.canon.clone(), k.dev, k.ino))
+                .collect();
+            let names: Vec<(String, String)> = refused_root
+                .iter()
+                .map(|(k, p)| {
+                    (
+                        k.canon.to_string_lossy().into_owned(),
+                        p.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect();
+            a.scan_tree_pinned(&pinned, cfg, opts, cancel, &mut |mut r: ScanReport| {
+                if let Some((c, p)) = names.iter().find(|(c, _)| {
+                    r.path == *c
+                        || r.path
+                            .strip_prefix(c.as_str())
+                            .is_some_and(|rest| rest.starts_with("!/"))
+                }) {
+                    r.path = format!("{p}{}", &r.path[c.len()..]);
+                }
+                sink(r)
+            });
         } else {
-            for p in &refused_root {
-                if cancel.load(Ordering::Relaxed) || !sink(self.inproc_unavailable(p, cfg)) {
+            for (k, p) in &refused_root {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let mut r = self.inproc_unavailable(&k.canon, cfg, k.pin());
+                r.path = p.to_string_lossy().into_owned();
+                if !sink(r) {
                     return;
                 }
             }
@@ -1540,6 +2294,40 @@ mod tests {
         assert!(r.error.is_some_and(|e| e.contains("non analysé")));
     }
 
+    /// AN-3 : un fichier creux au-delà de la limite n'est pas lu : rapide, sans empreinte, en erreur.
+    #[test]
+    fn fallback_hash_is_bounded_for_huge_files() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("huge.bin");
+        let file = std::fs::File::create(&f).unwrap();
+        let mut size = 1u64 << 50;
+        while file.set_len(size).is_err() {
+            size >>= 1;
+            assert!(size > pb_engine::FULL_HASH_LIMIT, "sparse refusé");
+        }
+        drop(file);
+        let mut asked = false;
+        let start = Instant::now();
+        let r = hash_report(&f, INPROC_UNAVAILABLE, |_| {
+            asked = true;
+            None
+        });
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(!asked, "empreinte jamais comparée");
+        assert!(r.sha256.is_none() && r.detections.is_empty());
+        assert_eq!(r.size, size);
+        let err = r.error.unwrap();
+        assert!(err.contains("empreinte partielle, non analysé"), "{err}");
+        // Lien symbolique : jamais suivi.
+        let l = d.path().join("lnk");
+        std::os::unix::fs::symlink(&f, &l).unwrap();
+        assert!(bounded_sha256(&l, Duration::from_secs(1)).is_err());
+    }
+
     #[test]
     fn work_dir_must_be_the_workers_own() {
         let base = if cfg!(target_os = "macos") {
@@ -1616,5 +2404,424 @@ mod tests {
         let json = serde_json::to_string(&w).unwrap();
         assert!(!json.contains("secret-vt"));
         assert_eq!(w.scan, cfg.scan);
+    }
+
+    // --- Audit AN-2 : refus du worker vérifiés avant toute analyse en root ---
+
+    fn node(kind: NodeKind, uid: u32, gid: u32, mode: u32) -> Node {
+        Node {
+            kind,
+            uid,
+            gid,
+            mode,
+            nlink: 1,
+        }
+    }
+
+    /// Worker de l'utilisateur console (uid 501, groupe `staff`).
+    fn user_worker() -> WorkerCred {
+        WorkerCred {
+            uid: 501,
+            gids: vec![20],
+        }
+    }
+
+    /// `/`, `/private`, `/private/var` : root, 0755, verrouillés.
+    fn locked_chain() -> Vec<Node> {
+        vec![
+            node(NodeKind::Dir, 0, 0, 0o755),
+            node(NodeKind::Dir, 0, 0, 0o755),
+            node(NodeKind::Dir, 0, 0, 0o755),
+        ]
+    }
+
+    /// `/`, `/private`, `/private/tmp` (root, collant, modifiable par tous).
+    fn tmp_chain() -> Vec<Node> {
+        vec![
+            node(NodeKind::Dir, 0, 0, 0o755),
+            node(NodeKind::Dir, 0, 0, 0o755),
+            node(NodeKind::Dir, 0, 0, 0o1777),
+        ]
+    }
+
+    #[test]
+    fn false_refusal_is_not_scanned_as_root() {
+        // Fichier root lisible par tous, chaîne verrouillée par root, annoncé « Permission denied » :
+        // faux refus.
+        let file = node(NodeKind::File, 0, 0, 0o644);
+        let chain = locked_chain();
+        let check = classify_refusal(&file, Some(&chain), &user_worker(), true);
+        assert_eq!(check, RefusalCheck::FalseRefusal);
+        assert_ne!(check, RefusalCheck::Verified);
+        // Pas d'analyse root : empreinte seule, erreur explicite.
+        assert!(check.hash_only());
+        assert_eq!(
+            check.note(),
+            "refus du worker non vérifié : non analysé en root"
+        );
+        // Lisible par le groupe du worker seulement : même verdict.
+        let group = node(NodeKind::File, 0, 20, 0o640);
+        assert_eq!(
+            classify_refusal(&group, Some(&chain), &user_worker(), true),
+            RefusalCheck::FalseRefusal
+        );
+        // `EPERM` (TCC, SIP) sur un fichier aux bits ouverts : pas d'analyse root, pas de signalement.
+        assert_eq!(
+            classify_refusal(&file, Some(&chain), &user_worker(), false),
+            RefusalCheck::Unverifiable
+        );
+        // Un dossier de l'utilisateur dans la chaîne (lien physique vers un fichier root 0644, ou
+        // `chmod 000` puis `755` sur ce dossier) : refus fabricable, jamais conclu en faux refus, le
+        // worker n'est pas arrêté.
+        let mut user_chain = locked_chain();
+        user_chain.push(node(NodeKind::Dir, 501, 20, 0o755));
+        let check = classify_refusal(&file, Some(&user_chain), &user_worker(), true);
+        assert_eq!(check, RefusalCheck::UnsafeParent);
+        // Ni analyse root ni empreinte (lien physique vers un fichier root illisible).
+        assert!(!check.hash_only());
+        assert_eq!(
+            check.note(),
+            "refus du worker sur un fichier root : parent modifiable (ou illisible), non analysé"
+        );
+        // Le worker est signalé.
+        let before = isolation_status().suspect_refusals;
+        note_suspect_refusal(Path::new("/private/tmp/x"));
+        assert!(isolation_status().suspect_refusals > before);
+
+        // Sur le disque, en root : `/tmp` (1777) n'est jamais verrouillé, aucun faux refus n'y est
+        // conclu. Sous `/root` (0700, verrouillé, non traversable par le worker) : refus réel accepté,
+        // sauf avec un second lien physique.
+        // SAFETY: geteuid n'a pas de précondition.
+        if unsafe { libc::geteuid() } == 0 {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir_in("/tmp").unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            let roots = [dir.path().to_path_buf()];
+            let f = dir.path().join("lisible");
+            std::fs::write(&f, b"x").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let k = check_refusal(&f, &roots, &user_worker(), true);
+            assert_eq!(k.check, RefusalCheck::UnsafeParent);
+            if std::fs::symlink_metadata("/root").is_ok_and(|m| Node::of(&m).locked_dir()) {
+                let dir = tempfile::tempdir_in("/root").unwrap();
+                std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+                let roots = [dir.path().to_path_buf()];
+                let f = dir.path().join("illisible");
+                std::fs::write(&f, b"x").unwrap();
+                std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+                let k = check_refusal(&f, &roots, &user_worker(), true);
+                assert_eq!(k.check, RefusalCheck::Verified);
+                assert_eq!(k.canon, std::fs::canonicalize(&f).unwrap());
+                let m = std::fs::symlink_metadata(&f).unwrap();
+                assert_eq!(k.pin(), (m.dev(), m.ino(), 0));
+                std::fs::hard_link(&f, dir.path().join("second")).unwrap();
+                let k = check_refusal(&f, &roots, &user_worker(), true);
+                assert_eq!(k.check, RefusalCheck::HardLinked);
+            }
+        }
+    }
+
+    #[test]
+    fn sticky_world_writable_dir_is_never_locked() {
+        // `/private/tmp` (1777) : fichier 000 créé par l'utilisateur (refus réel), remplacé par
+        // `rename` par un lien physique vers un fichier root 0644 ou 0600. Ni faux refus (le vrai
+        // worker serait tué) ni analyse root d'un fichier choisi par l'utilisateur.
+        for mode in [0o644, 0o600] {
+            let file = node(NodeKind::File, 0, 0, mode);
+            let check = classify_refusal(&file, Some(&tmp_chain()), &user_worker(), true);
+            assert_ne!(check, RefusalCheck::FalseRefusal);
+            assert_ne!(check, RefusalCheck::Verified);
+            assert_eq!(check, RefusalCheck::UnsafeParent);
+            assert!(!check.hash_only());
+        }
+        assert!(!node(NodeKind::Dir, 0, 0, 0o1777).locked_dir());
+        assert!(!node(NodeKind::Dir, 0, 0, 0o1775).locked_dir());
+        assert!(node(NodeKind::Dir, 0, 0, 0o1755).locked_dir());
+    }
+
+    #[test]
+    fn hard_linked_root_file_is_neither_verified_nor_false_refusal() {
+        for mode in [0o644, 0o600] {
+            let mut file = node(NodeKind::File, 0, 0, mode);
+            file.nlink = 2;
+            let check = classify_refusal(&file, Some(&locked_chain()), &user_worker(), true);
+            assert_eq!(check, RefusalCheck::HardLinked);
+            assert!(check.hash_only());
+        }
+    }
+
+    #[test]
+    fn fallback_hash_gives_up_after_its_budget() {
+        // Lecture lente mais sans fin : le budget est vérifié entre deux lectures.
+        struct Slow;
+        impl std::io::Read for Slow {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(20));
+                Ok(buf.len().min(16))
+            }
+        }
+        let start = Instant::now();
+        let err = hash_reader(Slow, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(err.to_string().contains("hachage trop long"), "{err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(
+            hash_reader(&b"abc"[..], Duration::from_secs(5)).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // Une FIFO (ouverture bloquante sans `O_NONBLOCK`) : rendue tout de suite, jamais lue.
+        let d = tempfile::tempdir().unwrap();
+        let fifo = d.path().join("fifo");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: chaîne C valide terminée par NUL.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        let start = Instant::now();
+        let fb = fallback_hash(&fifo, Duration::from_millis(500), None);
+        assert!(fb.sha.is_err());
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn user_mounted_volumes_are_not_trusted() {
+        // Image disque attachée par l'utilisateur (`hdiutil attach`, sans root) : `f_owner` = 501.
+        assert!(!mac_volume_trusted(MNT_LOCAL, 501, b"apfs"));
+        // Propriétaires ignorés : non fiable même monté par root.
+        assert!(!mac_volume_trusted(
+            MNT_LOCAL | MNT_IGNORE_OWNERSHIP,
+            0,
+            b"hfs"
+        ));
+        // Volume système / données : root + `MNT_LOCAL`.
+        assert!(mac_volume_trusted(MNT_LOCAL, 0, b"apfs"));
+        // macFUSE, même local et monté par root.
+        assert!(!mac_volume_trusted(MNT_LOCAL, 0, b"macfuse"));
+        assert!(!mac_volume_trusted(MNT_LOCAL, 0, b"osxfuse"));
+        // Non local (SMB, NFS).
+        assert!(!mac_volume_trusted(0, 0, b"smbfs"));
+    }
+
+    #[test]
+    fn bounded_fs_calls_give_up_and_are_capped() {
+        // Appel qui bloque sans fin (open / lstat / read sur FUSE ou SMB) : l'appelant rend la main
+        // au budget, le fil abandonné garde sa place jusqu'à sa vraie fin, et au-delà du plafond
+        // rien n'est lancé.
+        static SLOTS: AtomicUsize = AtomicUsize::new(0);
+        let block = || {
+            let (release, rx) = std::sync::mpsc::channel::<()>();
+            let start = Instant::now();
+            let r = run_bounded(&SLOTS, 2, Duration::from_millis(50), move || {
+                let _ = rx.recv();
+            });
+            assert_eq!(r, Err(Bounded::TimedOut));
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "{:?}",
+                start.elapsed()
+            );
+            release
+        };
+        let first = block();
+        let second = block();
+        assert_eq!(SLOTS.load(Ordering::SeqCst), 2);
+        // Plafond atteint : refus immédiat, sans lancer la fermeture.
+        let ran = Arc::new(AtomicBool::new(false));
+        let r2 = ran.clone();
+        let r = run_bounded(&SLOTS, 2, Duration::from_secs(1), move || {
+            r2.store(true, Ordering::SeqCst)
+        });
+        assert_eq!(r, Err(Bounded::Busy));
+        assert!(!ran.load(Ordering::SeqCst));
+        // Fin réelle d'un fil : sa place est rendue.
+        drop(first);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while SLOTS.load(Ordering::SeqCst) > 1 {
+            assert!(Instant::now() < deadline, "place jamais rendue");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(run_bounded(&SLOTS, 2, Duration::from_secs(5), || 7), Ok(7));
+        drop(second);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while SLOTS.load(Ordering::SeqCst) > 0 {
+            assert!(Instant::now() < deadline, "place jamais rendue");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Le plafond du repli par empreinte existe et reste petit.
+        const { assert!(MAX_HASHING <= 4) };
+    }
+
+    #[test]
+    fn fallback_hash_refuses_a_changed_file() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a");
+        std::fs::write(&f, b"abc").unwrap();
+        let m = std::fs::symlink_metadata(&f).unwrap();
+        let ok = (m.dev(), m.ino(), m.uid());
+        assert!(fallback_hash(&f, Duration::from_secs(5), Some(ok))
+            .sha
+            .is_ok());
+        let other = (m.dev(), m.ino() + 1, m.uid());
+        let err = fallback_hash(&f, Duration::from_secs(5), Some(other))
+            .sha
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("changé depuis la vérification"),
+            "{err}"
+        );
+        let r = hash_report_pinned(&f, "note", Some(other), |_| None);
+        assert!(r.sha256.is_none());
+    }
+
+    #[test]
+    fn root_file_really_unreadable_is_accepted() {
+        let chain = locked_chain();
+        let file = node(NodeKind::File, 0, 0, 0o600);
+        assert_eq!(
+            classify_refusal(&file, Some(&chain), &user_worker(), true),
+            RefusalCheck::Verified
+        );
+        // Lisible par tous mais derrière un dossier que le worker ne traverse pas : refus réel.
+        let mut closed = chain.clone();
+        closed.push(node(NodeKind::Dir, 0, 0, 0o700));
+        let open = node(NodeKind::File, 0, 0, 0o644);
+        assert_eq!(
+            classify_refusal(&open, Some(&closed), &user_worker(), true),
+            RefusalCheck::Verified
+        );
+        // Groupe root lisible, worker hors du groupe, « autres » sans lecture : refus réel.
+        let g = node(NodeKind::File, 0, 80, 0o640);
+        assert_eq!(
+            classify_refusal(&g, Some(&chain), &user_worker(), true),
+            RefusalCheck::Verified
+        );
+    }
+
+    #[test]
+    fn writable_root_file_is_hash_only() {
+        // Root, illisible par le worker, mais modifiable par le groupe ou les autres : son contenu
+        // ne prouve rien, empreinte seule.
+        for mode in [0o620, 0o602, 0o622] {
+            let file = node(NodeKind::File, 0, 80, mode);
+            let check = classify_refusal(&file, Some(&locked_chain()), &user_worker(), true);
+            assert_eq!(check, RefusalCheck::WritableFile, "{mode:o}");
+            assert!(check.hash_only());
+        }
+    }
+
+    #[test]
+    fn root_file_under_writable_parent_is_not_scanned_as_root() {
+        // `/Applications` : root:admin 0775, pas collant (le groupe peut échanger le fichier).
+        let chain = vec![
+            node(NodeKind::Dir, 0, 0, 0o755),
+            node(NodeKind::Dir, 0, 80, 0o775),
+        ];
+        let file = node(NodeKind::File, 0, 0, 0o600);
+        assert_eq!(
+            classify_refusal(&file, Some(&chain), &user_worker(), true),
+            RefusalCheck::UnsafeParent
+        );
+        // Dossier du worker dans la chaîne.
+        let chain = vec![
+            node(NodeKind::Dir, 0, 0, 0o755),
+            node(NodeKind::Dir, 501, 20, 0o700),
+        ];
+        assert_eq!(
+            classify_refusal(&file, Some(&chain), &user_worker(), true),
+            RefusalCheck::UnsafeParent
+        );
+        // Chemin illisible : rien n'est vérifiable, ni analyse root ni empreinte.
+        assert_eq!(
+            classify_refusal(&file, None, &user_worker(), true),
+            RefusalCheck::UnsafeParent
+        );
+        assert!(!RefusalCheck::UnsafeParent.hash_only());
+    }
+
+    #[test]
+    fn refused_path_outside_the_request_is_not_read() {
+        // Un lien dans un dossier du chemin mène hors de la demande : ni analyse root ni empreinte.
+        let req = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::write(elsewhere.path().join("secret"), b"x").unwrap();
+        let link = req.path().join("lien");
+        std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+        let roots = [req.path().to_path_buf()];
+        let k = check_refusal(&link.join("secret"), &roots, &user_worker(), true);
+        assert_eq!(k.check, RefusalCheck::OutsideRoots);
+        assert!(!k.check.hash_only());
+        // Dans la demande : la vérification continue.
+        std::fs::write(req.path().join("f"), b"x").unwrap();
+        let k = check_refusal(&req.path().join("f"), &roots, &user_worker(), true);
+        assert_ne!(k.check, RefusalCheck::OutsideRoots);
+    }
+
+    #[test]
+    fn refused_root_dir_is_not_walked() {
+        // `{"path":"/private/tmp","error":"Permission denied"}` d'un worker compromis.
+        let dir = node(NodeKind::Dir, 0, 0, 0o1777);
+        let chain = locked_chain()[..2].to_vec();
+        let check = classify_refusal(&dir, Some(&chain), &user_worker(), true);
+        assert_eq!(check, RefusalCheck::Dir);
+        assert!(!check.hash_only());
+        assert_eq!(
+            refusal_report(Path::new("/private/tmp"), check)
+                .error
+                .as_deref(),
+            Some("dossier refusé par le worker : non parcouru, non analysé")
+        );
+        let d = tempfile::tempdir().unwrap();
+        let roots = [d.path().to_path_buf()];
+        let k = check_refusal(d.path(), &roots, &user_worker(), true);
+        // SAFETY: geteuid n'a pas de précondition.
+        if unsafe { libc::geteuid() } == 0 {
+            assert_eq!(k.check, RefusalCheck::Dir);
+        } else {
+            assert_eq!(
+                k.check,
+                RefusalCheck::NotRoot {
+                    regular_file: false
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn refused_symlink_is_never_opened() {
+        let link = node(NodeKind::Symlink, 0, 0, 0o755);
+        assert_eq!(
+            classify_refusal(&link, Some(&locked_chain()), &user_worker(), true),
+            RefusalCheck::NotRegular
+        );
+        assert!(!RefusalCheck::NotRegular.hash_only());
+        let fifo = node(NodeKind::Other, 0, 0, 0o600);
+        assert_eq!(
+            classify_refusal(&fifo, Some(&locked_chain()), &user_worker(), true),
+            RefusalCheck::NotRegular
+        );
+        // Sur le disque : lien vers un fichier 0600, jamais suivi.
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("cible");
+        std::fs::write(&target, b"x").unwrap();
+        let l = d.path().join("lien");
+        std::os::unix::fs::symlink(&target, &l).unwrap();
+        let roots = [d.path().to_path_buf()];
+        let k = check_refusal(&l, &roots, &user_worker(), true);
+        assert_eq!(k.check, RefusalCheck::NotRegular);
+    }
+
+    #[test]
+    fn eacces_only_for_mode_refusals() {
+        assert!(is_eacces("cannot read: Permission denied (os error 13)"));
+        assert!(!is_eacces(
+            "cannot access: Operation not permitted (os error 1)"
+        ));
     }
 }

@@ -178,6 +178,45 @@ impl EngineAdapter {
         tracing::debug!(?totals, "scan_paths done");
     }
 
+    /// [`ScanEngine::scan_file`] d'un fichier root vérifié par le daemon (audit AN-2) : le moteur
+    /// l'ouvre sans suivre de lien et refuse un fichier dont `fstat` diffère de `(dev, ino)`.
+    pub(crate) fn scan_file_pinned(
+        &self,
+        path: &Path,
+        dev: u64,
+        ino: u64,
+        cfg: &Config,
+        opts: &ScanOpts,
+    ) -> ScanReport {
+        let lease = crate::clamd::lease(cfg, opts);
+        let mut o = self.options(cfg, opts);
+        o.clamd_socket = lease.socket();
+        o.pinned = vec![(path.to_path_buf(), dev, ino)];
+        self.engine.scan_file(path, &o)
+    }
+
+    /// [`ScanEngine::scan_tree`] sur des fichiers root vérifiés `(chemin, dev, ino)` seulement.
+    pub(crate) fn scan_tree_pinned(
+        &self,
+        pinned: &[(PathBuf, u64, u64)],
+        cfg: &Config,
+        opts: &ScanOpts,
+        cancel: &AtomicBool,
+        sink: ReportSink<'_>,
+    ) {
+        let lease = crate::clamd::lease(cfg, opts);
+        let mut o = self.options(cfg, opts);
+        o.clamd_socket = lease.socket();
+        o.pinned = pinned.to_vec();
+        let roots: Vec<PathBuf> = pinned.iter().map(|(p, _, _)| p.clone()).collect();
+        self.engine
+            .scan_paths(&roots, &o, cancel, &mut |r: &ScanReport| {
+                if !sink(r.clone()) {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            });
+    }
+
     /// Persistent verdicts from any store (the worker's goes through the daemon).
     pub(crate) fn set_verdicts(&self, store: Arc<dyn pb_engine::VerdictStore>) {
         self.engine.set_verdict_store(store);

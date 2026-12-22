@@ -238,6 +238,7 @@ final class FormRunnerTests: XCTestCase {
         let server = try await HitCounter.start()
         defer { server.stop() }
         let json = try XCTUnwrap(FormBlocklist.rules(origins: [Self.origin]))
+        var controlDuration = Duration.zero
         for blocked in [false, true] {
             server.reset()
             let config = WKWebViewConfiguration()
@@ -248,8 +249,24 @@ final class FormRunnerTests: XCTestCase {
             }
             let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
             view.loadHTMLString(page(script: leak(server.port)), baseURL: URL(string: "http://page.example/"))
-            try await Task.sleep(nanoseconds: 1_500_000_000)
-            let kinds = Set(server.paths.map { String($0.dropFirst().prefix { $0 != "?" }) })
+            let started = ContinuousClock.now
+            func receivedKinds() -> Set<String> {
+                Set(server.paths.map { String($0.dropFirst().prefix { $0 != "?" }) })
+            }
+            if blocked {
+                // Never shorter than 1.5 s, and as long as the control half needed to receive everything.
+                let wait = max(Duration.milliseconds(1500), controlDuration + .milliseconds(500))
+                try await Task.sleep(for: wait)
+            } else {
+                // Poll instead of a fixed wait: the slowest request (ws) may arrive late on a loaded runner.
+                let expected: Set<String> = ["img", "fetch", "beacon", "script", "link", "ws"]
+                let deadline = started + .seconds(10)
+                while !receivedKinds().isSuperset(of: expected), ContinuousClock.now < deadline {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                controlDuration = ContinuousClock.now - started
+            }
+            let kinds = receivedKinds()
             if blocked {
                 XCTAssertEqual(kinds, [])
             } else {
