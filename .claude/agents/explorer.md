@@ -1,6 +1,6 @@
 ---
 name: explorer
-description: Recherche en lecture seule dans le dépôt. À utiliser pour toute question « où / comment est X ? » au lieu de lire le code dans la session principale.
+description: Recherche en lecture seule dans le dépôt. À utiliser pour une recherche large (« où / comment est X ? ») ; un fichier déjà connu se lit directement.
 tools: Read, Glob, Grep
 model: haiku
 effort: low

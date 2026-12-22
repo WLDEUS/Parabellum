@@ -35,15 +35,18 @@ installée en root sur le Mac. Avant de committer :
 
 ## Orchestration
 
-La session principale planifie, délègue et relit ; elle n'implémente pas.
+La session principale planifie, délègue et relit ; elle ne fait elle-même que les corrections de quelques
+lignes, avec les mêmes vérifications et la même revue de sécurité qu'une tâche déléguée.
 
 - Chaque tâche de `PLAN.md` est confiée à l'agent `task-builder`, une tâche par appel, avec le modèle de
   son champ `Model:`. La session principale lui passe l'identifiant, l'objectif, les fichiers et le done test.
-- Toute recherche dans le code (« où / comment est X ? ») passe par l'agent `explorer`.
+- Une recherche large dans le code (« où / comment est X ? ») passe par l'agent `explorer` ; la session
+  principale lit directement un fichier déjà connu.
 - Une tâche qui touche la détection, les privilèges, l'extension système ou le filtrage réseau
   (`Security review: oui`) passe par `security-reviewer` avant d'être cochée. Il reçoit seulement le diff
   et la sortie du done test, jamais le raisonnement du builder. Verdict « fix needed » : nouvelle passe
-  de `task-builder` avec les constats, puis nouvelle revue.
+  de `task-builder` avec les constats (ou correction directe si elle tient en quelques lignes), puis
+  nouvelle revue.
 - Escalade : si `task-builder` échoue deux fois au done test, relancer la tâche avec le modèle `opus`.
 - Après chaque tâche réussie (done test relancé par la session principale, revue passée si demandée) :
   cocher la tâche dans `PLAN.md` et committer (fichiers ajoutés par nom, règles ci-dessus).
