@@ -61,7 +61,7 @@ final class WidgetBridge {
         let daily = model?.dailyReport
         var snapshot = WidgetSnapshot(
             protection: reachable ? (status?.protection.rawValue ?? "unreachable") : "unreachable",
-            protectionLabel: reachable ? (status?.protection.label ?? "Inconnu") : "Service injoignable",
+            protectionLabel: reachable ? (status?.protection.label ?? String(localized: "Inconnu")) : String(localized: "Service injoignable"),
             openAlerts: status?.openAlerts ?? 0,
             vpnLabel: vpnConfigured ? vpn?.state.label.lowercased() : nil,
             vpnConnected: vpn?.state == .connected,

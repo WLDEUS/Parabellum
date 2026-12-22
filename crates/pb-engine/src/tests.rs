@@ -408,6 +408,21 @@ fn dmg_and_pkg_are_raw_scanned_off_macos() {
 }
 
 #[test]
+fn dotdot_root_is_not_excluded() {
+    let f = fixture();
+    let e = Engine::load(&f.paths, &Config::default()).unwrap();
+    let skip = f.data.join("skip");
+    let x = f.data.join("x");
+    std::fs::create_dir_all(&skip).unwrap();
+    std::fs::create_dir_all(&x).unwrap();
+    std::fs::write(x.join("eicar.com"), EICAR).unwrap();
+    let mut o = opts();
+    o.exclude_prefixes = vec![skip.clone()];
+    let (reports, totals) = collect(&e, &[skip.join("../x")], &o);
+    assert_eq!(totals.threats, 1, "{reports:?}");
+}
+
+#[test]
 fn walk_excludes_cache_risky_types_and_cancel() {
     let f = fixture();
     let e = Engine::load(&f.paths, &Config::default()).unwrap();

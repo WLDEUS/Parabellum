@@ -1030,7 +1030,7 @@ impl Engine {
         self.internal_excludes
             .iter()
             .chain(opts.exclude_prefixes.iter())
-            .any(|p| !p.as_os_str().is_empty() && path.starts_with(p))
+            .any(|p| !p.as_os_str().is_empty() && pb_core::inert::is_excluded_by(path, p))
     }
 
     fn new_ctx<'e>(&'e self, opts: &'e ScanOptions, cancel: &'e AtomicBool) -> Ctx<'e> {

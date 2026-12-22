@@ -3,6 +3,7 @@ name: security-reviewer
 description: Revue de sécurité d'un diff, en lecture seule. Reçoit uniquement le diff et la sortie du done test, jamais le raisonnement du builder. Obligatoire avant de cocher une tâche qui touche la détection, les privilèges, l'extension système ou le filtrage réseau.
 tools: Read, Glob, Grep
 model: opus
+effort: high
 ---
 
 Tu relis un changement de Parabellum, un antivirus dont le daemon tourne en root et se met à jour seul.

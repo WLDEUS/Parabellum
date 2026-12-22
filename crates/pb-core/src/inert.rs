@@ -6,7 +6,7 @@
 //! (`sh payload.json`, `osascript notes.md`): the real-time monitor scans it fully at that moment.
 //! Plain `.txt` is deliberately absent (common payload staging name, always scanned).
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 pub const INERT_TEXT_EXTENSIONS: &[&str] = &[
     "rs", "swift", "c", "h", "cc", "cpp", "hpp", "m", "mm", "go", "java", "kt", "yar", "yara",
@@ -20,6 +20,14 @@ pub fn has_inert_extension(path: &Path) -> bool {
             .iter()
             .any(|x| x.eq_ignore_ascii_case(e))
     })
+}
+
+/// `path` is covered by the exclusion `prefix`. A path holding a `..` component is never excluded
+/// (audit AN-4): `starts_with` compares names only, so `<excluded>/../../tmp/x` would match. Resolving
+/// `..` lexically is not safe either (the kernel follows a symlink before applying the `..` after it),
+/// and `canonicalize` would follow user-controlled links: refusing only means one scan too many.
+pub fn is_excluded_by(path: &Path, prefix: &Path) -> bool {
+    !path.components().any(|c| c == Component::ParentDir) && path.starts_with(prefix)
 }
 
 /// In-progress download / temporary names that the file watchers skip at rest (`.crdownload`,
@@ -169,6 +177,28 @@ mod tests {
         assert!(!has_inert_extension(Path::new("/tmp/payload.txt")));
         assert!(!has_inert_extension(Path::new("/tmp/run.sh")));
         assert!(!has_inert_extension(Path::new("/tmp/noext")));
+    }
+
+    #[test]
+    fn dotdot_path_is_not_excluded() {
+        let own = Path::new("/Library/Application Support/Parabellum");
+        assert!(is_excluded_by(&own.join("db/x.json"), own));
+        assert!(!is_excluded_by(
+            &own.join("../../../private/tmp/p.json"),
+            own
+        ));
+        // Refused even when the `..` would stay inside: a symlink before it could lead anywhere.
+        assert!(!is_excluded_by(&own.join("link/../x.json"), own));
+        // A name that merely contains dots is not a `..` component.
+        assert!(is_excluded_by(&own.join("..x/a..b"), own));
+        // The case seen in practice: a relative script argument joined to the working directory.
+        let script = disguised_script(
+            "/bin/sh",
+            &v(&["sh", "../../../private/tmp/p.json"]),
+            own.to_str(),
+        )
+        .unwrap();
+        assert!(!is_excluded_by(Path::new(&script), own));
     }
 
     #[test]
