@@ -958,6 +958,9 @@ pub struct MailAgentConfig {
     pub imap_password: Option<String>,
     /// Folder read (never modified: messages are read with `BODY.PEEK`).
     pub mailbox: String,
+    /// Exact `authserv-id` of the `Authentication-Results` added by your mail provider. Unset: told from
+    /// `imap_host`. Set it when answers are ignored for lack of authentication.
+    pub authserv_id: Option<String>,
     /// Ollama library model (`name:tag`, no namespace). Default: Qwen3 4B (Q4_K_M, about 2.5 GB, 16 GB Macs).
     pub model: String,
     /// Run once the keyboard and mouse have been idle this long.
@@ -981,6 +984,7 @@ impl Default for MailAgentConfig {
             imap_username: String::new(),
             imap_password: None,
             mailbox: "INBOX".into(),
+            authserv_id: None,
             model: "qwen3:4b".into(),
             idle_minutes: 10,
             require_ac_power: true,
@@ -1025,6 +1029,12 @@ impl MailAgentConfig {
             || m.chars().any(|c| c.is_control() || c == '"' || c == '\\')
         {
             return invalid("mail_agent.mailbox is invalid");
+        }
+        if let Some(id) = &self.authserv_id {
+            let id = id.trim();
+            if id.is_empty() || id.len() > 255 || !is_host_or_ip(id) {
+                return invalid("mail_agent.authserv_id must be a host name (or unset)");
+            }
         }
         if !self.notes_dir.is_empty() {
             let n = &self.notes_dir;
@@ -1407,5 +1417,18 @@ mod tests {
             Config::load(&d.path().join("nope.toml")).unwrap(),
             Config::default()
         );
+    }
+
+    #[test]
+    fn mail_agent_authserv_id_is_never_empty() {
+        let mut c = Config::default();
+        for bad in ["", "  ", "a b", "mx.example;dmarc=pass"] {
+            c.mail_agent.authserv_id = Some(bad.into());
+            assert!(c.mail_agent.validate().is_err(), "{bad:?}");
+        }
+        for ok in [None, Some("mx.example.com".to_string())] {
+            c.mail_agent.authserv_id = ok;
+            c.mail_agent.validate().unwrap();
+        }
     }
 }
