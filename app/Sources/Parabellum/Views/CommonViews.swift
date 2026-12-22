@@ -172,21 +172,41 @@ struct RefreshButton: View {
     }
 }
 
-/// Gives access to the hosting `NSWindow`.
+/// Gives access to the hosting `NSWindow`: when the view joins it, then each time the window becomes key.
+/// SwiftUI keeps a closed `Window` and shows the same one again without rebuilding its views, so a single
+/// callback at creation would miss every reopening.
 struct WindowAccessor: NSViewRepresentable {
     let onWindow: (NSWindow) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { [weak view] in
-            if let window = view?.window {
-                onWindow(window)
-            }
-        }
+    func makeNSView(context: Context) -> WindowReportingView {
+        let view = WindowReportingView()
+        view.onWindow = onWindow
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: WindowReportingView, context: Context) {
+        nsView.onWindow = onWindow
+    }
+}
+
+final class WindowReportingView: NSView {
+    var onWindow: ((NSWindow) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        guard let window else { return }
+        center.addObserver(self, selector: #selector(report), name: NSWindow.didBecomeKeyNotification, object: window)
+        // Not during the view update that inserts this view.
+        DispatchQueue.main.async { [weak self] in self?.report() }
+    }
+
+    @objc private func report() {
+        if let window {
+            onWindow?(window)
+        }
+    }
 }
 
 /// Edits a list of strings (paths, domains, resolvers) one line per item.
