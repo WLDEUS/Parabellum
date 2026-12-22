@@ -7,7 +7,7 @@
   "screen": 18,
   "sheet": 12,
   "tab": 18,
-  "view": 141
+  "view": 142
  },
  "index": {
   "actions": [
@@ -314,7 +314,8 @@
    "view:MenuActionButton",
    "view:MenuBanner",
    "view:MenuBarContentView",
-   "view:MenuBarLabel"
+   "view:MenuBarLabel",
+   "view:MenuToggleRow"
   ],
   "baseline": [
    "action:IntelligenceStore.resetBaseline",
@@ -535,7 +536,8 @@
   "content": [
    "view:MenuActionButton",
    "view:MenuBanner",
-   "view:MenuBarContentView"
+   "view:MenuBarContentView",
+   "view:MenuToggleRow"
   ],
   "copy": [
    "action:AppModel.copyToPasteboard",
@@ -1176,6 +1178,7 @@
    "view:MenuBanner",
    "view:MenuBarContentView",
    "view:MenuBarLabel",
+   "view:MenuToggleRow",
    "view:TravelMenuCard",
    "view:VaultMenuRow"
   ],
@@ -1919,6 +1922,7 @@
    "view:GrantRow",
    "view:InfoRow",
    "view:JobRow",
+   "view:MenuToggleRow",
    "view:NetworkRow",
    "view:PersistenceRow",
    "view:PrivacySearchRow",
@@ -2257,7 +2261,8 @@
   ],
   "toggle": [
    "action:CleaningStore.toggle",
-   "action:TravelStore.toggle"
+   "action:TravelStore.toggle",
+   "view:MenuToggleRow"
   ],
   "tools": [
    "tab:PrivacyView.Tab.tools",
@@ -4966,8 +4971,8 @@
    "kind": "view",
    "title": "DailyActivityChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 39,
-   "end_line": 86,
+   "line": 53,
+   "end_line": 92,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:ReportView",
@@ -4978,8 +4983,8 @@
    "kind": "view",
    "title": "NetworkSummary",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 189,
-   "end_line": 236,
+   "line": 196,
+   "end_line": 243,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:DailyActivityChart",
@@ -4990,8 +4995,8 @@
    "kind": "view",
    "title": "DnsBlockedChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 89,
-   "end_line": 117,
+   "line": 95,
+   "end_line": 124,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:NetworkSummary",
@@ -5002,8 +5007,8 @@
    "kind": "view",
    "title": "TopListChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 120,
-   "end_line": 145,
+   "line": 127,
+   "end_line": 152,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:DnsBlockedChart",
@@ -5014,8 +5019,8 @@
    "kind": "view",
    "title": "AlertKindsChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 148,
-   "end_line": 186,
+   "line": 155,
+   "end_line": 193,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:TopListChart",
@@ -5026,8 +5031,8 @@
    "kind": "view",
    "title": "PrivacySummaryView",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 239,
-   "end_line": 276,
+   "line": 246,
+   "end_line": 283,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:AlertKindsChart",
@@ -5347,8 +5352,8 @@
    "kind": "view",
    "title": "MenuActionButton",
    "file": "app/Sources/Parabellum/Views/MenuBarContentView.swift",
-   "line": 293,
-   "end_line": 324,
+   "line": 338,
+   "end_line": 368,
    "children": [],
    "parent": "view:MenuBarContentView",
    "prev": "view:UnreachableView",
@@ -5359,8 +5364,8 @@
    "kind": "view",
    "title": "MenuBanner",
    "file": "app/Sources/Parabellum/Views/MenuBarContentView.swift",
-   "line": 327,
-   "end_line": 349,
+   "line": 371,
+   "end_line": 393,
    "children": [],
    "parent": "view:MenuBarContentView",
    "prev": "view:MenuActionButton",
@@ -5372,7 +5377,7 @@
    "title": "MenuBarContentView",
    "file": "app/Sources/Parabellum/Views/MenuBarContentView.swift",
    "line": 6,
-   "end_line": 290,
+   "end_line": 302,
    "children": [
     "view:MenuBanner",
     "view:UnreachableView",
@@ -5380,6 +5385,7 @@
     "view:StatusRing",
     "view:BrandMark",
     "view:MenuActionButton",
+    "view:MenuToggleRow",
     "view:VaultMenuRow"
    ],
    "actions": [
@@ -5413,6 +5419,18 @@
    ],
    "parent": "view:MenuBarContentView",
    "prev": "view:MenuBarContentView",
+   "next": "view:MenuToggleRow"
+  },
+  "view:MenuToggleRow": {
+   "id": "view:MenuToggleRow",
+   "kind": "view",
+   "title": "MenuToggleRow",
+   "file": "app/Sources/Parabellum/Views/MenuBarContentView.swift",
+   "line": 318,
+   "end_line": 335,
+   "children": [],
+   "parent": "view:MenuBarContentView",
+   "prev": "view:TravelMenuCard",
    "next": "view:VaultMenuRow"
   },
   "view:VaultMenuRow": {
@@ -5429,7 +5447,7 @@
     "action:VaultStore.unlock"
    ],
    "parent": "view:MenuBarContentView",
-   "prev": "view:TravelMenuCard",
+   "prev": "view:MenuToggleRow",
    "next": "view:MenuBarLabel"
   },
   "view:MenuBarLabel": {
