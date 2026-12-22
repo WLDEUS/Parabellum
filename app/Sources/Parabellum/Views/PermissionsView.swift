@@ -97,7 +97,7 @@ struct PermissionsView: View {
     private var subtitle: String {
         guard let r = store.report else { return String(localized: "Lecture des autorisations de confidentialité…") }
         return String(localized: "\(r.grants.filter(\.isGranted).count) autorisations accordées · audit \(PBFormat.relative(r.generatedDate)) · bases lues : ")
-            + [r.systemDbRead ? String(localized: "système") : nil, r.userDbRead ? "utilisateur" : nil].compactMap { $0 }.joined(separator: " + ")
+            + [r.systemDbRead ? String(localized: "système") : nil, r.userDbRead ? String(localized: "utilisateur") : nil].compactMap { $0 }.joined(separator: " + ")
     }
 
     private var controls: some View {
@@ -213,7 +213,7 @@ private struct PermissionGroupCard: View {
             }
         }
         .padding(18)
-        .glassSurface(tint: group.maxRisk >= .high ? Color.orange : nil)
+        .glassSurface()
     }
 }
 

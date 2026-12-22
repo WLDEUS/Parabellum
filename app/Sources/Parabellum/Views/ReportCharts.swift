@@ -39,6 +39,8 @@ enum ReportText {
 struct DailyActivityChart: View {
     let report: ActivityReport
 
+    private var byDay: Bool { report.daily.count <= 10 }
+
     var body: some View {
         if report.daily.isEmpty {
             Text("Pas encore d'activité enregistrée sur cette période.")
@@ -67,6 +69,17 @@ struct DailyActivityChart: View {
                 }
             }
             .chartYAxisLabel(String(localized: "Fichiers analysés"))
+            // "4M" rather than the default "4,0E6".
+            .chartYAxis {
+                AxisMarks(format: IntegerFormatStyle<Int>().notation(.compactName))
+            }
+            // Bars are whole days: over a short period the default axis is labelled with hours.
+            .chartXAxis {
+                AxisMarks(values: byDay ? AxisMarkValues.stride(by: .day) : AxisMarkValues.automatic) { _ in
+                    AxisGridLine()
+                    AxisValueLabel(format: .dateTime.day().month(.abbreviated), centered: byDay)
+                }
+            }
             .frame(height: 170)
         }
     }
@@ -194,9 +207,7 @@ struct NetworkSummary: View {
                 row(String(localized: "VPN connecté"), ReportText.hours(report.vpnConnectedSecs), "lock.shield")
                 row(
                     String(localized: "Tests de fuite"),
-                    report.leakTestsFailed > 0
-                        ? String(localized: "\(report.leakTests) dont \(report.leakTestsFailed) en échec")
-                        : String(localized: "\(report.leakTests), tous réussis"),
+                    leakTestsText,
                     "drop.triangle",
                     warn: report.leakTestsFailed > 0
                 )
@@ -204,6 +215,13 @@ struct NetworkSummary: View {
                 row(String(localized: "Détections comportementales"), ReportText.count(report.behaviorDetections), "eye.trianglebadge.exclamationmark", warn: report.behaviorDetections > 0)
             }
         }
+    }
+
+    private var leakTestsText: String {
+        if report.leakTests == 0 { return String(localized: "aucun") }
+        return report.leakTestsFailed > 0
+            ? String(localized: "\(report.leakTests) dont \(report.leakTestsFailed) en échec")
+            : String(localized: "\(report.leakTests), tous réussis")
     }
 
     private func row(_ title: String, _ value: String, _ symbol: String, warn: Bool = false) -> some View {
