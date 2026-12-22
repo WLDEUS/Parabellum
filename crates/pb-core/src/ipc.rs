@@ -20,7 +20,8 @@
 //!
 //! Security: the daemon checks the peer (uid of the console user or root, and the executable path of the
 //! peer process must be the installed app or CLI) before accepting *mutating* commands — see
-//! [`Request::is_mutating`].
+//! [`Request::is_mutating`]. Read-only lists stay open, but an untrusted peer gets them redacted
+//! ([`hide_job`], [`hide_alert`], [`hide_quarantine_entry`]).
 
 use crate::config::Config;
 use crate::model::*;
@@ -537,7 +538,8 @@ impl Request {
 
     /// Commands that change state, or reveal personal data (browsing / LAN history: `IntelStatus`,
     /// `LanStatus`, `Report`, `PermissionsAudit`): they need the peer to be the installed app/CLI of the
-    /// console user or root. Everything else is readable by any local process of an admin-group user.
+    /// console user or root. Everything else is readable by any local process of an admin-group user
+    /// (`ListJobs` / `ListAlerts` / `ListQuarantine` without paths or details, audit IPC-8).
     pub fn is_mutating(&self) -> bool {
         !matches!(
             self,
@@ -568,6 +570,140 @@ impl Request {
                 // ----- Travel mode -----
                 | Request::TravelStatus
         )
+    }
+}
+
+/// Replaces a path or a free text hidden from an untrusted peer (audit IPC-8). Such a peer gets no
+/// event carrying them either (IPC-2); the lists keep ids, dates, states and counters.
+pub const HIDDEN: &str = "[masqué]";
+
+/// Scan job as listed to an untrusted peer: no scanned path.
+pub fn hide_job(j: ScanJobSummary) -> ScanJobSummary {
+    // Every field is named, here and below: a new one must be classified to compile.
+    let ScanJobSummary {
+        job_id,
+        origin,
+        paths,
+        state,
+        started_at,
+        finished_at,
+        files_scanned,
+        bytes_scanned,
+        threats,
+        errors,
+        current_path: _,
+    } = j;
+    ScanJobSummary {
+        job_id,
+        origin,
+        paths: if paths.is_empty() {
+            paths
+        } else {
+            vec![HIDDEN.into()]
+        },
+        state,
+        started_at,
+        finished_at,
+        files_scanned,
+        bytes_scanned,
+        threats,
+        errors,
+        current_path: None,
+    }
+}
+
+/// Alert as listed to an untrusted peer: title and message quote paths, devices, networks or addresses.
+pub fn hide_alert(a: Alert) -> Alert {
+    // Every field is named: a new one must be classified here to compile.
+    let Alert {
+        id,
+        ts,
+        kind,
+        severity,
+        title: _,
+        message: _,
+        path: _,
+        sha256: _,
+        device_id: _,
+        persistence_id: _,
+        quarantine_id,
+        status,
+        actions,
+        process_pid: _,
+        process_path: _,
+        process_started_at: _,
+        network_id: _,
+        open_section: _,
+    } = a;
+    Alert {
+        id,
+        ts,
+        kind,
+        severity,
+        title: HIDDEN.into(),
+        message: HIDDEN.into(),
+        path: None,
+        sha256: None,
+        device_id: None,
+        persistence_id: None,
+        quarantine_id,
+        status,
+        actions,
+        process_pid: None,
+        process_path: None,
+        process_started_at: None,
+        network_id: None,
+        open_section: None,
+    }
+}
+
+/// Quarantine entry as listed to an untrusted peer: no original path, hash or detection details.
+/// Entries of removed persistence items (`reason == "persistence"`) also lose their detection names:
+/// those stored by earlier versions quote the item's label or path.
+pub fn hide_quarantine_entry(e: QuarantineEntry) -> QuarantineEntry {
+    let QuarantineEntry {
+        id,
+        original_path: _,
+        sha256: _,
+        size,
+        detections,
+        quarantined_at,
+        owner_uid,
+        owner_gid,
+        mode,
+        reason,
+    } = e;
+    let hide_name = reason == "persistence";
+    let detections = detections
+        .into_iter()
+        .map(|d| {
+            let Detection {
+                engine,
+                name,
+                severity,
+                confidence,
+                details: _,
+            } = d;
+            Detection {
+                engine,
+                name: if hide_name { HIDDEN.into() } else { name },
+                severity,
+                confidence,
+                details: None,
+            }
+        })
+        .collect();
+    QuarantineEntry {
+        id,
+        original_path: HIDDEN.into(),
+        sha256: String::new(),
+        size,
+        detections,
+        quarantined_at,
+        owner_uid,
+        owner_gid,
+        mode,
+        reason,
     }
 }
 

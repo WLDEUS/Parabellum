@@ -101,3 +101,68 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Done test: `cd app && swift test --filter FormRunnerTests.testReviewModeFillsOnlyAfterSend 2>&1 | grep -q 'Executed 1 test, with 0 failures'` (macOS)
   - Model: sonnet
   - Security review: oui
+
+## Revue de sécurité : constats moyens (docs/AUDIT-2026-12-21.md)
+
+- [x] **T8 · Ne pas montrer les chemins sensibles à un pair IPC non fiable (IPC-8)**
+  - Goal: `ListJobs`, `ListAlerts` et `ListQuarantine` appliquent à un pair non fiable la même politique que `event_is_sensitive` : chemins rédigés (ou admin exigé), comme IPC-1 / IPC-2.
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib router::tests::untrusted_peer_lists_without_sensitive_paths -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
+  - Goal: Seuls le daemon et l'app sont exemptés de la garde d'accès aux identifiants ; un processus lancé par la CLI (`parabellum vault encrypt-folder ~/Library/Keychains`) garde `exec_indicator` et déclenche `CredentialAccess`.
+  - Files: `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/intel.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib guard::tests::cli_children_are_not_exempt -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T10 · Agent RGPD : rebonds et authentification des courriels (PRIV-1, PRIV-2)**
+  - Goal: Un rebond non authentifié ne clôt une demande que par `MatchBy::MessageId` sur une demande existante ; seul l'`Authentication-Results` dont l'`authserv-id` est celui du fournisseur compte, son absence vaut échec, et `dmarc=pass` sans `header.from` correspondant est refusé.
+  - Files: `crates/pb-privacy/src/lib.rs`, `crates/pb-privacy/src/agent/mod.rs`, `crates/pb-privacy/src/agent/parse.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-privacy --lib agent::tests::forged_bounce_and_foreign_auth_results_are_refused -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T11 · Exclusions : normaliser le chemin avant de l'exclure (AN-4)**
+  - Goal: Un chemin contenant `..` (ex. `…/Parabellum/../../../private/tmp/p.json`) est résolu ou refusé avant `is_excluded`, et n'est jamais exclu de l'analyse par sa forme lexicale.
+  - Files: `crates/pb-daemon/src/ctx.rs`, `crates/pb-core/src/inert.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-core --lib inert::tests::dotdot_path_is_not_excluded -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T12 · Temps réel : cache d'exécution et image exécutée disparue (AN-5, AN-7)**
+  - Goal: Le cache d'exécution des scripts est indexé aussi par dev, ino et ctime (une mtime remise à l'identique ne suffit plus), et un exécutable supprimé ou remplacé juste après exec donne une alerte « image exécutée disparue ou remplacée » au lieu d'un abandon silencieux.
+  - Files: `crates/pb-daemon/src/realtime.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib realtime::tests::exec_cache_key_includes_inode_and_ctime -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T13 · Archives et copies root (AN-6, AN-8)**
+  - Goal: Un membre « bombe » ou au CRC faux est sauté sans interrompre l'analyse du reste, et une archive interrompue donne Suspicious ; les copies cédées à `nobody` sont créées en `O_EXCL|O_NOFOLLOW` dans un dossier root 0700, `fchown` sur le descripteur, puis cédées.
+  - Files: `crates/pb-engine/src/containers.rs`, `crates/pb-engine/src/proc.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-engine --lib containers::tests::bad_member_does_not_hide_the_rest -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T14 · Cache persistant écrit par le worker (AN-9)**
+  - Goal: Le worker ne peut écrire un verdict Clean persistant que pour un fichier d'une requête en cours, et ces entrées sont purgées après un plantage du worker.
+  - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::worker_cannot_persist_clean_for_foreign_key -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T15 · osquery du bundle restreint (UPD-2)**
+  - Goal: Le pack osquery venu du bundle tourne en root avec `--disable_tables=curl,curl_certificate,carves` et `--disable_extensions`.
+  - Files: `crates/pb-monitor/src/osquery.rs`, `crates/pb-daemon/src/scheduler.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-monitor --lib osquery::tests::bundle_pack_runs_without_network_tables -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T16 · Sauvegardes iPhone : un FIFO ne fige pas le daemon (SYS-1)**
+  - Goal: `Manifest.plist` est ouvert en `O_NONBLOCK` puis vérifié par `fstat` (fichier régulier) comme `open_user_output`, et les analyses de sauvegardes sont plafonnées par un sémaphore.
+  - Files: `crates/pb-daemon/src/iphone.rs`, `crates/pb-daemon/src/spyware.rs`, `docs/AUDIT-2026-12-21.md`
+  - Done test: `cargo test -p pb-daemon --lib iphone::tests::fifo_manifest_does_not_block -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
