@@ -1,6 +1,9 @@
 /* English translation. Keys are the French source texts (scripts/check_localization.py). */
 
 " ; " = "; ";
+" · utilisateur %@" = " · user %@";
+" — base %@" = " — database %@";
+"%@ (de confiance)" = "%@ (trusted)";
 "%@ (introuvable)" = "%@ (not found)";
 "%@ (non fiable)" = "%@ (untrusted)";
 "%@ : " = "%@: ";
@@ -29,25 +32,33 @@
 "%lld alerte" = "%lld alert";
 "%lld alerte(s) déjà résolue(s) ignorée(s)." = "%lld already resolved alert(s) skipped.";
 "%lld alertes" = "%lld alerts";
+"%lld alertes ouvertes" = "%lld open alerts";
 "%lld alertes sont masquées par les filtres." = "%lld alerts are hidden by the filters.";
 "%lld alertes sélectionnées" = "%lld alerts selected";
+"%lld arbres" = "%lld trees";
 "%lld autorisations accordées · audit %@ · bases lues : " = "%lld permissions granted · audit %@ · databases read: ";
 "%lld clavier(s)/HID non vérifié(s)" = "%lld unverified keyboard(s)/HID";
 "%lld copie(s) sans métadonnées créée(s) à côté des originaux." = "%lld copy(ies) without metadata created next to the originals.";
 "%lld demande(s) d'effacement abouties sur %lld — %lld envoyée(s) et %lld aboutie(s) sur la période." = "%lld erasure request(s) completed out of %lld — %lld sent and %lld completed over the period.";
 "%lld demande(s) d'effacement en file d'attente sur %lld." = "%lld erasure request(s) queued out of %lld.";
 "%lld dont %lld en échec" = "%lld including %lld failed";
+"%lld dossier(s)" = "%lld folder(s)";
 "%lld e-mail(s) prêts dans Téléchargements › Parabellum-RGPD : ouvre chacun dans Mail et envoie-le, puis marque les demandes comme envoyées." = "%lld e-mail(s) ready in Downloads › Parabellum-RGPD: open each one in Mail and send it, then mark the requests as sent.";
 "%lld en place" = "%lld in place";
+"%lld fichier(s)" = "%lld file(s)";
 "%lld fichier(s) nettoyé(s), %lld en échec : %@" = "%lld file(s) cleaned, %lld failed: %@";
 "%lld fil(s)" = "%lld thread(s)";
 "%lld fuite(s) de données trouvée(s) : %@" = "%lld data breach(es) found: %@";
 "%lld Go" = "%lld GB";
 "%lld instantané(s) Time Machine local(aux) supprimé(s)." = "%lld local Time Machine snapshot(s) deleted.";
+"%lld j" = "%lld d";
 "%lld jour(s)" = "%lld day(s)";
+"%lld jours" = "%lld days";
+"%lld malveillants / %lld sains" = "%lld malicious / %lld benign";
 "%lld menace(s)" = "%lld threat(s)";
 "%lld min" = "%lld min";
 "%lld min sans activité" = "%lld min of inactivity";
+"%lld Mo" = "%lld MB";
 "%lld mot(s) de passe compromis à changer :" = "%lld compromised password(s) to change:";
 "%lld nouveau(x) sur %lld" = "%lld new out of %lld";
 "%lld nouvelle(s) fuite(s) trouvée(s)." = "%lld new breach(es) found.";
@@ -67,6 +78,7 @@
 "%lld, tous réussis" = "%lld, all successful";
 "(vide)" = "(empty)";
 "1 alerte est masquée par les filtres." = "1 alert is hidden by the filters.";
+"1 alerte ouverte" = "1 open alert";
 "1 h" = "1 h";
 "1 heure" = "1 hour";
 "1 résultat" = "1 result";
@@ -81,6 +93,7 @@
 "4 heures" = "4 hours";
 "7 derniers jours" = "Last 7 days";
 "Abonnement refusé" = "Subscription refused";
+"Abouties" = "Completed";
 "Absent des fuites connues." = "Not in known breaches.";
 "Accessibilité, enregistrement de l'écran, accès complet au disque, surveillance du clavier… accordés à une app non signée ou signée « ad hoc » déclenchent une alerte." = "Accessibility, screen recording, full disk access, input monitoring… granted to an unsigned or ad hoc signed app trigger an alert.";
 "Accusé de réception" = "Acknowledgement";
@@ -91,6 +104,7 @@
 "Accès refusé au socket du service Parabellum." = "Access denied to the Parabellum service socket.";
 "Accès sans mot de passe non enregistrés : %@" = "Password-free access not saved: %@";
 "Actif" = "Active";
+"actif" = "active";
 "Actif (automatique)" = "On (automatic)";
 "Actif depuis" = "Active since";
 "Actif%@ · %@" = "Active%@ · %@";
@@ -209,6 +223,7 @@
 "analyser un dossier système, protégé ou d'un autre utilisateur" = "scan a system or protected folder, or another user's";
 "Analyser un dossier…" = "Scan a folder…";
 "Analyser un fichier" = "Scan a file";
+"analyses" = "scans";
 "Analyses en priorité basse (cœurs efficience)" = "Scans at low priority (efficiency cores)";
 "Analyses par origine" = "Scans by origin";
 "Analyses récentes" = "Recent scans";
@@ -261,6 +276,7 @@
 "Au prochain moment d'inactivité" = "At the next idle moment";
 "Au-delà de la taille max., les fichiers sont seulement hachés. Les limites d'archives protègent contre les bombes de décompression." = "Above the max size, files are only hashed. Archive limits protect against decompression bombs.";
 "Aucun" = "None";
+"aucun" = "none";
 "Aucun appareil ne correspond" = "No device matches";
 "Aucun appareil pour l'instant" = "No devices yet";
 "Aucun blocage enregistré." = "No blocking recorded.";
@@ -286,6 +302,8 @@
 "Aucun élément de démarrage connu." = "No known startup item.";
 "Aucun élément de persistance" = "No persistence item";
 "Aucun élément ne peut être supprimé ici." = "No item can be deleted here.";
+"Aucune" = "None";
+"aucune" = "none";
 "Aucune action commune" = "No common action";
 "Aucune activité depuis %lld min." = "No activity for %lld min.";
 "Aucune alerte" = "No alerts";
@@ -335,10 +353,13 @@
 "Autres périphériques USB" = "Other USB devices";
 "Avec un VPN externe, renseigne aussi l'adresse de son serveur dans les réglages pour que le kill switch le laisse passer." = "With an external VPN, also enter its server address in the settings so the kill switch lets it through.";
 "Base %@" = "Database %@";
+"Base %@ · %@" = "Database %@ · %@";
 "Base de hash" = "Hash database";
 "Base de menaces" = "Threat database";
+"Base de menaces absente" = "Threat database missing";
 "Bienvenue dans Parabellum" = "Welcome to Parabellum";
 "blocage des autres sites indisponible : page non ouverte" = "blocking of other sites unavailable: page not opened";
+"blocage DNS" = "DNS blocking";
 "Blocage DNS des pubs et menaces" = "DNS blocking of ads and threats";
 "Blocage DNS désactivé sur cette période." = "DNS blocking was off over this period.";
 "Blocage DNS global" = "Global DNS blocking";
@@ -365,6 +386,8 @@
 "Bureau à distance" = "Remote desktop";
 "C'est normal" = "That's normal";
 "C'est toi qui l'as branché ?" = "Did you plug it in?";
+"Caches des applications" = "App caches";
+"Caches des navigateurs" = "Browser caches";
 "Caches, journaux et restes d'applications peuvent être nettoyés. Rien n'est supprimé sans ton accord." = "Caches, logs and app leftovers can be cleaned. Nothing is deleted without your consent.";
 "Campagne" = "Campaign";
 "Campagne d'effacement" = "Erasure campaign";
@@ -415,6 +438,7 @@
 "Chiffrer « %@ »" = "Encrypt “%@”";
 "Chiffrer…" = "Encrypt…";
 "chiffrée" = "encrypted";
+"Choisir" = "Choose";
 "Choisir des fichiers…" = "Choose files…";
 "Choisir le fichier clé" = "Choose the Key File";
 "Choisir…" = "Choose…";
@@ -480,6 +504,7 @@
 "Contenu du coffre" = "Vault contents";
 "Contenu illisible sans le mot de passe" = "Content unreadable without the password";
 "Contenu réécrit puis supprimé, sans passer par la Corbeille. Confirmation demandée." = "Content overwritten then deleted, without going through the Trash. Confirmation required.";
+"Continuer" = "Continue";
 "Copie ce texte dans le formulaire en ligne de l'autorité et joins-y ta demande initiale et ta relance." = "Copy this text into the authority's online form and attach your initial request and your reminder.";
 "Copie en cours…" = "Copying…";
 "Copie restaurée : %@" = "Copy restored: %@";
@@ -494,6 +519,7 @@
 "Copier le chemin du service" = "Copy the service path";
 "Copier le texte" = "Copy the text";
 "Copiée (effacée du presse-papiers dans 30 s)" = "Copied (cleared from the clipboard in 30 s)";
+"Corbeille" = "Trash";
 "coupe-feu activé et furtif" = "firewall on and stealth";
 "Couper AirDrop" = "Turn off AirDrop";
 "Couper le Bluetooth (déconnecte AirPods, claviers, souris)" = "Turn off Bluetooth (disconnects AirPods, keyboards, mice)";
@@ -543,6 +569,8 @@
 "Discret" = "Discreet";
 "DNS anti-pub" = "Ad-blocking DNS";
 "DNS anti-pub et anti-malware" = "Ad-blocking and anti-malware DNS";
+"DNS Parabellum actif" = "Parabellum DNS active";
+"DNS Parabellum inactif" = "Parabellum DNS inactive";
 "Document" = "Document";
 "Domaine autorisé invalide : %@" = "Invalid allowed domain: %@";
 "Domaine des alias (vide = celui du compte)" = "Alias domain (empty = the account's)";
@@ -552,6 +580,7 @@
 "Domaines les plus bloqués" = "Most blocked domains";
 "Domaines signalés" = "Flagged domains";
 "Domaines suspects" = "Suspicious domains";
+"Données d'applications désinstallées. Les caches sont cochés ; réglages et données sont à vérifier." = "Data from uninstalled apps. Caches are selected; review settings and data.";
 "Données effacées" = "Data erased";
 "Données exposées" = "Exposed data";
 "Données locales uniquement" = "Local data only";
@@ -681,6 +710,7 @@
 "Familles les plus détectées" = "Most detected families";
 "Faux positif" = "False positive";
 "Faux positif signalé : ce fichier est désormais autorisé." = "False positive reported: this file is now allowed.";
+"faux positifs" = "false positives";
 "faux positifs signalés" = "false positives reported";
 "Ferme l'app de la barre de menus ; la protection (parabellumd) continue de tourner." = "Closes the menu bar app; the protection (parabellumd) keeps running.";
 "Fermer" = "Close";
@@ -699,6 +729,7 @@
 "Fichiers leurres" = "Decoy files";
 "Fichiers leurres dans tes dossiers et détection des rafales de chiffrement / renommage. Le programme suspect est suspendu jusqu'à ta décision." = "Decoy files in your folders and detection of encryption / renaming bursts. The suspicious program is suspended until you decide.";
 "Fichiers ouverts par %@ : fermez-les pour qu'il se verrouille." = "Files opened by %@: close them so it can lock.";
+"Fichiers temporaires que les applications recréent toutes seules. Les caches d'Apple et du système ne sont jamais touchés." = "Temporary files that apps recreate on their own. Apple and system caches are never touched.";
 "FileVault" = "FileVault";
 "FileVault est activé : les anciens blocs restent chiffrés et illisibles sans votre session. C'est cette protection qui compte." = "FileVault is on: old blocks stay encrypted and unreadable without your session. That is the protection that matters.";
 "FileVault n'est pas activé : activez-le, c'est la seule vraie garantie que les anciens blocs restent illisibles." = "FileVault is not on: turn it on, it is the only real guarantee that old blocks stay unreadable.";
@@ -719,6 +750,7 @@
 "Formulaire ouvert dans le navigateur. Envoie-le, puis marque la demande comme envoyée." = "Form opened in the browser. Send it, then mark the request as sent.";
 "Formulaire web" = "Web form";
 "Formulaire à remplir toi-même : %@" = "Form left to you: %@";
+"Fournisseur" = "Provider";
 "Français" = "French";
 "FSEvents (dossiers surveillés)" = "FSEvents (watched folders)";
 "Fuite" = "Breach";
@@ -727,6 +759,7 @@
 "Glisse ici des fichiers, dossiers, DMG ou PKG à analyser" = "Drop files, folders, DMGs or PKGs here to scan them";
 "Gravité" = "Severity";
 "Gravité minimale" = "Minimum severity";
+"Gros fichiers anciens" = "Large old files";
 "Généré le %@" = "Generated on %@";
 "Hash malveillants" = "Malicious hashes";
 "Have I Been Pwned (clé payante)" = "Have I Been Pwned (paid key)";
@@ -737,6 +770,8 @@
 "Hors boutique" = "Outside the store";
 "Hors ligne" = "Offline";
 "HTML (page web autonome)" = "HTML (self-contained web page)";
+"HTTP alternatif" = "Alternative HTTP";
+"HTTPS alternatif" = "Alternative HTTPS";
 "Identifiant" = "User name";
 "Identifiant de réseau invalide : %@" = "Invalid network identifier: %@";
 "Identifiant SMTP" = "SMTP user name";
@@ -746,16 +781,20 @@
 "Ignorer" = "Ignore";
 "ignorés ou en échec" = "skipped or failed";
 "Il sera signalé comme nouveau s'il revient sur le réseau." = "It will be reported as new if it comes back on the network.";
+"Il y a %lld semaines" = "%lld weeks ago";
 "Ils sont copiés dans le coffre chiffré." = "They are copied into the encrypted vault.";
 "Ils sont installés depuis leurs sources officielles, signature vérifiée, puis tenus à jour automatiquement." = "They are installed from their official sources, signature checked, then kept up to date automatically.";
 "Image :" = "Image:";
 "Image disque (DMG)" = "Disk image (DMG)";
 "Image disque APFS chiffrée en AES-256 par macOS. Elle ne prend sur le disque que la place de son contenu. Le mot de passe est rangé dans votre trousseau et ne sort qu'après Touch ID ou votre mot de passe de session." = "APFS disk image encrypted with AES-256 by macOS. It only takes up the space of its content on disk. The password is kept in your keychain and only released after Touch ID or your login password.";
+"Images disque, paquets et archives d'applications de plus de 30 jours dans Téléchargements. À vérifier : rien n'est coché d'office." = "Disk images, packages and app archives in Downloads older than 30 days. Please review: nothing is selected by default.";
 "imap.gmail.com" = "imap.gmail.com";
 "Importer" = "Import";
 "Importer un fichier…" = "Import a file…";
 "Importer un serveur VPN" = "Import a VPN server";
 "Importé" = "Imported";
+"Impossible d'obtenir l'autorisation administrateur (erreur %d)." = "Could not get administrator authorization (error %d).";
+"Impression" = "Printing";
 "Imprimante" = "Printer";
 "Imprimer / PDF…" = "Print / PDF…";
 "Inactif" = "Inactive";
@@ -779,7 +818,10 @@
 "Installer" = "Install";
 "Installer automatiquement les nouvelles versions" = "Automatically install new versions";
 "Installer automatiquement les nouvelles versions de Parabellum" = "Automatically install new versions of Parabellum";
+"Installeurs téléchargés" = "Downloaded installers";
 "Installé" = "Installed";
+"installé" = "installed";
+"installé au premier passage" = "installed on first run";
 "Installée mais désactivée" = "Installed but disabled";
 "Instance auto-hébergée (https://…, vide = service public)" = "Self-hosted instance (https://…, empty = public service)";
 "Instantané créé : %@" = "Snapshot created: %@";
@@ -810,6 +852,8 @@
 "Je connais cet appareil" = "I know this device";
 "Jeton GitHub (dépôt privé, optionnel)" = "GitHub token (private repository, optional)";
 "Jour" = "Day";
+"Journaux" = "Logs";
+"Journaux et rapports de plantage de plus de 30 jours." = "Logs and crash reports older than 30 days.";
 "JSON (outils, scripts)" = "JSON (tools, scripts)";
 "k-anonymat : seuls les 5 premiers caractères de l'empreinte SHA-1 quittent le Mac, jamais le mot de passe." = "k-anonymity: only the first 5 characters of the SHA-1 hash leave the Mac, never the password.";
 "Kill switch : %@" = "Kill switch: %@";
@@ -866,6 +910,7 @@
 "La période d'apprentissage doit être comprise entre 1 et 60 jours." = "The learning period must be between 1 and 60 days.";
 "La référence est stockée dans le dossier de Parabellum (lisible par root uniquement), bornée en taille, et n'est jamais envoyée hors de ce Mac." = "The baseline is stored in the Parabellum folder (readable by root only), limited in size, and never sent outside this Mac.";
 "La taille maximale de fichier doit être supérieure à 0 Mo." = "The maximum file size must be greater than 0 MB.";
+"Laisser ouvert" = "Leave open";
 "Laisser passer le réseau local (imprimante, NAS, AirDrop)" = "Let the local network through (printer, NAS, AirDrop)";
 "Lance une analyse ou sélectionne une analyse récente pour voir ses résultats." = "Start a scan or select a recent scan to see its results.";
 "Lance une analyse pour inventorier le réseau." = "Start a scan to inventory the network.";
@@ -951,7 +996,9 @@
 "Les éléments cochés vont à la corbeille." = "Checked items go to the Trash.";
 "Libellé" = "Label";
 "libérés" = "freed";
+"Lien illisible." = "Unreadable link.";
 "Lien Parabellum refusé : %@" = "Parabellum link refused: %@";
+"Lien parabellum:// invalide." = "Invalid parabellum:// link.";
 "ligne de plus de %lld octets" = "line longer than %lld bytes";
 "Limité" = "Limited";
 "Lire les réponses des organismes avec un agent local" = "Read the organisations' replies with a local agent";
@@ -967,6 +1014,7 @@
 "Malware" = "Malware";
 "Manuel" = "Manual";
 "Manuelle" = "Manual";
+"manuelle" = "manual";
 "Markdown (notes, Obsidian)" = "Markdown (notes, Obsidian)";
 "Marquer" = "Mark";
 "Marquer comme vue" = "Mark as seen";
@@ -1022,6 +1070,8 @@
 "Mon propre mot de passe" = "My own password";
 "Mot de passe" = "Password";
 "Mot de passe (12 caractères minimum)" = "Password (12 characters minimum)";
+"Mot de passe d'application IMAP" = "IMAP app password";
+"Mot de passe d'application SMTP" = "SMTP app password";
 "Mot de passe de la sauvegarde" = "Backup password";
 "Mot de passe du coffre" = "Vault password";
 "mot de passe du coffre" = "vault password";
@@ -1072,6 +1122,7 @@
 "Non évalué : %@" = "Not evaluated: %@";
 "Normal" = "Normal";
 "notarisé" = "notarized";
+"Note" = "Note";
 "Notes Obsidian (dossier, vide = aucune)" = "Obsidian notes (folder, empty = none)";
 "Notez-le : c'est l'accès de secours, il ouvre le coffre même sans Parabellum. Sans lui (ni Touch ID, ni fichier clé), le contenu est perdu." = "Write it down: it is the fallback, it opens the vault even without Parabellum. Without it (and without Touch ID or a key file), the content is lost.";
 "Notifications" = "Notifications";
@@ -1089,6 +1140,7 @@
 "Nouveaux" = "New";
 "Nouveaux (24 h)" = "New (24 h)";
 "Nouvel emplacement modifié" = "New location changed";
+"nouvelle" = "new";
 "Nouvelle clé" = "New key";
 "Nouvelle clé générée" = "New key generated";
 "Numéro de série" = "Serial number";
@@ -1097,6 +1149,8 @@
 "Oublier" = "Forget";
 "Oublier cet appareil ?" = "Forget this device?";
 "Outils" = "Tools";
+"Outils de développement" = "Developer tools";
+"Ouvert" = "Open";
 "Ouverte" = "Open";
 "Ouvertes" = "Open";
 "Ouvre l'e-mail prêt à envoyer dans Mail (autorisation administrateur : il contient ton identité)" = "Opens the ready-to-send e-mail in Mail (administrator authorization: it contains your identity)";
@@ -1106,6 +1160,7 @@
 "Ouvrir aussi avec Touch ID sur ce Mac" = "Also open with Touch ID on this Mac";
 "Ouvrir dans le navigateur" = "Open in the browser";
 "Ouvrir dans ~/Coffre plutôt que dans /Volumes" = "Open in ~/Coffre rather than in /Volumes";
+"Ouvrir Freebox OS" = "Open Freebox OS";
 "Ouvrir l'administration du routeur sur un réseau non fiable ?" = "Open the router administration on an untrusted network?";
 "Ouvrir la configuration du routeur" = "Open the router settings";
 "ouvrir le coffre" = "open the vault";
@@ -1128,6 +1183,7 @@
 "page inattendue : %@" = "unexpected page: %@";
 "page non chargée : %@" = "page not loaded: %@";
 "Page, avant remplissage" = "Page, before filling";
+"Pages et images gardées par Chrome, Brave, Edge, Firefox, Safari… Jamais les cookies, l'historique, les mots de passe ni les profils." = "Pages and images kept by Chrome, Brave, Edge, Firefox, Safari… Never cookies, history, passwords or profiles.";
 "Paquet d'installation (PKG)" = "Installer package (PKG)";
 "Par défaut" = "Default";
 "Parabellum" = "Parabellum";
@@ -1146,18 +1202,22 @@
 "parabellumd n'a pas l'accès complet au disque : la surveillance temps réel (eslogger) est limitée." = "parabellumd does not have Full Disk Access: real-time monitoring (eslogger) is limited.";
 "Paramètre inconnu : %@." = "Unknown parameter: %@.";
 "Paramètre répété : %@." = "Repeated parameter: %@.";
+"Pare-feu sortant (Objective-See)" = "Outbound firewall (Objective-See)";
 "Parent inhabituel" = "Unusual parent";
 "Partage d'écran (VNC)" = "Screen sharing (VNC)";
+"Partage de fichiers (SMB)" = "File sharing (SMB)";
 "Pas encore d'activité enregistrée sur cette période." = "No activity recorded over this period yet.";
 "Pas encore de test. Il compare ton IP publique avec celle de ton réseau, vérifie IPv6, les DNS et le kill switch." = "No test yet. It compares your public IP with your network's, checks IPv6, DNS and the kill switch.";
 "Passer" = "Skip";
 "Pause" = "Pause";
+"Pause de 15 minutes" = "15-minute pause";
 "Pays" = "Country";
 "Pays de résidence (code ISO, ex. FR)" = "Country of residence (ISO code, e.g. FR)";
 "PDF (à imprimer ou partager)" = "PDF (to print or share)";
 "Permission refusée" = "Permission denied";
 "Permissions" = "Permissions";
 "Persistance" = "Persistence";
+"persistance" = "persistence";
 "Personnalisée" = "Custom";
 "Photos et documents gardent souvent la position GPS, l'appareil, l'auteur ou la date. Parabellum écrit une copie nettoyée (« .clean ») à côté de l'original, avec tes droits. JPEG, PNG, WebP et documents Office en natif ; le reste via exiftool s'il est installé (Homebrew)." = "Photos and documents often keep the GPS position, the device, the author or the date. Parabellum writes a cleaned copy (“.clean”) next to the original, with your rights. JPEG, PNG, WebP and Office documents natively; the rest through exiftool if it is installed (Homebrew).";
 "Phrase exacte : \"accusé de réception\" · Exclure : -refus · Référence d'un courrier : PB-1a2b3c4d" = "Exact phrase: \"accusé de réception\" · Exclude: -refus · Letter reference: PB-1a2b3c4d";
@@ -1169,18 +1229,21 @@
 "plan de nettoyage impossible à écrire" = "cleanup plan could not be written";
 "Planifiée" = "Scheduled";
 "Plugin d'autorisation" = "Authorization plug-in";
+"Plus de 500 Mo, pas ouverts depuis 6 mois (hors Bibliothèque, Photos et Musique). À vérifier : rien n'est coché d'office." = "Over 500 MB, not opened for 6 months (excluding Library, Photos and Music). Please review: nothing is selected by default.";
 "Plus tard" = "Later";
 "plusieurs champs correspondent à %@" = "several fields match %@";
 "Point(s) à corriger" = "Item(s) to fix";
 "Points de restauration locaux du disque (Time Machine local), créés régulièrement et purgés par macOS après environ 24 h. Si des fichiers sont chiffrés, récupère-les ici : la copie est écrite dans ~/Parabellum-Restauration, rien n'est écrasé." = "Local restore points of the disk (local Time Machine), created regularly and purged by macOS after about 24 h. If files are encrypted, recover them here: the copy is written to ~/Parabellum-Restauration, nothing is overwritten.";
 "Points à corriger" = "Items to fix";
 "Port IMAP (TLS)" = "IMAP port (TLS)";
+"Port IMAP invalide." = "Invalid IMAP port.";
 "Port SMTP" = "SMTP port";
 "Ports ouverts" = "Open ports";
 "Pour la retirer : menu Extensions du navigateur › Supprimer." = "To remove it: the browser's Extensions menu › Remove.";
 "Pour les Wi-Fi publics (gare, hôtel, café) : %@. La désactivation rétablit exactement vos réglages d'avant (ceux que vous avez changés entre-temps sont conservés)." = "For public Wi-Fi (station, hotel, café): %@. Turning it off restores exactly your previous settings (the ones you changed in the meantime are kept).";
 "Pour quel site ? (ex. boutique-exemple.fr)" = "For which site? (e.g. example-shop.com)";
 "Pour voir les exécutions et créations de fichiers (eslogger) et analyser tout le disque, parabellumd a besoin de l'accès complet au disque :" = "To see executions and file creations (eslogger) and scan the whole disk, parabellumd needs Full Disk Access:";
+"prenom.nom@exemple.fr" = "first.last@example.com";
 "Processus" = "Processes";
 "Processus suspendus" = "Suspended processes";
 "Prochain envoi : %@" = "Next send: %@";
@@ -1229,6 +1292,7 @@
 "Rangez-le ailleurs que le dossier chiffré : qui a ce fichier peut l'ouvrir." = "Keep it somewhere other than the encrypted folder: whoever has this file can open it.";
 "Rançongiciels" = "Ransomware";
 "Rapport" = "Report";
+"Rapport de %@" = "%@ report";
 "Rapport de la semaine du %@" = "Report for the week of %@";
 "Rapport du %@ au %@" = "Report from %@ to %@";
 "Rapport exporté : %@" = "Report exported: %@";
@@ -1279,12 +1343,14 @@
 "restaurer un fichier depuis un instantané" = "restore a file from a snapshot";
 "restaurer un fichier mis en quarantaine" = "restore a quarantined file";
 "Restaurer un fichier…" = "Restore a file…";
+"Restes d'applications" = "App leftovers";
 "Retirer" = "Remove";
 "Retirer cette autorisation ?" = "Remove this permission?";
 "Retirer les métadonnées" = "Remove metadata";
 "Retirer « %@ » à %@" = "Remove “%@” from %@";
 "Retiré : %@ (%@)" = "Removed: %@ (%@)";
 "Retéléchargeable" = "Downloadable again";
+"RGPD" = "GDPR";
 "Rien d'anormal" = "Nothing abnormal";
 "Rien sur cette période." = "Nothing over this period.";
 "Rien trouvé" = "Nothing found";
@@ -1354,6 +1420,7 @@
 "Score %@" = "Score %@";
 "Script" = "Script";
 "Script periodic" = "Periodic script";
+"Secteur" = "Power adapter";
 "Section inconnue : %@" = "Unknown section: %@";
 "Section inconnue : %@." = "Unknown section: %@.";
 "Semaine" = "Week";
@@ -1368,12 +1435,14 @@
 "Service" = "Service";
 "Service : %@. L'alias créé est copié dans le presse-papiers." = "Service: %@. The new alias is copied to the clipboard.";
 "Service d'alias" = "Alias service";
+"Service injoignable" = "Service unreachable";
 "Service occupé" = "Service busy";
 "Service Parabellum injoignable — reconnexion automatique (%@)" = "Parabellum service unreachable — reconnecting automatically (%@)";
 "Service parabellumd" = "parabellumd service";
 "Service parabellumd connecté" = "parabellumd service connected";
 "Services Bonjour" = "Bonjour services";
 "Services réseau gérés" = "Managed network services";
+"seuil %@" = "threshold %@";
 "Seuil d'alerte" = "Alert threshold";
 "Seuil « suspect »" = "“Suspicious” threshold";
 "Seule l'adresse e-mail est envoyée au service, jamais de mot de passe." = "Only the e-mail address is sent to the service, never a password.";
@@ -1402,10 +1471,13 @@
 "Site" = "Site";
 "Sites : %@%@" = "Sites: %@%@";
 "smtp.gmail.com" = "smtp.gmail.com";
+"Source" = "Source";
+"Statut" = "Status";
 "Stockage réseau" = "Network storage";
 "Stockée par le service (lisible par root uniquement) et affichée masquée ; l'afficher ou la modifier demande une autorisation administrateur." = "Stored by the service (readable by root only) and shown masked; showing or changing it requires administrator authorization.";
 "Suivant" = "Next";
 "Suppression définitive pour : %@. Le reste va à la corbeille." = "Permanent deletion for: %@. The rest goes to the Trash.";
+"Suppression…" = "Deleting…";
 "Supprimer" = "Delete";
 "Supprimer aussi les instantanés Time Machine locaux qui peuvent en garder une copie" = "Also delete the local Time Machine snapshots that may keep a copy";
 "Supprimer cet élément de persistance ?" = "Delete this persistence item?";
@@ -1465,6 +1537,7 @@
 "Test de fuite réussi : aucune fuite détectée." = "Leak test passed: no leak detected.";
 "Tester les fuites" = "Test for leaks";
 "Tester un domaine" = "Test a domain";
+"Tests de fuite" = "Leak tests";
 "Thunderbolt" = "Thunderbolt";
 "Ton Mac est propre" = "Your Mac is clean";
 "Touch ID" = "Touch ID";
@@ -1526,6 +1599,7 @@
 "Une clé de 32 caractères est générée ; elle s'affichera une seule fois comme clé de récupération à imprimer ou noter." = "A 32-character key is generated; it will be shown only once as a recovery key to print or write down.";
 "Uniquement à ta demande : quelques connexions TCP vers cet appareil, rien d'autre." = "Only when you ask: a few TCP connections to this device, nothing else.";
 "URL de la base de menaces" = "Threat database URL";
+"Utilisateur" = "User";
 "Utiliser aussi ClamAV en temps réel (coûteux en mémoire)" = "Also use ClamAV in real time (memory-hungry)";
 "Utiliser ClamAV (beaucoup plus lent sur un disque entier)" = "Use ClamAV (much slower over a whole disk)";
 "Utiliser ClamAV pour les analyses manuelles et des volumes" = "Use ClamAV for manual and volume scans";
@@ -1547,8 +1621,10 @@
 "Version précédente" = "Previous version";
 "Vider la Corbeille de façon sûre ?" = "Securely empty the Trash?";
 "Vider la Corbeille de façon sûre…" = "Securely empty the Trash…";
+"Vider la corbeille est définitif." = "Emptying the Trash is permanent.";
 "Vie privée" = "Privacy";
 "VirusTotal" = "VirusTotal";
+"Voir" = "View";
 "Voir la persistance" = "See persistence";
 "Voir la protection anti-vol" = "See the anti-theft protection";
 "Voir la quarantaine" = "See the quarantine";
@@ -1595,6 +1671,7 @@
 "Vérifier un export CSV de mots de passe…" = "Check a CSV password export…";
 "Vérifier à nouveau" = "Check again";
 "Wi-Fi public : VPN permanent avec coupe-circuit, blocage DNS, coupe-feu furtif, AirDrop coupé" = "Public Wi-Fi: always-on VPN with kill switch, DNS blocking, stealth firewall, AirDrop off";
+"Xcode, simulateurs, Homebrew, npm, Yarn, pip, cargo, Go… Recréés ou retéléchargés à la demande ; les dossiers des projets ne sont jamais touchés." = "Xcode, simulators, Homebrew, npm, Yarn, pip, cargo, Go… Recreated or downloaded again on demand; project folders are never touched.";
 "XposedOrNot (gratuit)" = "XposedOrNot (free)";
 "YARA" = "YARA";
 "YouTube" = "YouTube";

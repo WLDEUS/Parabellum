@@ -272,7 +272,7 @@ struct DashboardView: View {
     private func databaseCard(_ db: DbStatus) -> some View {
         Card(title: String(localized: "Base de menaces"), symbol: "cylinder.split.1x2") {
             VStack(alignment: .leading, spacing: 6) {
-                InfoRow(label: String(localized: "Version"), value: db.version ?? "Aucune")
+                InfoRow(label: String(localized: "Version"), value: db.version ?? String(localized: "Aucune"))
                 if let built = db.builtDate {
                     InfoRow(label: String(localized: "Construite"), value: "\(PBFormat.dateTime(built)) (\(PBFormat.relative(built)))")
                 }
@@ -356,7 +356,7 @@ struct DashboardView: View {
     private func countersCard(_ status: StatusInfo) -> some View {
         Card(title: String(localized: "Activité"), symbol: "list.bullet.rectangle") {
             VStack(alignment: .leading, spacing: 10) {
-                counterRow("Alertes ouvertes", value: status.openAlerts, symbol: "bell.badge", color: status.openAlerts > 0 ? .orange : .secondary) {
+                counterRow(String(localized: "Alertes ouvertes"), value: status.openAlerts, symbol: "bell.badge", color: status.openAlerts > 0 ? .orange : .secondary) {
                     model.section = .alerts
                 }
                 counterRow(String(localized: "En quarantaine"), value: status.quarantined, symbol: "archivebox", color: .secondary) {
@@ -365,7 +365,7 @@ struct DashboardView: View {
                 counterRow(String(localized: "Composants à traiter"), value: status.componentsNeedingAttention, symbol: "puzzlepiece.extension", color: status.componentsNeedingAttention > 0 ? .orange : .secondary) {
                     model.section = .components
                 }
-                InfoRow(label: String(localized: "Dernière analyse"), value: status.lastScanDate.map { PBFormat.dateTime($0) } ?? "Jamais", selectable: false)
+                InfoRow(label: String(localized: "Dernière analyse"), value: status.lastScanDate.map { PBFormat.dateTime($0) } ?? String(localized: "Jamais"), selectable: false)
                 InfoRow(label: String(localized: "DNS anti-pub"), value: status.dnsEnabled ? String(localized: "Activé") : String(localized: "Désactivé"), selectable: false)
             }
         }
@@ -391,7 +391,7 @@ struct DashboardView: View {
                 monitorRow(String(localized: "FSEvents (dossiers surveillés)"), realtime.fsevents)
                 monitorRow("eslogger (Endpoint Security)", realtime.eslogger)
                 monitorRow(String(localized: "Accès complet au disque"), realtime.fullDiskAccess)
-                monitorRow("Persistance", realtime.persistenceMonitor)
+                monitorRow(String(localized: "Persistance"), realtime.persistenceMonitor)
                 monitorRow(String(localized: "Périphériques"), realtime.deviceMonitor)
             }
         }
@@ -412,7 +412,7 @@ struct DashboardView: View {
                 InfoRow(label: String(localized: "Version"), value: status.version)
                 InfoRow(label: String(localized: "Actif depuis"), value: PBFormat.duration(seconds: status.uptimeSecs), selectable: false)
                 InfoRow(label: String(localized: "Mémoire (RSS)"), value: PBFormat.bytes(status.rssBytes), selectable: false)
-                InfoRow(label: String(localized: "Alimentation"), value: status.onBattery ? String(localized: "Sur batterie") : "Secteur", selectable: false)
+                InfoRow(label: String(localized: "Alimentation"), value: status.onBattery ? String(localized: "Sur batterie") : String(localized: "Secteur"), selectable: false)
                 InfoRow(label: String(localized: "Classifieur ML"), value: status.mlEnabled ? String(localized: "Activé") : String(localized: "Désactivé"), selectable: false)
             }
         }

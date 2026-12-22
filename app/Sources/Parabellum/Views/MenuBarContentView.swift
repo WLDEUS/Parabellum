@@ -88,11 +88,11 @@ struct MenuBarContentView: View {
     private var headerSubtitle: String {
         switch model.connection {
         case .connecting:
-            return "Connexion…"
+            return String(localized: "Connexion…")
         case .unreachable:
-            return "Service injoignable"
+            return String(localized: "Service injoignable")
         case .connected:
-            guard let status = model.status else { return "Chargement…" }
+            guard let status = model.status else { return String(localized: "Chargement…") }
             if status.protection == .paused, let until = status.pausedUntilDate {
                 return String(localized: "En pause jusqu'à \(PBFormat.time(until))")
             }
@@ -275,17 +275,17 @@ struct MenuBarContentView: View {
     private func alertsText(_ count: Int) -> String {
         switch count {
         case 0: return String(localized: "Aucune alerte ouverte")
-        case 1: return "1 alerte ouverte"
-        default: return "\(count) alertes ouvertes"
+        case 1: return String(localized: "1 alerte ouverte")
+        default: return String(localized: "\(count) alertes ouvertes")
         }
     }
 
     private func dbText(_ db: DbStatus) -> String {
-        guard let version = db.version else { return "Base de menaces absente" }
+        guard let version = db.version else { return String(localized: "Base de menaces absente") }
         if let built = db.builtDate {
-            return "Base \(version) · \(PBFormat.relative(built))"
+            return String(localized: "Base \(version) · \(PBFormat.relative(built))")
         }
-        return "Base \(version)"
+        return String(localized: "Base \(version)")
     }
 }
 

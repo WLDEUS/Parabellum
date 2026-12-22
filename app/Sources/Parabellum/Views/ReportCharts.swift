@@ -26,9 +26,9 @@ enum ReportText {
             (count(r.filesScanned), String(localized: "fichiers analysés"), "doc.text.magnifyingglass", Brand.indigo),
             (count(r.threatsDetected), String(localized: "menaces détectées"), "ladybug.fill", r.threatsDetected > 0 ? .red : .green),
             (count(r.quarantined), String(localized: "mises en quarantaine"), "archivebox.fill", .orange),
-            (count(r.scans), "analyses", "magnifyingglass", Brand.cyan),
+            (count(r.scans), String(localized: "analyses"), "magnifyingglass", Brand.cyan),
             (r.dnsBlockedQueries.map { count($0) } ?? "—", String(localized: "pubs et traqueurs bloqués"), "hand.raised.slash.fill", Brand.violet),
-            (count(r.alertsTotal), "alertes", "bell.badge.fill", .orange),
+            (count(r.alertsTotal), String(localized: "alertes"), "bell.badge.fill", .orange),
             (count(r.falsePositivesReported), String(localized: "faux positifs signalés"), "hand.thumbsup.fill", Color.gray),
             (count(r.dbUpdates), String(localized: "mises à jour de la base"), "cylinder.split.1x2.fill", .teal),
         ]
@@ -193,7 +193,7 @@ struct NetworkSummary: View {
             VStack(alignment: .leading, spacing: 6) {
                 row(String(localized: "VPN connecté"), ReportText.hours(report.vpnConnectedSecs), "lock.shield")
                 row(
-                    "Tests de fuite",
+                    String(localized: "Tests de fuite"),
                     report.leakTestsFailed > 0
                         ? String(localized: "\(report.leakTests) dont \(report.leakTestsFailed) en échec")
                         : String(localized: "\(report.leakTests), tous réussis"),
@@ -225,14 +225,14 @@ struct PrivacySummaryView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let p = report.privacy, p.total > 0 {
                 let parts = [
-                    PrivacyPart(name: "Abouties", count: p.completed, color: .green),
+                    PrivacyPart(name: String(localized: "Abouties"), count: p.completed, color: .green),
                     PrivacyPart(name: String(localized: "En attente de réponse"), count: p.waitingAnswer, color: Brand.cyan),
                     PrivacyPart(name: String(localized: "En retard"), count: p.overdue, color: .orange),
                     PrivacyPart(name: String(localized: "À envoyer"), count: p.queued, color: .gray),
-                    PrivacyPart(name: "Action requise", count: p.needsAction, color: .red),
+                    PrivacyPart(name: String(localized: "Action requise"), count: p.needsAction, color: .red),
                 ]
                 Chart(parts.filter { $0.count > 0 }) { part in
-                    BarMark(x: .value("Demandes", part.count), y: .value("Campagne", "RGPD"))
+                    BarMark(x: .value("Demandes", part.count), y: .value("Campagne", String(localized: "RGPD")))
                         .foregroundStyle(by: .value(String(localized: "État"), part.name))
                 }
                 .chartForegroundStyleScale(domain: parts.map { $0.name }, range: parts.map { $0.color })

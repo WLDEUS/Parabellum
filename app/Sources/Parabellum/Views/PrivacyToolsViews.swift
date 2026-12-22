@@ -368,7 +368,7 @@ struct PrivacyToolsTab: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.prompt = "Nettoyer"
+        panel.prompt = String(localized: "Nettoyer")
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
         clean(panel.urls)

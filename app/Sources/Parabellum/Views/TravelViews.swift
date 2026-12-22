@@ -73,7 +73,7 @@ struct TravelDashboardTile: View {
             Task { await store.toggle() }
         } label: {
             StatTile(
-                value: store.isActive ? "Actif" : "Inactif",
+                value: store.isActive ? String(localized: "Actif") : String(localized: "Inactif"),
                 caption: store.isActive ? String(localized: "Mode Voyage · toucher pour rétablir") : String(localized: "Mode Voyage · toucher pour activer"),
                 symbol: "airplane",
                 tint: store.isActive ? Brand.cyan : (store.onUntrustedNetwork ? .orange : Brand.accent)
@@ -101,7 +101,7 @@ struct TravelCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     if let status = store.status, status.active {
-                        Pill(text: status.automatic ? "Actif (automatique)" : "Actif", color: Brand.cyan, symbol: "checkmark.circle.fill")
+                        Pill(text: status.automatic ? String(localized: "Actif (automatique)") : String(localized: "Actif"), color: Brand.cyan, symbol: "checkmark.circle.fill")
                         if let since = status.sinceDate {
                             Text("depuis \(sinceText(since))")
                                 .font(.caption)
@@ -149,7 +149,7 @@ struct TravelCard: View {
 
     private var explanation: String {
         let travel = model.config?.travel ?? TravelConfig()
-        var items = [String(localized: "VPN permanent avec coupe-circuit"), "blocage DNS", String(localized: "coupe-feu activé et furtif")]
+        var items = [String(localized: "VPN permanent avec coupe-circuit"), String(localized: "blocage DNS"), String(localized: "coupe-feu activé et furtif")]
         if travel.blockAllIncoming { items.append(String(localized: "connexions entrantes bloquées")) }
         if travel.airdropOff { items.append(String(localized: "AirDrop coupé")) }
         if travel.bluetoothOff { items.append(String(localized: "Bluetooth coupé")) }
@@ -183,7 +183,7 @@ struct ShortcutsSettingsSection: View {
     private static let commands: [(title: String, command: String)] = [
         (String(localized: "État de la protection"), "/usr/local/bin/parabellum status"),
         (String(localized: "Analyser un dossier"), "/usr/local/bin/parabellum scan ~/Downloads"),
-        ("Mode Voyage", "/usr/local/bin/parabellum travel on"),
+        (String(localized: "Mode Voyage"), "/usr/local/bin/parabellum travel on"),
         (String(localized: "Connecter le VPN"), "/usr/local/bin/parabellum vpn connect"),
         (String(localized: "État en JSON (pour un script)"), "/usr/local/bin/parabellum --json status"),
     ]

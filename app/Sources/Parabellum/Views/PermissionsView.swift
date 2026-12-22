@@ -249,7 +249,7 @@ private struct GrantRow: View {
                     if grant.auth != .allowed {
                         Pill(text: grant.auth.label, color: .secondary)
                     }
-                    Pill(text: grant.systemWide ? String(localized: "Système") : "Utilisateur", color: .secondary)
+                    Pill(text: grant.systemWide ? String(localized: "Système") : String(localized: "Utilisateur"), color: .secondary)
                 }
                 if let reason = grant.reasons.first, grant.risk >= .medium || grant.installed == false {
                     Text(grant.reasons.prefix(2).joined(separator: " · "))

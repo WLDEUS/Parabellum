@@ -55,7 +55,7 @@ private struct GuardStatusCard: View {
                 )
                 Divider()
                 InfoRow(label: String(localized: "Détections (7 jours)"), value: PBFormat.count(status.detections7d))
-                InfoRow(label: String(localized: "Fichiers leurres"), value: status.canaries.isEmpty ? "aucun" : String(localized: "\(status.canaries.count) en place"))
+                InfoRow(label: String(localized: "Fichiers leurres"), value: status.canaries.isEmpty ? String(localized: "aucun") : String(localized: "\(status.canaries.count) en place"))
                 if !status.canaries.isEmpty {
                     DisclosureGroup("Voir les leurres") {
                         VStack(alignment: .leading, spacing: 2) {

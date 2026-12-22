@@ -547,16 +547,16 @@ private struct LanDeviceSheet: View {
         case 25: return "SMTP"
         case 53: return "DNS"
         case 80: return "HTTP"
-        case 139, 445: return "Partage de fichiers (SMB)"
+        case 139, 445: return String(localized: "Partage de fichiers (SMB)")
         case 443: return "HTTPS"
-        case 515, 631, 9100: return "Impression"
+        case 515, 631, 9100: return String(localized: "Impression")
         case 548: return "AFP"
         case 554: return String(localized: "Flux vidéo (RTSP)")
         case 3389: return String(localized: "Bureau à distance")
         case 5000: return "UPnP / NAS"
         case 5900: return String(localized: "Partage d'écran (VNC)")
-        case 8008, 8080: return "HTTP alternatif"
-        case 8443: return "HTTPS alternatif"
+        case 8008, 8080: return String(localized: "HTTP alternatif")
+        case 8443: return String(localized: "HTTPS alternatif")
         default: return ""
         }
     }

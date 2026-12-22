@@ -148,7 +148,7 @@ struct CleaningView: View {
             ForEach(shown) { category in
                 HStack(spacing: 6) {
                     Circle().fill(CleaningPalette.color(category.category)).frame(width: 8, height: 8)
-                    Text(category.title).font(.caption)
+                    Text(category.displayTitle).font(.caption)
                     Text(PBFormat.bytes(category.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
@@ -165,7 +165,7 @@ struct CleaningView: View {
         if permanent.isEmpty {
             parts.append(String(localized: "Les éléments cochés vont à la corbeille."))
         } else {
-            parts.append(String(localized: "Suppression définitive pour : \(permanent.map(\.title).joined(separator: ", ")). Le reste va à la corbeille."))
+            parts.append(String(localized: "Suppression définitive pour : \(permanent.map(\.displayTitle).joined(separator: ", ")). Le reste va à la corbeille."))
         }
         if let trash = store.categories.first(where: { $0.category == .trash }), store.selectedSize(trash) > 0 {
             parts.append(String(localized: "La corbeille actuelle sera vidée définitivement."))
@@ -298,11 +298,11 @@ private struct CleaningCategoryCard: View {
                 RoundedRectangle(cornerRadius: 3).fill(CleaningPalette.color(category.category)).frame(width: 4, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(category.title).font(.headline)
+                        Text(category.displayTitle).font(.headline)
                         let safety = CleaningPalette.safety(category.safety)
                         Pill(text: safety.0, color: safety.1)
                     }
-                    Text(category.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(category.displayDescription).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {

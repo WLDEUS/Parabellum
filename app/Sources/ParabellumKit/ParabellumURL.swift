@@ -57,13 +57,13 @@ public enum ParabellumURL {
     /// Strict parser: unknown actions, unexpected parameters, relative or odd paths are rejected.
     public static func parse(_ url: URL) -> Result<ParabellumURLAction, ParabellumURLError> {
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return .failure(ParabellumURLError("Lien illisible."))
+            return .failure(ParabellumURLError(String(localized: "Lien illisible.")))
         }
         guard c.scheme?.lowercased() == scheme else {
             return .failure(ParabellumURLError(String(localized: "Ce lien n'est pas un lien parabellum://.")))
         }
         if c.user != nil || c.password != nil || c.port != nil {
-            return .failure(ParabellumURLError("Lien parabellum:// invalide."))
+            return .failure(ParabellumURLError(String(localized: "Lien parabellum:// invalide.")))
         }
         // `parabellum://scan/downloads` (host + path) and `parabellum:scan/downloads` (path only).
         var segments: [String] = []
@@ -230,7 +230,7 @@ public enum ParabellumURL {
         (String(localized: "Déconnecter le VPN"), "parabellum://vpn/disconnect"),
         (String(localized: "Activer le mode Voyage"), "parabellum://travel/on"),
         (String(localized: "Désactiver le mode Voyage"), "parabellum://travel/off"),
-        ("Pause de 15 minutes", "parabellum://pause?minutes=15"),
+        (String(localized: "Pause de 15 minutes"), "parabellum://pause?minutes=15"),
         (String(localized: "Reprendre la protection"), "parabellum://resume"),
         (String(localized: "Pause du blocage DNS (10 min)"), "parabellum://dns/pause?minutes=10"),
         (String(localized: "Tout mettre à jour"), "parabellum://update"),
@@ -293,7 +293,7 @@ extension ParabellumURLAction {
 
     static func duration(_ minutes: Int) -> String {
         if minutes < 60 { return "\(minutes) min" }
-        if minutes % (24 * 60) == 0 { return "\(minutes / (24 * 60)) j" }
+        if minutes % (24 * 60) == 0 { return String(localized: "\(minutes / (24 * 60)) j") }
         if minutes % 60 == 0 { return "\(minutes / 60) h" }
         return "\(minutes / 60) h \(minutes % 60) min"
     }

@@ -153,7 +153,7 @@ final class CleaningStore: ObservableObject {
         progress = 0
         var summary = CleaningSummary()
         for (index, entry) in plans.enumerated() {
-            progressLabel = entry.0.title
+            progressLabel = entry.0.displayTitle
             do {
                 let r = try await ParabellumCLI.cleanApply(entry.1)
                 summary.freedBytes += r.freedBytes
@@ -169,7 +169,7 @@ final class CleaningStore: ObservableObject {
                 }
             } catch {
                 summary.failed += entry.1.items.count
-                summary.messages.append(String(localized: "\(entry.0.title) : \(error.localizedDescription)"))
+                summary.messages.append(String(localized: "\(entry.0.displayTitle) : \(error.localizedDescription)"))
             }
             progress = Double(index + 1) / Double(plans.count)
         }

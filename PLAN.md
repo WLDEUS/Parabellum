@@ -41,7 +41,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
-- [ ] **T33 · Textes français restants dans l'interface anglaise**
+- [x] **T33 · Textes français restants dans l'interface anglaise**
   - Goal: Tout texte écrit dans l'app (hors messages du daemon) est traduit en anglais, y compris les mots isolés passés comme `String` que le contrôle de langue ne repère pas.
   - Files: `app/Sources/Parabellum/`, `app/Sources/ParabellumKit/`, `app/Localization/en.lproj/Localizable.strings`
   - Done test: `! grep -rnE '(\? |: |, |\(|return )"(Actif|Inactif|Actif \(automatique\)|Aucune|Jamais|Secteur|utilisateur|Alertes ouvertes|Persistance|Demandes|Abouties|Action requise|analyses|alertes|Tests de fuite|Ouvrir Freebox OS|Choisir…|Voir|Connexion…|Service injoignable|Chargement…|1 alerte ouverte|Base de menaces absente)"' app/Sources --include='*.swift' | grep -vE 'localized: |Text\("|Label\("|Button\("|ProgressView\("|navigationTitle\("|\.value\("' | grep .`

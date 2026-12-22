@@ -95,7 +95,7 @@ final class ReportStore: ObservableObject {
         switch (period, offset) {
         case (.week, 0): return String(localized: "Cette semaine")
         case (.week, 1): return String(localized: "Semaine dernière")
-        case (.week, _): return "Il y a \(offset) semaines"
+        case (.week, _): return String(localized: "Il y a \(offset) semaines")
         case (.month, _):
             guard let date = Calendar.current.date(byAdding: .month, value: -offset, to: Date()) else { return "" }
             return Self.monthFormatter.string(from: date).capitalized(with: PBFormat.locale)
@@ -113,7 +113,7 @@ final class ReportStore: ObservableObject {
     func title(for report: ActivityReport) -> String {
         switch report.period {
         case .month:
-            return "Rapport de " + Self.monthFormatter.string(from: report.startDate)
+            return String(localized: "Rapport de \(Self.monthFormatter.string(from: report.startDate))")
         case .week:
             return String(localized: "Rapport de la semaine du \(PBFormat.day(report.startDate))")
         case .custom:

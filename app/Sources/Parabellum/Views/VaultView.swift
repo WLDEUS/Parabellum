@@ -113,7 +113,7 @@ struct VaultView: View {
                 symbol: status.mounted ? "doc.on.doc.fill" : "lock.fill"
             )
             StatTile(
-                value: store.autoLockMinutes == 0 ? "Jamais" : "\(store.autoLockMinutes) min",
+                value: store.autoLockMinutes == 0 ? String(localized: "Jamais") : "\(store.autoLockMinutes) min",
                 caption: String(localized: "Verrouillage après inactivité"),
                 symbol: "timer",
                 tint: .orange
@@ -320,7 +320,7 @@ private struct VaultDropZone: View {
     let subtitle: String
     let symbol: String
     var tint: Color = Brand.accent
-    var chooseTitle = "Choisir…"
+    var chooseTitle = String(localized: "Choisir…")
     let onURLs: ([URL]) -> Void
     @State private var targeted = false
 
@@ -364,7 +364,7 @@ private struct VaultDropZone: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "Choisir"
+        panel.prompt = String(localized: "Choisir")
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
         onURLs(panel.urls)
@@ -439,7 +439,7 @@ private struct ShredCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
                     VaultDropZone(
-                        title: model.isBusy("vault-shred") ? "Suppression…" : String(localized: "Supprimer définitivement"),
+                        title: model.isBusy("vault-shred") ? String(localized: "Suppression…") : String(localized: "Supprimer définitivement"),
                         subtitle: String(localized: "Contenu réécrit puis supprimé, sans passer par la Corbeille. Confirmation demandée."),
                         symbol: "flame",
                         tint: .red
@@ -488,8 +488,8 @@ private struct ShredReportRow: View {
             return error
         }
         var parts: [String] = []
-        if report.files > 0 { parts.append("\(report.files) fichier(s)") }
-        if report.dirs > 0 { parts.append("\(report.dirs) dossier(s)") }
+        if report.files > 0 { parts.append(String(localized: "\(report.files) fichier(s)")) }
+        if report.dirs > 0 { parts.append(String(localized: "\(report.dirs) dossier(s)")) }
         parts.append(PBFormat.bytes(report.bytes))
         switch report.zone {
         case .vault: parts.append(String(localized: "dans le coffre : suppression simple"))
@@ -665,7 +665,7 @@ private struct VaultSettingsCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("Verrouiller après", selection: $store.autoLockMinutes) {
                     ForEach(VaultStore.autoLockChoices, id: \.self) { minutes in
-                        Text(minutes == 0 ? "Jamais" : "\(minutes) min sans activité").tag(minutes)
+                        Text(minutes == 0 ? String(localized: "Jamais") : String(localized: "\(minutes) min sans activité")).tag(minutes)
                     }
                 }
                 .frame(maxWidth: 360)
@@ -1011,7 +1011,7 @@ struct VaultDashboardTile: View {
             model.section = .vault
         } label: {
             StatTile(
-                value: store.exists ? (store.isOpen ? "Ouvert" : String(localized: "Verrouillé")) : "Aucun",
+                value: store.exists ? (store.isOpen ? String(localized: "Ouvert") : String(localized: "Verrouillé")) : String(localized: "Aucun"),
                 caption: String(localized: "Coffre chiffré"),
                 symbol: store.isOpen ? "lock.open.fill" : "lock.fill",
                 tint: store.exists ? (store.isOpen ? .orange : .green) : .gray

@@ -163,7 +163,7 @@ final class NotificationManager {
                     options: action == .removePersistence || action == .killProcess ? [.destructive] : []
                 )
             }
-            buttons.append(UNNotificationAction(identifier: NotificationKeys.viewActionIdentifier, title: "Voir", options: [.foreground]))
+            buttons.append(UNNotificationAction(identifier: NotificationKeys.viewActionIdentifier, title: String(localized: "Voir"), options: [.foreground]))
             categories[identifier] = UNNotificationCategory(
                 identifier: identifier,
                 actions: buttons,
@@ -185,10 +185,10 @@ final class NotificationManager {
     private static func buttonTitle(for action: AlertAction) -> String {
         switch action {
         case .quarantine: return String(localized: "Mettre en quarantaine")
-        case .allow, .approvePersistence: return "Autoriser"
-        case .trustDevice: return "Faire confiance"
-        case .blockDevice: return "Bloquer"
-        case .removePersistence: return "Supprimer"
+        case .allow, .approvePersistence: return String(localized: "Autoriser")
+        case .trustDevice: return String(localized: "Faire confiance")
+        case .blockDevice: return String(localized: "Bloquer")
+        case .removePersistence: return String(localized: "Supprimer")
         case .killProcess: return String(localized: "Arrêter le processus")
         default: return action.label
         }
