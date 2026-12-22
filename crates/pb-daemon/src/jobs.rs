@@ -238,8 +238,15 @@ impl JobManager {
             .cloned()
     }
 
-    /// Running job first, then queued ones, then those whose row is still being written.
+    /// Running job first, then queued ones.
     pub fn active(&self) -> Vec<Arc<Job>> {
+        let g = self.lock();
+        g.running.iter().chain(g.queue.iter()).cloned().collect()
+    }
+
+    /// [`Self::active`], plus the jobs whose row is still being written (for the job list only: these may
+    /// be over, they must not count as work under way).
+    pub fn visible(&self) -> Vec<Arc<Job>> {
         let g = self.lock();
         let mut out: Vec<Arc<Job>> = g.running.iter().chain(g.queue.iter()).cloned().collect();
         for j in &g.settling {
@@ -261,11 +268,7 @@ impl JobManager {
 
     /// Is a job with this origin queued or running?
     pub fn has_active(&self, origin: ScanOrigin) -> bool {
-        let g = self.lock();
-        g.running
-            .iter()
-            .chain(g.queue.iter())
-            .any(|j| j.origin() == origin)
+        self.active().iter().any(|j| j.origin() == origin)
     }
 
     pub fn cancel(&self, id: &str) -> CancelOutcome {
@@ -719,9 +722,9 @@ mod tests {
         };
         let cancelled = (JobState::Cancelled, JobState::Cancelled);
         assert_eq!(reported(&ctx, &id).await, cancelled);
-        assert!(!ctx.jobs.has_active(ScanOrigin::Iphone), "slot is free");
+        assert!(ctx.jobs.active().is_empty(), "no longer work under way");
         finalize_dequeued(&ctx, job).await;
-        assert!(ctx.jobs.get(&id).is_none() && ctx.jobs.active().is_empty());
+        assert!(ctx.jobs.get(&id).is_none() && ctx.jobs.visible().is_empty());
         assert_eq!(reported(&ctx, &id).await, cancelled);
     }
 
@@ -743,7 +746,7 @@ mod tests {
         assert_eq!(reported(&ctx, &job.id).await, finished);
         store_first(&ctx, &job, first).await;
         drop(settling);
-        assert!(ctx.jobs.active().is_empty());
+        assert!(ctx.jobs.visible().is_empty());
         assert_eq!(reported(&ctx, &job.id).await, finished);
         let row = ctx.store.get_job_summary(&job.id).unwrap().unwrap();
         assert_eq!(row.threats, 2);

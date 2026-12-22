@@ -765,6 +765,17 @@ fn run_job(
                 findings: vec![],
             }
         }
+        // Nothing was stored (full disk): what the service announced is all there is.
+        Err(ClientError::Daemon(e)) if e.code == ErrorCode::NotFound => {
+            writeln!(
+                io.err,
+                "parabellum : le service n'a pas pu enregistrer le détail de cette analyse"
+            )?;
+            ScanJobDetail {
+                summary,
+                findings: vec![],
+            }
+        }
         Err(e) => return Err(e.into()),
     };
     emit(cli, io, &d, format::job)?;
@@ -1052,6 +1063,10 @@ mod tests {
                         let list: Vec<_> = listed.map(|state| job(state, 0)).into_iter().collect();
                         ResponseEnvelope::ok(env.id, &list)
                     }
+                    _ if listed.is_none() => ResponseEnvelope::err(
+                        env.id,
+                        IpcError::new(ErrorCode::NotFound, "analyse j1 introuvable"),
+                    ),
                     _ => ResponseEnvelope::ok(
                         env.id,
                         &ScanJobDetail {

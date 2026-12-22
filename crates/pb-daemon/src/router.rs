@@ -238,13 +238,13 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::ListJobs { limit } => {
             let limit = limit.clamp(1, 1_000);
             let mut list = ctx.store.run(move |s| s.list_jobs(limit)).await?;
-            let active = ctx.jobs.active();
+            let visible = ctx.jobs.visible();
             for s in list.iter_mut().filter(|s| unfinished(s)) {
-                if !active.iter().any(|j| j.id == s.job_id) {
+                if !visible.iter().any(|j| j.id == s.job_id) {
                     *s = settle_orphan(ctx, s.clone()).await?;
                 }
             }
-            for j in active {
+            for j in visible {
                 let live = j.summary();
                 match list.iter_mut().find(|s| s.job_id == live.job_id) {
                     Some(s) => *s = live,
