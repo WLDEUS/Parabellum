@@ -6,13 +6,17 @@
 //!
 //! - started on the first scan that wants ClamAV ([`lease`]), as `nobody`, under its own Seatbelt
 //!   profile (`sandbox-exec`, see `scanworker::sandbox::clamd_profile`) when `scan.isolation =
-//!   "sandbox"`; files are *streamed* to it (`INSTREAM`), so it never opens a user file;
+//!   "sandbox"`; files reach it as open read-only descriptors, or streamed (see `pb_engine::clamd`), so
+//!   it never opens a user file by path;
 //! - stopped after `scan.clamd_idle_minutes` without a lease, at daemon shutdown, and before the local
 //!   model (Ollama) starts ([`release_for_ollama`]) so the two never sit in RAM together;
 //! - a failure to start is retried after [`RETRY_AFTER`]; meanwhile scans fall back to `clamscan`.
 //!
 //! Its folder (socket, config, merged database links) is outside the daemon's root-only tree so that
 //! the unprivileged scan worker can reach the socket: `/private/var/run/parabellum-clamd` (macOS).
+//! Only clamd, root and the scan worker's user can: the socket's folder is `0700`, with an ACL entry for
+//! that user ([`ClamdManager::open_socket_dir`]). The check is on the folder, whose own entry only root
+//! can replace, never on the socket: clamd owns what is inside and could swap it for a link.
 
 use pb_core::config::Config;
 use pb_core::paths::Paths;
@@ -56,6 +60,11 @@ pub struct ClamdStatus {
     pub last_used: Option<i64>,
     /// Running under its Seatbelt profile.
     pub sandboxed: bool,
+    /// The clamd binary, or a folder on the way to it, can be changed without being root (Homebrew's
+    /// `/opt/homebrew` belongs to the user): a program of that user could replace ClamAV by something
+    /// that finds nothing.
+    #[serde(default)]
+    pub binary_replaceable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -63,6 +72,37 @@ pub struct ClamdStatus {
 struct Running {
     child: Child,
     sandboxed: bool,
+    /// `MaxFileSize` it was started with (MB).
+    max_file_mb: u64,
+}
+
+/// Why clamd did not start.
+enum StartError {
+    /// clamd itself failed: its Seatbelt profile may be the cause, worth one try without it.
+    Clamd(String),
+    /// Something around it (account, folder, ACL, database): the sandbox has nothing to do with it.
+    Setup(String),
+}
+
+impl From<String> for StartError {
+    fn from(e: String) -> Self {
+        Self::Setup(e)
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(e: &str) -> Self {
+        Self::Setup(e.into())
+    }
+}
+
+/// Outcome of [`ClamdManager::join_running`].
+enum Join {
+    Leased(PathBuf),
+    /// No clamd this scan can use: start one.
+    Start,
+    /// clamd cannot serve this scan now.
+    Clamscan,
 }
 
 #[derive(Default)]
@@ -82,6 +122,8 @@ pub struct ClamdManager {
     inner: Mutex<Inner>,
     /// Serialises starts without blocking [`status`] while one runs.
     start: Mutex<()>,
+    /// Users the socket folder is currently open to (empty: not set yet).
+    granted: Mutex<Vec<String>>,
     status: Mutex<ClamdStatus>,
 }
 
@@ -103,6 +145,7 @@ pub fn init(paths: &Paths, root: bool) {
             ..Default::default()
         }),
         start: Mutex::new(()),
+        granted: Mutex::new(Vec::new()),
         status: Mutex::new(ClamdStatus {
             state: "stopped".into(),
             ..Default::default()
@@ -138,9 +181,11 @@ pub fn status(cfg: &Config) -> ClamdStatus {
     match MANAGER.get() {
         Some(m) => {
             let mut s = m.status.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if s.state == "stopped" && find_binary().is_none() {
+            let bin = find_binary();
+            if s.state == "stopped" && bin.is_none() {
                 s.state = "absent".into();
             }
+            s.binary_replaceable = bin.is_some_and(|b| replaceable_without_root(&b));
             s
         }
         None => ClamdStatus {
@@ -163,12 +208,7 @@ pub fn release_for_ollama() -> bool {
     let Some(m) = MANAGER.get() else {
         return true;
     };
-    let busy = m.inner.lock().unwrap_or_else(|e| e.into_inner()).leases > 0;
-    if busy {
-        return false;
-    }
-    m.stop("libère la mémoire pour le modèle local");
-    true
+    m.unload_unless(|g| g.leases > 0, "libère la mémoire pour le modèle local")
 }
 
 /// Keeps clamd loaded while held; [`Lease::socket`] is `None` when ClamAV is not wanted for this scan,
@@ -218,6 +258,133 @@ fn find_binary() -> Option<PathBuf> {
     CANDIDATES.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
+/// Can someone other than root change what running `path` executes? Looks at every folder and link on
+/// the way, and at the file: each must belong to root and be writable by root only. Unreadable or
+/// looping: `true`, nothing proves it is safe. `false` does not cover macOS ACLs, nor the libraries the
+/// binary loads.
+pub fn replaceable_without_root(path: &Path) -> bool {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Component;
+
+    fn names(p: &Path) -> Vec<OsString> {
+        p.components()
+            .filter_map(|c| match c {
+                Component::Normal(n) => Some(n.to_owned()),
+                Component::ParentDir => Some("..".into()),
+                _ => None,
+            })
+            .collect()
+    }
+    if !path.is_absolute() {
+        return true;
+    }
+    let mut at = PathBuf::from("/");
+    let mut todo: VecDeque<OsString> = names(path).into();
+    let mut links = 0;
+    loop {
+        let Ok(m) = std::fs::symlink_metadata(&at) else {
+            return true;
+        };
+        // The mode of a link means nothing; its owner, and its folder (already checked), do.
+        if m.uid() != 0 || (!m.is_symlink() && m.mode() & 0o022 != 0) {
+            return true;
+        }
+        if m.is_symlink() {
+            links += 1;
+            let Ok(target) = std::fs::read_link(&at) else {
+                return true;
+            };
+            if links > 32 {
+                return true;
+            }
+            at = if target.is_absolute() {
+                PathBuf::from("/")
+            } else {
+                at.parent().unwrap_or(Path::new("/")).to_path_buf()
+            };
+            for n in names(&target).into_iter().rev() {
+                todo.push_front(n);
+            }
+        }
+        match todo.pop_front() {
+            None => return false,
+            Some(n) if n == ".." => {
+                at.pop();
+            }
+            Some(n) => at.push(n),
+        }
+    }
+}
+
+/// Account name of `uid`.
+fn user_name(uid: u32) -> Option<String> {
+    // SAFETY: a zeroed passwd is a valid out-value (plain integers and pointers).
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: valid pointers for the duration of the call.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result) };
+    if rc != 0 || result.is_null() || pwd.pw_name.is_null() {
+        return None;
+    }
+    // SAFETY: on success pw_name points at a NUL-terminated string inside `buf`.
+    let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
+    name.to_str().ok().map(str::to_owned)
+}
+
+/// Users the scan worker runs as, now or at its next start (see `scanworker::client::worker_ids`). root
+/// and `nobody`, who owns the folder, need no entry.
+fn worker_users() -> Result<Vec<String>, String> {
+    let current = pb_monitor::console_user().map(|u| u.uid);
+    let running = crate::scanworker::client::isolation_status().worker_uid;
+    let nobody = nobody_ids().map(|(u, _)| u);
+    let mut v = Vec::new();
+    for uid in [current, running].into_iter().flatten() {
+        if uid != 0 && Some(uid) != nobody {
+            v.push(user_name(uid).ok_or_else(|| format!("compte {uid} introuvable"))?);
+        }
+    }
+    v.sort();
+    v.dedup();
+    Ok(v)
+}
+
+/// ACL entry of [`grant_search`]; `None` for a name `chmod` could read as something else.
+fn acl_entry(user: &str) -> Option<String> {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '@' | '+' | '\\');
+    (!user.is_empty() && user.chars().all(plain)).then(|| format!("user:{user} allow search"))
+}
+
+/// Lets `users`, and nobody else beyond its mode, go through `dir` (macOS ACL, replaces the previous
+/// one).
+fn grant_search(dir: &Path, users: &[String]) -> Result<(), String> {
+    let run = |args: &[&str]| -> Result<(), String> {
+        let out = Command::new("/bin/chmod")
+            .args(args)
+            .arg(dir)
+            .env_clear()
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("chmod : {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "chmod {} : {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    };
+    run(&["-N"])?;
+    for u in users {
+        let entry = acl_entry(u).ok_or_else(|| format!("nom d'utilisateur inattendu : {u:?}"))?;
+        run(&["+a", &entry])?;
+    }
+    Ok(())
+}
+
 /// uid/gid of `nobody` (root only).
 pub(crate) fn nobody_ids() -> Option<(u32, u32)> {
     // SAFETY: geteuid has no preconditions.
@@ -256,9 +423,17 @@ pub(crate) fn clamd_ids(
     }
 }
 
-/// `clamd.conf` for the merged database folder.
+/// clamd's `MaxFileSize` / `StreamMaxLength` (MB).
+fn max_file_mb(cfg: &Config) -> u64 {
+    cfg.scan
+        .max_file_size_mb
+        .clamp(1, pb_engine::clamd::MAX_FILE_MB)
+}
+
+/// `clamd.conf` for the merged database folder. The socket's own mode stays open: access is decided by
+/// its folder (module documentation).
 pub fn render_config(dir: &Path, cfg: &Config) -> String {
-    let mb = cfg.scan.max_file_size_mb.clamp(1, 4000);
+    let mb = max_file_mb(cfg);
     let scan_mb = cfg.scan.archive_max_total_mb.clamp(mb, 4000);
     format!(
         "# Generated by Parabellum, rewritten at every start.\n\
@@ -387,37 +562,94 @@ impl ClamdManager {
         });
     }
 
+    /// Opens the socket's folder to the scan worker's user and to nobody else. `start`: apply the ACL
+    /// even if the users have not changed.
+    ///
+    /// Without root everything runs as one user, the folder's `0700` is enough. On error the folder
+    /// stays closed and clamd must not be used: the worker could not reach it (`clamscan` instead).
+    fn open_socket_dir(&self, start: bool) -> Result<(), String> {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 || !cfg!(target_os = "macos") {
+            return Ok(());
+        }
+        let mut granted = self.granted.lock().unwrap_or_else(|e| e.into_inner());
+        let r = worker_users().and_then(|users| {
+            if start || *granted != users {
+                grant_search(&self.dir.join("sock"), &users)?;
+                *granted = users;
+            }
+            Ok(())
+        });
+        r.map_err(|e| {
+            granted.clear();
+            format!("accès au socket de clamd : {e}")
+        })
+    }
+
+    /// Takes a lease on the running clamd, if there is one this scan can use. `replace` (with the
+    /// `start` lock held): an idle clamd whose size limit is too low is stopped.
+    fn join_running(&self, cfg: &Config, replace: bool) -> Join {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let alive = g
+            .running
+            .as_mut()
+            .and_then(|r| matches!(r.child.try_wait(), Ok(None)).then_some(r.max_file_mb));
+        let Some(limit) = alive else {
+            g.running = None;
+            return Join::Start;
+        };
+        if limit < max_file_mb(cfg) {
+            // It would skip the files between the two limits and call them clean.
+            if g.leases > 0 {
+                return Join::Clamscan;
+            }
+            // Taken under the same lock as the lease count: nobody can join it any more.
+            let old = if replace { g.running.take() } else { None };
+            drop(g);
+            if let Some(old) = old {
+                self.end(old, "limite de taille relevée");
+            }
+            return Join::Start;
+        }
+        g.leases += 1;
+        drop(g);
+        if let Err(e) = self.open_socket_dir(false) {
+            tracing::error!(error = %e, "clamd not used for this scan: clamscan instead");
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.leases = g.leases.saturating_sub(1);
+            drop(g);
+            self.set_status(|s| s.message = Some(e));
+            return Join::Clamscan;
+        }
+        self.refresh_status();
+        Join::Leased(self.socket())
+    }
+
     fn acquire(&self, cfg: &Config) -> Option<PathBuf> {
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.idle = Duration::from_secs(u64::from(cfg.scan.clamd_idle_minutes.max(1)) * 60);
-            if g.running
-                .as_mut()
-                .is_some_and(|r| matches!(r.child.try_wait(), Ok(None)))
-            {
-                g.leases += 1;
-                drop(g);
-                self.refresh_status();
-                return Some(self.socket());
-            }
-            g.running = None;
+        }
+        match self.join_running(cfg, false) {
+            Join::Leased(s) => return Some(s),
+            Join::Clamscan => return None,
+            Join::Start => {}
+        }
+        {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.last_failure.is_some_and(|t| t.elapsed() < RETRY_AFTER) {
                 return None;
             }
         }
         let _one = self.start.lock().unwrap_or_else(|e| e.into_inner());
         // Another caller may have started it while we waited.
+        match self.join_running(cfg, true) {
+            Join::Leased(s) => return Some(s),
+            Join::Clamscan => return None,
+            Join::Start => {}
+        }
         {
-            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if g.running
-                .as_mut()
-                .is_some_and(|r| matches!(r.child.try_wait(), Ok(None)))
-            {
-                g.leases += 1;
-                drop(g);
-                self.refresh_status();
-                return Some(self.socket());
-            }
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if g.last_failure.is_some_and(|t| t.elapsed() < RETRY_AFTER) {
                 return None;
             }
@@ -426,10 +658,13 @@ impl ClamdManager {
             && cfg!(target_os = "macos")
             && Path::new("/usr/bin/sandbox-exec").is_file();
         let mut attempt = self.start_process(cfg, sandbox_wanted);
-        if attempt.is_err() && sandbox_wanted {
-            tracing::warn!(error = ?attempt.as_ref().err(), "clamd did not start in its sandbox: retrying without it");
+        if let (Err(StartError::Clamd(e)), true) = (&attempt, sandbox_wanted) {
+            tracing::warn!(error = %e, "clamd did not start in its sandbox: retrying without it");
             attempt = self.start_process(cfg, false);
         }
+        let attempt = attempt.map_err(|e| match e {
+            StartError::Clamd(e) | StartError::Setup(e) => e,
+        });
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match attempt {
             Ok(r) => {
@@ -467,7 +702,7 @@ impl ClamdManager {
         }
     }
 
-    fn start_process(&self, cfg: &Config, sandbox: bool) -> Result<Running, String> {
+    fn start_process(&self, cfg: &Config, sandbox: bool) -> Result<Running, StartError> {
         let bin = find_binary().ok_or("clamd n'est pas installé (brew install clamav)")?;
         // AN-1 : en root, clamd tourne toujours en nobody ; sans ce compte, refus de démarrer.
         // SAFETY: geteuid has no preconditions.
@@ -479,8 +714,9 @@ impl ClamdManager {
         // The folder and db/ stay root's; clamd (nobody) only owns its socket folder and tmp/.
         let root_ids = ids.map(|_| (0, 0));
         ensure_dir(&self.dir, 0o755, root_ids).map_err(|e| format!("dossier clamd : {e}"))?;
-        ensure_dir(&self.dir.join("sock"), 0o755, ids)
+        ensure_dir(&self.dir.join("sock"), 0o700, ids)
             .map_err(|e| format!("dossier clamd : {e}"))?;
+        self.open_socket_dir(true)?;
         ensure_dir(&self.dir.join("tmp"), 0o700, ids)
             .map_err(|e| format!("dossier clamd : {e}"))?;
         let db = self.dir.join("db");
@@ -521,7 +757,7 @@ impl ClamdManager {
         }
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("lancement de clamd : {e}"))?;
+            .map_err(|e| StartError::Clamd(format!("lancement de clamd : {e}")))?;
         for out in [
             child
                 .stdout
@@ -553,18 +789,29 @@ impl ClamdManager {
         let started = Instant::now();
         loop {
             if let Ok(Some(st)) = child.try_wait() {
-                return Err(format!("clamd s'est arrêté au démarrage ({st})"));
+                return Err(StartError::Clamd(format!(
+                    "clamd s'est arrêté au démarrage ({st})"
+                )));
             }
             if pb_engine::clamd::ping(&self.socket()) {
+                // Someone may have logged in while the database was loading.
+                if let Err(e) = self.open_socket_dir(false) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(StartError::Setup(e));
+                }
                 return Ok(Running {
                     child,
                     sandboxed: sandbox,
+                    max_file_mb: max_file_mb(cfg),
                 });
             }
             if started.elapsed() > START_TIMEOUT {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("clamd n'a pas chargé sa base à temps".into());
+                return Err(StartError::Clamd(
+                    "clamd n'a pas chargé sa base à temps".into(),
+                ));
             }
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -575,24 +822,13 @@ impl ClamdManager {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.running.take()
         };
-        if let Some(mut r) = r {
-            tracing::info!(reason = why, "clamd unloaded");
-            // SAFETY: plain signal to our own child.
-            unsafe {
-                libc::kill(r.child.id() as i32, libc::SIGTERM);
-            }
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                if matches!(r.child.try_wait(), Ok(Some(_))) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            let _ = r.child.kill();
-            let _ = r.child.wait();
-            let _ = std::fs::remove_file(self.pidfile());
-            let _ = std::fs::remove_file(self.socket());
+        if let Some(r) = r {
+            self.end(r, why);
         }
+        self.set_stopped();
+    }
+
+    fn set_stopped(&self) {
         self.set_status(|s| {
             if s.state == "running" || s.state == "starting" {
                 s.state = "stopped".into();
@@ -600,8 +836,48 @@ impl ClamdManager {
         });
     }
 
+    /// Ends a clamd already taken out of `inner`.
+    fn end(&self, mut r: Running, why: &str) {
+        tracing::info!(reason = why, "clamd unloaded");
+        // SAFETY: plain signal to our own child.
+        unsafe {
+            libc::kill(r.child.id() as i32, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if matches!(r.child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = r.child.kill();
+        let _ = r.child.wait();
+        let _ = std::fs::remove_file(self.pidfile());
+        let _ = std::fs::remove_file(self.socket());
+    }
+
+    /// Unloads clamd unless `busy` says so, or a start is under way. `false`: it was kept.
+    fn unload_unless(&self, busy: impl FnOnce(&Inner) -> bool, why: &str) -> bool {
+        // Not while another thread starts one: ending the old one removes the socket and the pidfile.
+        let Ok(_one) = self.start.try_lock() else {
+            return false;
+        };
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if busy(&g) {
+            return false;
+        }
+        // Taken under the same lock as the check: nobody can lease it any more.
+        let old = g.running.take();
+        drop(g);
+        if let Some(old) = old {
+            self.end(old, why);
+        }
+        self.set_stopped();
+        true
+    }
+
     fn reap_idle(&self) {
-        let idle = {
+        {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(r) = g.running.as_mut() else {
                 return;
@@ -613,11 +889,11 @@ impl ClamdManager {
                 self.set_status(|s| s.state = "stopped".into());
                 return;
             }
-            g.leases == 0 && g.last_used.is_none_or(|t| t.elapsed() >= g.idle)
-        };
-        if idle {
-            self.stop("inactif");
         }
+        self.unload_unless(
+            |g| g.leases > 0 || g.last_used.is_some_and(|t| t.elapsed() < g.idle),
+            "inactif",
+        );
     }
 
     /// A clamd recorded in our pidfile by a daemon that was killed.
@@ -677,7 +953,130 @@ mod tests {
         assert!(c.contains("StreamMaxLength 200M\n"));
         assert!(c.contains("DatabaseDirectory /private/var/run/parabellum-clamd/db\n"));
         cfg.scan.max_file_size_mb = 100_000;
-        assert!(render_config(Path::new("/x"), &cfg).contains("StreamMaxLength 4000M\n"));
+        assert!(render_config(Path::new("/x"), &cfg).contains("StreamMaxLength 2047M\n"));
+    }
+
+    #[test]
+    fn replaceable_binaries() {
+        // Every folder down to the shell belongs to root on macOS and on the CI's Linux.
+        assert!(!replaceable_without_root(Path::new("/bin/sh")));
+        assert!(replaceable_without_root(Path::new("/nonexistent/clamd")));
+        assert!(replaceable_without_root(Path::new("bin/sh")));
+        // Under a world-writable folder (`/tmp`), whoever owns the file.
+        let t = tempfile::tempdir().unwrap();
+        let bin = t.path().join("clamd");
+        std::fs::write(&bin, b"x").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(replaceable_without_root(&bin));
+        // A link anyone can redirect, even to a safe binary.
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink("/bin/sh", &link).unwrap();
+        assert!(replaceable_without_root(&link));
+        let looped = t.path().join("loop");
+        std::os::unix::fs::symlink(&looped, &looped).unwrap();
+        assert!(replaceable_without_root(&looped));
+    }
+
+    #[test]
+    fn acl_entries() {
+        assert_eq!(acl_entry("deus").as_deref(), Some("user:deus allow search"));
+        assert!(acl_entry("").is_none());
+        assert!(acl_entry("a allow write,delete").is_none());
+        assert!(acl_entry("a:b").is_none());
+        assert!(acl_entry("a\nb").is_none());
+    }
+
+    /// The ACL alone opens the folder: its mode refuses everyone here, the owner included.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn socket_folder_acl() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root passes everywhere
+        }
+        // SAFETY: getuid has no preconditions.
+        let me = user_name(unsafe { libc::getuid() }).unwrap();
+        // Short: a socket path is limited to 104 bytes.
+        let t = tempfile::Builder::new()
+            .prefix("pbc")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let sock = t.path().join("clamd.sock");
+        let _l = UnixListener::bind(&sock).unwrap();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(UnixStream::connect(&sock).is_err());
+        grant_search(t.path(), std::slice::from_ref(&me)).unwrap();
+        assert!(UnixStream::connect(&sock).is_ok());
+        // Replaced, not added to.
+        grant_search(t.path(), &[]).unwrap();
+        assert!(UnixStream::connect(&sock).is_err());
+        assert!(grant_search(t.path(), &["no such user".into()]).is_err());
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// The whole path with the real clamd, when it is installed: closed folder, EICAR found, restart
+    /// when the size limit goes up, `clamscan` instead when a scan still uses the old one.
+    #[test]
+    fn real_clamd() {
+        if find_binary().is_none() {
+            eprintln!("clamd is not installed: nothing checked");
+            return;
+        }
+        const EICAR: &[u8] =
+            b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
+        let t = tempfile::Builder::new()
+            .prefix("pbc")
+            .tempdir_in("/tmp")
+            .unwrap();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let db = t.path().join("official");
+        std::fs::create_dir(&db).unwrap();
+        let hex: String = EICAR.iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(db.join("t.ndb"), format!("Test.Eicar:0:*:{hex}\n")).unwrap();
+        let m = ClamdManager {
+            dir: t.path().join("run"),
+            official_db: db,
+            bundle_db: t.path().join("none"),
+            inner: Mutex::default(),
+            start: Mutex::default(),
+            granted: Mutex::default(),
+            status: Mutex::default(),
+        };
+        let mut cfg = Config::default();
+        cfg.scan.max_file_size_mb = 10;
+        let sock = m.acquire(&cfg).expect("clamd starts");
+        let mode = std::fs::metadata(sock.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        // macOS as root is the only case with an ACL on top.
+        assert_eq!(mode & 0o777, 0o700);
+        let f = t.path().join("e.com");
+        std::fs::write(&f, EICAR).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let no = std::sync::atomic::AtomicBool::new(false);
+        let (v, _) = pb_engine::clamd::scan_file(&sock, &f, 10 << 20, &no).unwrap();
+        assert_eq!(
+            v,
+            pb_engine::clamd::ClamdVerdict::Found("Test.Eicar.UNOFFICIAL".into())
+        );
+        let pid = |m: &ClamdManager| m.inner.lock().unwrap().running.as_ref().unwrap().child.id();
+        let first = pid(&m);
+        cfg.scan.max_file_size_mb = 20;
+        assert!(m.acquire(&cfg).is_none());
+        m.inner.lock().unwrap().leases = 0;
+        assert!(m.acquire(&cfg).is_some());
+        assert_ne!(pid(&m), first);
+        // Idle and unused: unloaded; in use: kept.
+        m.inner.lock().unwrap().idle = Duration::ZERO;
+        m.reap_idle();
+        assert!(!m.unload_unless(|g| g.leases > 0, "test"));
+        assert!(m.inner.lock().unwrap().running.is_some());
+        m.inner.lock().unwrap().leases = 0;
+        m.reap_idle();
+        assert!(m.inner.lock().unwrap().running.is_none());
+        assert!(!sock.exists());
     }
 
     #[test]
