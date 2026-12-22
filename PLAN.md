@@ -153,7 +153,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T15 · osquery du bundle restreint (UPD-2)**
+- [x] **T15 · osquery du bundle restreint (UPD-2)**
   - Goal: Le pack osquery venu du bundle tourne en root avec `--disable_tables=curl,curl_certificate,carves` et `--disable_extensions`.
   - Files: `crates/pb-monitor/src/osquery.rs`, `crates/pb-daemon/src/scheduler.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-monitor --lib osquery::tests::bundle_pack_runs_without_network_tables -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
