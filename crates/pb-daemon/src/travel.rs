@@ -201,6 +201,25 @@ pub fn plan_restore(
     (target, kept)
 }
 
+/// What the system shows, read by the status task while travel mode is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Observed {
+    /// The DNS blocking proxy answers.
+    pub dns_running: bool,
+    pub firewall: Option<bool>,
+    pub stealth: Option<bool>,
+    pub block_all: Option<bool>,
+}
+
+/// Settings travel mode changed that are no longer as it set them. Unknown values are not differences.
+pub fn not_in_force(before: &Settings, applied: &Settings, now: &Settings) -> Vec<Field> {
+    before
+        .diff(applied)
+        .into_iter()
+        .filter(|f| now.get(*f) != applied.get(*f) && now.get(*f) != Value::Flag(None))
+        .collect()
+}
+
 /// What to do when the current network changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetAction {
@@ -287,6 +306,15 @@ pub struct Travel {
     snapshot: Mutex<Option<Snapshot>>,
     network: Mutex<Option<SeenNetwork>>,
     message: Mutex<Option<String>>,
+    observation: Mutex<Observation>,
+}
+
+/// Last [`Observed`] and when the firewall was read. `generation` changes with every enable / arm /
+/// disable: a reading started before one of them says nothing about the settings after it.
+#[derive(Default)]
+struct Observation {
+    generation: u64,
+    last: Option<(Observed, std::time::Instant)>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -310,7 +338,41 @@ impl Travel {
             snapshot: Mutex::new(snapshot),
             network: Mutex::new(None),
             message: Mutex::new(None),
+            observation: Mutex::default(),
         }
+    }
+
+    fn forget_observation(&self) {
+        let mut o = lock(&self.observation);
+        o.generation += 1;
+        o.last = None;
+    }
+
+    /// Record a reading started at `generation`; dropped when the settings changed since.
+    fn note_observed(&self, generation: u64, seen: Observed, at: std::time::Instant) {
+        let mut o = lock(&self.observation);
+        if o.generation == generation {
+            o.last = Some((seen, at));
+        }
+    }
+
+    /// [`Travel::status`] corrected with the settings in force now: what is no longer applied leaves
+    /// `changes` and becomes a warning. The snapshot (what disabling restores) is not touched.
+    pub fn status_now(&self, now: &Settings) -> TravelStatus {
+        let mut st = self.status();
+        // Being changed right now: `now` is neither the old state nor the new one.
+        if self.op.try_lock().is_err() {
+            return st;
+        }
+        let Some((before, applied)) = lock(&self.snapshot).as_ref().map(|s| (s.before, s.applied))
+        else {
+            return st;
+        };
+        for f in not_in_force(&before, &applied, now) {
+            st.changes.retain(|c| c.id != f.id());
+            st.warnings.push(format!("Plus en vigueur : {}", f.label()));
+        }
+        st
     }
 
     pub fn is_active(&self) -> bool {
@@ -456,6 +518,7 @@ impl Travel {
         }
         *lock(&self.snapshot) = Some(snap.clone());
         *lock(&self.message) = None;
+        self.forget_observation();
         if snap.applied.vpn_mode == VpnMode::Always && opts.vpn_usable {
             b.connect_vpn().await;
         }
@@ -515,6 +578,7 @@ impl Travel {
             tracing::warn!(error = %e, "travel snapshot not updated");
         }
         *lock(&self.snapshot) = Some(snap.clone());
+        self.forget_observation();
         tracing::info!(arm_dns, arm_ks, "travel mode: deferred protection armed");
         Ok(snap.pending_dns || snap.pending_kill_switch)
     }
@@ -537,6 +601,7 @@ impl Travel {
         self.save(None)
             .map_err(|e| format!("suppression de l'état du mode Voyage impossible : {e}"))?;
         *lock(&self.snapshot) = None;
+        self.forget_observation();
         let mut parts = Vec::new();
         if !kept.is_empty() {
             let names: Vec<&str> = kept.iter().map(|f| f.label()).collect();
@@ -786,7 +851,51 @@ fn internal(e: String) -> IpcError {
 
 /// `travel_status`.
 pub fn status(ctx: &Ctx) -> TravelStatus {
-    ctx.travel.status()
+    let cfg = ctx.config();
+    let seen = lock(&ctx.travel.observation).last.map(|(o, _)| o);
+    // Stealth and "block all" do nothing while the firewall itself is off.
+    let fw_off = seen.is_some_and(|o| o.firewall == Some(false));
+    let fw = |v: Option<bool>| if fw_off { Some(false) } else { v };
+    ctx.travel.status_now(&Settings {
+        vpn_mode: cfg.vpn.mode,
+        kill_switch: cfg.vpn.kill_switch,
+        dns: cfg.dns.enabled && ctx.dns_paused().is_none() && seen.is_none_or(|o| o.dns_running),
+        firewall: seen.and_then(|o| o.firewall),
+        stealth: fw(seen.and_then(|o| o.stealth)),
+        block_all: fw(seen.and_then(|o| o.block_all)),
+    })
+}
+
+/// The firewall is read again at most this often while travel mode is on.
+const FW_OBSERVE_EVERY: Duration = Duration::from_secs(60);
+
+/// Called by the status task: remember what [`status`] cannot read by itself (nothing when off).
+pub async fn observe(ctx: &Ctx, dns_running: bool) {
+    if !ctx.travel.is_active() {
+        return;
+    }
+    let (generation, last) = {
+        let o = lock(&ctx.travel.observation);
+        (o.generation, o.last)
+    };
+    let (seen, at) = match last {
+        Some((o, at)) if at.elapsed() < FW_OBSERVE_EVERY => (Observed { dns_running, ..o }, at),
+        _ => {
+            let (firewall, stealth, block_all) = tokio::join!(
+                fw_get(FwSetting::Global),
+                fw_get(FwSetting::Stealth),
+                fw_get(FwSetting::BlockAll)
+            );
+            let seen = Observed {
+                dns_running,
+                firewall,
+                stealth,
+                block_all,
+            };
+            (seen, std::time::Instant::now())
+        }
+    };
+    ctx.travel.note_observed(generation, seen, at);
 }
 
 /// `travel_enable` (and the alert action).
@@ -800,7 +909,7 @@ pub async fn enable(ctx: &Arc<Ctx>, automatic: bool) -> Result<TravelStatus, Ipc
         .await
         .map_err(internal);
     ctx.status_dirty.notify_one();
-    r
+    r.map(|_| status(ctx))
 }
 
 /// `travel_disable`.
@@ -808,7 +917,7 @@ pub async fn disable(ctx: &Arc<Ctx>) -> Result<TravelStatus, IpcError> {
     let b = DaemonBackend::new(ctx);
     let r = ctx.travel.disable(&b).await.map_err(internal);
     ctx.status_dirty.notify_one();
-    r
+    r.map(|_| status(ctx))
 }
 
 /// Called on every VPN status push: on a network change, suggest / enable / restore travel mode.
@@ -1252,6 +1361,53 @@ mod tests {
         // A manual enable arms everything at once.
         t.enable(&fake, false, net(), 20).await.unwrap();
         assert!(fake.get().kill_switch && fake.get().dns && !t.arm_pending());
+    }
+
+    #[tokio::test]
+    async fn status_drops_what_is_no_longer_in_force() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let fake = Fake::new(home(), true);
+        t.enable(&fake, false, net(), 1).await.unwrap();
+        assert_eq!(t.status_now(&fake.get()), t.status());
+        let saved = std::fs::read(d.path().join(STATE_FILE)).unwrap();
+        // DNS switched off, firewall unreadable, "block all" (never changed by travel mode) different.
+        let mut now = fake.get();
+        now.dns = false;
+        now.firewall = None;
+        now.block_all = Some(true);
+        let st = t.status_now(&now);
+        assert!(st.active);
+        assert!(!st.changes.iter().any(|c| c.id == "dns"));
+        assert_eq!(st.changes.len(), 4);
+        assert_eq!(st.warnings.len(), 1, "{:?}", st.warnings);
+        assert!(st.warnings[0].contains(Field::Dns.label()));
+        // Display only.
+        assert_eq!(std::fs::read(d.path().join(STATE_FILE)).unwrap(), saved);
+        // Half-way through a change: the snapshot as it is.
+        let _op = t.op.lock().await;
+        assert_eq!(t.status_now(&now), t.status());
+    }
+
+    #[tokio::test]
+    async fn observation_older_than_a_change_is_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let seen = Observed {
+            dns_running: false,
+            firewall: Some(false),
+            stealth: None,
+            block_all: None,
+        };
+        let started = lock(&t.observation).generation;
+        t.enable(&Fake::new(home(), true), false, None, 1)
+            .await
+            .unwrap();
+        t.note_observed(started, seen, std::time::Instant::now());
+        assert!(lock(&t.observation).last.is_none());
+        let current = lock(&t.observation).generation;
+        t.note_observed(current, seen, std::time::Instant::now());
+        assert_eq!(lock(&t.observation).last.unwrap().0, seen);
     }
 
     #[test]
