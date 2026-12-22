@@ -57,6 +57,8 @@ pub const KEY_ERROR: &str = "zbt:error";
 // Bundle files
 // ---------------------------------------------------------------------------------------------
 
+/// Bounded read of a regular file. The path may sit in a user-writable folder (iPhone backups): no
+/// symlink, and a FIFO is opened without waiting for a writer, then refused on the open descriptor.
 pub(crate) fn read_bounded(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
     let f = open_nofollow(path)?;
     let meta = f.metadata()?;
@@ -78,7 +80,7 @@ fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)
 }
 
