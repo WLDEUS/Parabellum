@@ -128,13 +128,18 @@ mod tests {
         assert!(!is_xprotect_rules(Path::new(XPROTECT_SIP), &meta));
     }
 
-    /// The real file, on macOS only: recognised, or this module protects nothing.
+    /// The real files, on macOS only: recognised, or this module protects nothing. The live copy exists since
+    /// macOS 15 and may be absent.
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_real_file_is_recognised() {
-        let p = Path::new(XPROTECT_SIP);
-        let f = crate::filetype::open_nonblocking(p).expect("XProtect.yara");
-        let m = f.metadata().unwrap();
-        assert!(is_xprotect_rules(p, &m), "{m:?}");
+    fn the_real_files_are_recognised() {
+        for (p, required) in [(XPROTECT_SIP, true), (XPROTECT_LIVE, false)] {
+            let f = match crate::filetype::open_nonblocking(Path::new(p)) {
+                Err(e) if !required && e.kind() == std::io::ErrorKind::NotFound => continue,
+                r => r.expect(p),
+            };
+            let m = f.metadata().unwrap();
+            assert!(is_xprotect_rules(Path::new(p), &m), "{p}: {m:?}");
+        }
     }
 }

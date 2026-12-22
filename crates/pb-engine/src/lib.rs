@@ -1540,7 +1540,8 @@ impl Engine {
                 a.done = true;
                 return a;
             }
-            a.cache_key = Some(key);
+            // Apple's rules: a verdict reached without our rules is never reused, in no cache.
+            a.cache_key = (!apple_rules).then_some(key);
         }
         let hash_only = size > ctx.opts.max_file_size;
         // Oversized files keep their first IN_MEMORY_LIMIT bytes too: padding a payload past
@@ -1581,7 +1582,6 @@ impl Engine {
             None
         };
         drop(file);
-        // Apple's rules: a verdict reached without our rules must never serve the same bytes elsewhere.
         if depth == 0 && !partial && !apple_rules && !self.is_allowlisted(&digest) {
             if let Some(store) = self.verdict_store() {
                 let key = self.persist_key(ctx, path, &digest, &data, tail.as_deref(), truncated);

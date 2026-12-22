@@ -1366,12 +1366,17 @@ fn apple_rules_file_is_not_flagged() {
     assert_eq!(scan(rules, true, &interpreted), Verdict::Malicious);
 }
 
-/// The real file of this Mac: clean where Apple put it, flagged once copied elsewhere (even right after,
+/// The real files of this Mac: clean where Apple put it, flagged once copied elsewhere (even right after,
 /// with the persistent verdicts), so the exception never leaves Apple's path.
 #[cfg(target_os = "macos")]
 #[test]
 fn real_xprotect_rules_are_clean_only_in_place() {
     let f = fixture();
+    // Apple's text changes with each release: use a rule that any version of the file matches.
+    install_bundle(&f.paths, &[], &[], |b| {
+        let rule = "rule Any_Rules_File { strings: $a = \"condition:\" condition: #a > 10 }";
+        std::fs::write(b.join("yara/any.yar"), rule).unwrap();
+    });
     let e = Engine::load(&f.paths, &Config::default()).unwrap();
     let store = Arc::new(MemVerdicts::default());
     e.set_verdict_store(store.clone());
@@ -1382,6 +1387,14 @@ fn real_xprotect_rules_are_clean_only_in_place() {
     assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
     assert!(r.error.is_none(), "{r:?}");
     assert!(store.0.lock().unwrap().is_empty());
+    assert!(!e.scan_file(real, &opts()).cached);
+    let live = Path::new(
+        "/private/var/protected/xprotect/XProtect.bundle/Contents/Resources/XProtect.yara",
+    );
+    if live.exists() {
+        let r = e.scan_file(live, &opts());
+        assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+    }
     let copy = f.data.join("Copy.bundle/XProtect.yara");
     std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
     std::fs::write(&copy, std::fs::read(real).unwrap()).unwrap();
