@@ -22,6 +22,17 @@ installée en root sur le Mac. Avant de committer :
   `python3 scripts/ui_registry.py --find <mot>` plutôt que de relire les sources. Après un changement dans
   `app/`, `make ui-registry` (la CI vérifie que le registre est à jour).
 
+## Vérifier son travail
+
+- Tout : `make lint` (fmt, clippy `-D warnings`, shellcheck) et `make test` (Rust, puis Swift sur macOS).
+- Un seul test Rust : `cargo test -p <crate> --lib <chemin::du::test> -- --exact`. Un filtre qui ne trouve
+  aucun test réussit quand même : vérifier « 1 passed » dans la sortie.
+- Un seul test Swift (macOS) : `cd app && swift test --filter <Classe.test>`.
+- Python : `python3 -m pytest -q pipeline/tests ml/tests`.
+- Sous Linux, le code macOS est remplacé par des stubs : un test vert n'y prouve rien sur le bac à sable,
+  l'app ou `eslogger`. Le dire dans le compte rendu.
+- Compte rendu : la commande lancée et sa ligne de résultat, pas seulement « les tests passent ».
+
 ## Orchestration
 
 La session principale planifie, délègue et relit ; elle n'implémente pas.
