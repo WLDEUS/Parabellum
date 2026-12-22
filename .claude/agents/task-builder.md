@@ -3,6 +3,7 @@ name: task-builder
 description: Implémente exactement une tâche de PLAN.md (objectif, fichiers, done test fournis par la session principale). À utiliser pour chaque tâche cochable de PLAN.md, jamais pour explorer ou planifier.
 tools: Read, Edit, Write, Glob, Grep, Bash
 model: sonnet
+effort: medium
 ---
 
 Tu implémentes **une seule** tâche de `PLAN.md`, celle que la session principale te donne (identifiant,
@@ -19,5 +20,6 @@ Règles :
 
 Ton résumé final, court, contient uniquement :
 1. **Fichiers modifiés** : chemin + une ligne sur ce qui a changé (pas de diff complet).
-2. **Done test** : la commande, réussi / échoué, et les dernières lignes utiles de la sortie en cas d'échec.
-3. **Questions ouvertes** : ce qui demande une décision, ou « aucune ».
+2. **Done test** : la commande, son code de sortie, et les dernières lignes utiles de la sortie en cas d'échec.
+3. **Questions et réserves** : ce qui demande une décision, ce que tu as supposé et ce que tu n'as pas pu
+   tester (par exemple un test macOS), ou « aucune ».

@@ -107,14 +107,14 @@ private struct IntelHero: View {
             )
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
-                    .font(.system(.title2, design: .rounded).weight(.semibold))
+                    .font(.title2.weight(.semibold))
                 Text(subtitle)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Pill(
-                        text: domains.dnsActive ? "DNS Parabellum actif" : "DNS Parabellum inactif",
+                        text: domains.dnsActive ? String(localized: "DNS Parabellum actif") : String(localized: "DNS Parabellum inactif"),
                         color: domains.dnsActive ? .green : .orange,
                         symbol: "network"
                     )
@@ -323,7 +323,7 @@ private struct DomainTestCard: View {
                     Button("Évaluer") {
                         Task { await store.scoreTestDomain() }
                     }
-                    .buttonStyle(.brand)
+                    .buttonStyle(.borderedProminent)
                     .disabled(store.testDomain.trimmingCharacters(in: .whitespaces).isEmpty
                         || model.isBusy(IntelligenceStore.scoreKey))
                 }
@@ -407,17 +407,17 @@ private struct ModelsCard: View {
                 Text(m.name).font(.callout.weight(.medium))
                 Spacer(minLength: 0)
                 Pill(
-                    text: m.loaded ? "Actif" : "Inactif",
+                    text: m.loaded ? String(localized: "Actif") : String(localized: "Inactif"),
                     color: m.loaded ? .green : .secondary,
                     symbol: m.loaded ? "checkmark.circle.fill" : "pause.circle"
                 )
             }
-            let facts = [
+            let facts: [String] = [
                 m.version.map { "version \($0)" },
-                m.threshold.map { "seuil \(String(format: "%.2f", $0))" },
+                m.threshold.map { String(localized: "seuil \(String(format: "%.2f", $0))") },
                 metric(m, "auc", "AUC", percent: false),
                 metric(m, "tpr_at_threshold", String(localized: "détection"), percent: true),
-                metric(m, "fpr_at_threshold", "faux positifs", percent: true),
+                metric(m, "fpr_at_threshold", String(localized: "faux positifs"), percent: true),
             ].compactMap { $0 }
             if !facts.isEmpty {
                 Text(facts.joined(separator: " · "))

@@ -34,8 +34,8 @@ enum URLActionRunner {
         alert.messageText = policy.confirmationTitle ?? String(localized: "Un lien demande de réduire la protection.")
         alert.informativeText = String(localized: "N'importe quelle app ou page web peut ouvrir un lien parabellum://. ")
             + String(localized: "Ne continuez que si c'est vous qui l'avez lancé (raccourci, Raycast, Alfred…).")
-        alert.addButton(withTitle: "Annuler")
-        alert.addButton(withTitle: "Continuer")
+        alert.addButton(withTitle: String(localized: "Annuler"))
+        alert.addButton(withTitle: String(localized: "Continuer"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 

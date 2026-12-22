@@ -163,10 +163,10 @@ private struct PrivacySearchRow: View {
     private var kind: PrivacySearch.Kind? { PrivacySearch.Kind(rawValue: hit.document.kind) }
 
     private static let fieldLabels: [String: String] = [
-        "courtier": "Courtier", "statut": "Statut", "ref": String(localized: "Référence"), "email": "E-mail", "note": "Note",
-        "erreur": "Erreur", "formulaire": "Formulaire", "reponse": String(localized: "Réponse"), "categorie": String(localized: "Catégorie"),
-        "region": String(localized: "Région"), "source": "Source", "site": "Site", "donnees": String(localized: "Données exposées"), "date": "Date",
-        "etat": String(localized: "État"), "libelle": String(localized: "Libellé"), "fournisseur": "Fournisseur",
+        "courtier": String(localized: "Courtier"), "statut": String(localized: "Statut"), "ref": String(localized: "Référence"), "email": String(localized: "E-mail"), "note": String(localized: "Note"),
+        "erreur": String(localized: "Erreur"), "formulaire": String(localized: "Formulaire"), "reponse": String(localized: "Réponse"), "categorie": String(localized: "Catégorie"),
+        "region": String(localized: "Région"), "source": String(localized: "Source"), "site": String(localized: "Site"), "donnees": String(localized: "Données exposées"), "date": String(localized: "Date"),
+        "etat": String(localized: "État"), "libelle": String(localized: "Libellé"), "fournisseur": String(localized: "Fournisseur"),
     ]
 
     var body: some View {
@@ -351,7 +351,7 @@ private struct IdentityEditor: View {
             Form {
                 Section {
                     TextField("Nom complet", text: $draft.fullName)
-                    StringListEditor(title: String(localized: "Adresses e-mail (la première sert de contact)"), placeholder: "prenom.nom@exemple.fr", items: $draft.emails)
+                    StringListEditor(title: String(localized: "Adresses e-mail (la première sert de contact)"), placeholder: String(localized: "prenom.nom@exemple.fr"), items: $draft.emails)
                     StringListEditor(title: String(localized: "Téléphones"), placeholder: "+33 6 …", items: $draft.phones)
                 } header: {
                     Text("Identité")
@@ -416,7 +416,7 @@ private struct CampaignCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let summary = model.removalSummary {
                     HStack(spacing: 18) {
-                        counter("Demandes", summary.total)
+                        counter(String(localized: "Demandes"), summary.total)
                         counter(String(localized: "En file"), summary.queued)
                         counter(String(localized: "En attente de réponse"), summary.waitingAnswer)
                         counter(String(localized: "En retard"), summary.overdue, warn: summary.overdue > 0)
@@ -473,7 +473,7 @@ private struct CampaignCard: View {
 
     private var regionsText: String {
         let regions = model.config?.dataRemoval.regions ?? []
-        return regions.isEmpty ? "aucune" : regions.map(PrivacyLabels.region).joined(separator: ", ")
+        return regions.isEmpty ? String(localized: "aucune") : regions.map(PrivacyLabels.region).joined(separator: ", ")
     }
 
     private var startMessage: String {
@@ -603,7 +603,7 @@ private struct MailAgentCard: View {
                 if let s = model.mailAgent {
                     HStack(spacing: 6) {
                         Pill(text: s.state.label, color: s.state == .error ? .red : (s.state == .running ? .blue : .secondary))
-                        Text("\(s.model) · Ollama \(s.ollamaVersion ?? (s.ollamaInstalled ? "installé" : "installé au premier passage"))")
+                        Text("\(s.model) · Ollama \(s.ollamaVersion ?? (s.ollamaInstalled ? String(localized: "installé") : String(localized: "installé au premier passage")))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

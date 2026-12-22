@@ -17,7 +17,7 @@ public struct RouterAdmin: Sendable, Hashable {
     public static func forGateway(_ device: LanDevice) -> RouterAdmin? {
         guard device.isGateway else { return nil }
         if isFreebox(device) {
-            return RouterAdmin(url: freeboxURL, title: "Ouvrir Freebox OS", isFreebox: true)
+            return RouterAdmin(url: freeboxURL, title: String(localized: "Ouvrir Freebox OS"), isFreebox: true)
         }
         guard let ip = device.ipv4, isPrivateIPv4(ip) else { return nil }
         // HTTPS only when the router clearly serves it and not plain HTTP (self-signed otherwise).

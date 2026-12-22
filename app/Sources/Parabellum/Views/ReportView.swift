@@ -122,7 +122,7 @@ struct ReportView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(store.title(for: report))
-                    .font(.system(.title2, design: .rounded).weight(.bold))
+                    .font(.title2.weight(.semibold))
                 Text("Du \(PBFormat.day(report.startDate)) au \(PBFormat.day(report.lastDate))")
                     .foregroundStyle(.secondary)
             }
