@@ -378,9 +378,275 @@ fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Crash bookkeeping: small files in `state/`, readable even when the database is the problem
+// ---------------------------------------------------------------------------------------------
+
+/// `<unix ts> <message>`: why the previous run stopped by itself.
+const CRASH_NOTE: &str = "crash-note";
+/// Line 1: starts in a row that did not end well; line 2: version they concern.
+const CRASH_STREAK: &str = "crash-streak";
+/// Present while the daemon runs in safe mode (one line: the version). The installer reads it.
+const SAFE_MODE: &str = "safe-mode";
+/// Left by the installer after it put the previous version back. Line 1: version that failed.
+const ROLLED_BACK: &str = "update-rolled-back";
+
+/// Failed starts in a row before safe mode.
+pub const SAFE_MODE_AFTER: u32 = 5;
+/// Longest incident message kept.
+pub const CRASH_NOTE_CHARS: usize = 300;
+const STREAK_MAX: u32 = 1000;
+
+/// Up to `max` bytes of a regular file; never follows a link, never blocks on a FIFO.
+fn read_bounded(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut v = Vec::new();
+    f.take(max).read_to_end(&mut v)?;
+    Ok(v)
+}
+
+/// Atomic 0600 write in `state/` (a full disk leaves the old content).
+fn write_state(paths: &Paths, name: &str, text: &str) -> std::io::Result<()> {
+    let tmp = paths.state_dir().join(format!("{name}.tmp"));
+    let r = write_private(&tmp, text.as_bytes())
+        .and_then(|()| std::fs::rename(&tmp, paths.state_dir().join(name)));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// Remove a file of `state/`; already absent is fine.
+fn remove_state(paths: &Paths, name: &str) {
+    match std::fs::remove_file(paths.state_dir().join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            tracing::error!(file = name, error = %e, "cannot remove a state file");
+        }
+        _ => {}
+    }
+}
+
+/// Record why the daemon is about to stop by itself; the next start raises an alert.
+pub fn write_crash_note(paths: &Paths, message: &str) -> std::io::Result<()> {
+    let message: String = message.chars().take(CRASH_NOTE_CHARS).collect();
+    write_state(
+        paths,
+        CRASH_NOTE,
+        &format!("{} {message}\n", pb_core::now_ts()),
+    )
+}
+
+pub(crate) fn read_crash_note(paths: &Paths) -> Option<String> {
+    let v = read_bounded(&paths.state_dir().join(CRASH_NOTE), 4096).ok()?;
+    Some(String::from_utf8_lossy(&v).trim().to_string())
+}
+
+pub(crate) fn clear_crash_note(paths: &Paths) {
+    remove_state(paths, CRASH_NOTE)
+}
+
+/// Failed starts in a row of this version (0: none, unreadable, or another version).
+pub fn crash_streak(paths: &Paths) -> u32 {
+    let parse = |v: Vec<u8>| -> Option<u32> {
+        let text = String::from_utf8(v).ok()?;
+        let mut lines = text.lines();
+        let n: u32 = lines.next()?.trim().parse().ok()?;
+        (lines.next()?.trim() == pb_core::VERSION).then_some(n.min(STREAK_MAX))
+    };
+    read_bounded(&paths.state_dir().join(CRASH_STREAK), 256)
+        .ok()
+        .and_then(parse)
+        .unwrap_or(0)
+}
+
+/// False when it could not be written (full disk).
+pub fn set_crash_streak(paths: &Paths, n: u32) -> bool {
+    let text = format!("{}\n{}\n", n.min(STREAK_MAX), pb_core::VERSION);
+    match write_state(paths, CRASH_STREAK, &text) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!(error = %e, "cannot record the crash streak");
+            false
+        }
+    }
+}
+
+/// Count this start as failed until proven otherwise. Returns the failed starts before it, and whether
+/// this one could be recorded.
+pub fn begin_start(paths: &Paths) -> (u32, bool) {
+    let previous = crash_streak(paths);
+    (previous, set_crash_streak(paths, previous + 1))
+}
+
+/// Take back the count of [`begin_start`] for this start (nothing to do once the streak is cleared).
+pub fn uncount_start(paths: &Paths) {
+    match crash_streak(paths) {
+        0 => {}
+        1 => clear_crash_streak(paths),
+        n => {
+            set_crash_streak(paths, n - 1);
+        }
+    }
+}
+
+/// Stopped on request, or running well for long enough.
+pub fn clear_crash_streak(paths: &Paths) {
+    remove_state(paths, CRASH_STREAK)
+}
+
+/// Wait before starting when safe mode itself keeps failing.
+pub fn retry_delay(previous: u32) -> std::time::Duration {
+    let extra = u64::from(previous.saturating_sub(SAFE_MODE_AFTER));
+    std::time::Duration::from_secs((30 * extra).min(300))
+}
+
+/// Tell the installer (and nobody else) whether this run is in safe mode. Before the socket opens.
+pub(crate) fn mark_safe_mode(paths: &Paths, safe: bool) {
+    if !safe {
+        return remove_state(paths, SAFE_MODE);
+    }
+    if let Err(e) = write_state(paths, SAFE_MODE, &format!("{}\n", pb_core::VERSION)) {
+        tracing::error!(error = %e, "cannot write the safe-mode marker");
+    }
+}
+
+/// The installer put the previous version back: `Some(version that failed)`, itself `None` when the note
+/// cannot be trusted (link, too long, unexpected characters).
+pub(crate) fn rolled_back_update(paths: &Paths) -> Option<Option<String>> {
+    const MAX: u64 = 4096;
+    let path = paths.state_dir().join(ROLLED_BACK);
+    std::fs::symlink_metadata(&path).ok()?;
+    let version = read_bounded(&path, MAX + 1)
+        .ok()
+        .filter(|v| v.len() as u64 <= MAX)
+        .and_then(|v| String::from_utf8(v).ok())
+        .and_then(|t| t.lines().next().map(str::to_string))
+        .filter(|v| {
+            (1..=64).contains(&v.len())
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b))
+        });
+    Some(version)
+}
+
+pub(crate) fn clear_rolled_back_update(paths: &Paths) {
+    remove_state(paths, ROLLED_BACK)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state() -> (tempfile::TempDir, Paths) {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(d.path());
+        prepare_dirs(&paths, false).unwrap();
+        (d, paths)
+    }
+
+    #[test]
+    fn crash_streak_counts_and_resets() {
+        let (_d, paths) = state();
+        let file = paths.state_dir().join(CRASH_STREAK);
+        for n in 0..7 {
+            assert_eq!(begin_start(&paths), (n, true));
+        }
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, format!("7\n{}\n", pb_core::VERSION));
+        uncount_start(&paths);
+        assert_eq!(crash_streak(&paths), 6);
+        clear_crash_streak(&paths);
+        assert!(!file.exists());
+        uncount_start(&paths);
+        assert!(!file.exists());
+        clear_crash_streak(&paths);
+        assert_eq!(begin_start(&paths), (0, true));
+        // Another version starts from scratch.
+        std::fs::write(&file, "9\n0.0.0-other\n").unwrap();
+        assert_eq!(begin_start(&paths), (0, true));
+        assert_eq!(crash_streak(&paths), 1);
+        // Damaged files count as zero, huge numbers are bounded.
+        let v = pb_core::VERSION;
+        for bad in ["", "x", "5", "-3\n", "99999999999\n", &format!("5 {v}\n")] {
+            std::fs::write(&file, bad).unwrap();
+            assert_eq!(crash_streak(&paths), 0, "{bad:?}");
+        }
+        std::fs::write(&file, [0xff, 0xfe, b'\n']).unwrap();
+        assert_eq!(crash_streak(&paths), 0);
+        std::fs::write(&file, format!("{}\n{v}\n", u32::MAX)).unwrap();
+        assert_eq!(crash_streak(&paths), STREAK_MAX);
+        // Not writable (a folder in the way): no panic.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(begin_start(&paths), (0, false));
+        clear_crash_streak(&paths);
+    }
+
+    #[test]
+    fn retry_delay_grows_then_stops() {
+        let secs = |n| retry_delay(n).as_secs();
+        assert_eq!([secs(0), secs(4), secs(5)], [0, 0, 0]);
+        assert_eq!([secs(6), secs(7), secs(14)], [30, 60, 270]);
+        assert_eq!([secs(15), secs(16), secs(u32::MAX)], [300, 300, 300]);
+    }
+
+    #[test]
+    fn crash_note_is_bounded() {
+        let (_d, paths) = state();
+        assert_eq!(read_crash_note(&paths), None);
+        write_crash_note(&paths, &"é".repeat(5000)).unwrap();
+        let note = read_crash_note(&paths).unwrap();
+        let (ts, message) = note.split_once(' ').unwrap();
+        assert!(ts.parse::<i64>().unwrap() > 0);
+        assert_eq!(message.chars().count(), CRASH_NOTE_CHARS);
+        clear_crash_note(&paths);
+        assert_eq!(read_crash_note(&paths), None);
+    }
+
+    #[test]
+    fn hostile_rollback_notes_give_no_version() {
+        let (d, paths) = state();
+        let file = paths.state_dir().join(ROLLED_BACK);
+        assert_eq!(rolled_back_update(&paths), None);
+        std::fs::write(&file, "1.2.3-beta+4\n1766361600\n").unwrap();
+        assert_eq!(
+            rolled_back_update(&paths),
+            Some(Some("1.2.3-beta+4".into()))
+        );
+        let long = "1".repeat(65);
+        let huge = format!("1.2.3\n{}", "x".repeat(5000));
+        for bad in [
+            "",
+            "\n1766361600\n",
+            "1.2.3 <b>\n",
+            "../../etc\n",
+            "1.2.3\u{202e}\n",
+            &long,
+            &huge,
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert_eq!(rolled_back_update(&paths), Some(None), "{bad:?}");
+        }
+        // A link is neither followed nor its target removed.
+        let target = d.path().join("target");
+        std::fs::write(&target, "6.6.6\n").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        assert_eq!(rolled_back_update(&paths), Some(None));
+        clear_rolled_back_update(&paths);
+        assert_eq!(rolled_back_update(&paths), None);
+        assert!(target.exists());
+    }
 
     #[test]
     fn dirs_and_permissions() {

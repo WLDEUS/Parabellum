@@ -100,6 +100,8 @@ struct RawAuditToken {
 #[derive(Debug, Deserialize, Default)]
 struct RawStat {
     st_mode: Option<u32>,
+    st_dev: Option<u64>,
+    st_ino: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -210,6 +212,8 @@ fn process_info(p: &RawProcess) -> Option<EsProcessInfo> {
             .map(|f| (f & 0xffff_ffff) as u32)
             .unwrap_or(0),
         uid: token.and_then(|t| t.euid).unwrap_or(u32::MAX),
+        image_dev: exe.stat.as_ref().and_then(|s| s.st_dev),
+        image_ino: exe.stat.as_ref().and_then(|s| s.st_ino),
     })
 }
 
@@ -999,6 +1003,8 @@ mod tests {
                     Some("98C4FF44079AA2402973634BE3356FB3032594C1")
                 );
                 assert_eq!(target.codesigning_flags, 570425859);
+                assert_eq!(target.image_dev, Some(16777233));
+                assert_eq!(target.image_ino, Some(15122289));
                 assert_eq!(args, &vec!["payload".to_string(), "--install".to_string()]);
                 assert_eq!(
                     parent.as_ref().map(|p| p.path.as_str()),
