@@ -134,11 +134,13 @@ struct MenuBarContentView: View {
                     Label(issue, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(status.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.orange)
                         .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Button {
                     openMainWindow(section: .alerts)

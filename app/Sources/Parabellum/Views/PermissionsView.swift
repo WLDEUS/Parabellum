@@ -130,11 +130,24 @@ struct PermissionsView: View {
             ProgressView("Audit des permissions (signature de chaque app)…")
                 .frame(maxWidth: .infinity)
                 .padding(50)
+        } else if store.report == nil {
+            ContentUnavailableView {
+                Label("Audit indisponible", systemImage: "checklist.checked")
+            } description: {
+                Text("Le service Parabellum n'a pas pu lire les permissions.")
+            } actions: {
+                Button("Réessayer") {
+                    Task { await store.refreshAudit(force: false) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(30)
+            .glassSurface()
         } else if store.groups.isEmpty {
             ContentUnavailableView(
-                store.report == nil ? "Audit indisponible" : "Rien à afficher",
+                "Rien à afficher",
                 systemImage: "checklist.checked",
-                description: Text(store.report == nil ? "Le service Parabellum n'a pas pu lire les permissions." : "Aucune autorisation ne correspond aux filtres.")
+                description: Text("Aucune autorisation ne correspond aux filtres.")
             )
             .frame(maxWidth: .infinity)
             .padding(30)
