@@ -823,6 +823,7 @@ async fn disguised_script_is_caught_when_executed() {
             is_platform_binary: true,
             codesigning_flags: 1,
             uid: 501,
+            ..Default::default()
         },
         args: vec!["sh".into(), path],
         parent: None,
