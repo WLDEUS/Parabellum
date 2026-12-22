@@ -42,6 +42,14 @@ pub struct Peer {
     pub cli: bool,
 }
 
+impl Peer {
+    /// May receive paths and alert details: the installed app (not the non-root CLI, which anything can
+    /// start), root or an administrator-approved request. Same rule for events (IPC-2) and lists (IPC-8).
+    pub fn sees_sensitive(&self) -> bool {
+        (self.can_mutate && !self.cli) || self.admin
+    }
+}
+
 fn json<T: Serialize>(v: &T) -> Result<Value, IpcError> {
     serde_json::to_value(v).map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))
 }
@@ -217,6 +225,9 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 }
             }
             list.truncate(limit as usize);
+            if !peer.sees_sensitive() {
+                list = list.into_iter().map(hide_job).collect();
+            }
             json(&list)
         }
         Request::GetJob { job_id } => {
@@ -239,11 +250,14 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             before_id,
         } => {
             let limit = limit.clamp(1, 10_000);
-            json(
-                &ctx.store
-                    .run(move |s| s.list_alerts_page(limit, include_resolved, before_id))
-                    .await?,
-            )
+            let mut list = ctx
+                .store
+                .run(move |s| s.list_alerts_page(limit, include_resolved, before_id))
+                .await?;
+            if !peer.sees_sensitive() {
+                list = list.into_iter().map(hide_alert).collect();
+            }
+            json(&list)
         }
         Request::ExportAlerts {
             format,
@@ -271,6 +285,9 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             let q = ctx.backends.quarantine.clone();
             let mut list = blocking(move || q.list()).await?;
             list.sort_by_key(|e| std::cmp::Reverse(e.quarantined_at));
+            if !peer.sees_sensitive() {
+                list = list.into_iter().map(hide_quarantine_entry).collect();
+            }
             json(&list)
         }
         Request::QuarantinePath { path } => json(&actions::quarantine_manual(ctx, &path).await?),
@@ -1232,6 +1249,149 @@ mod tests {
             edited.breach.emails,
             vec!["c.n@example.com", "new@example.org"]
         );
+    }
+
+    /// Quarantine stub: a detected file and a removed persistence item, under a user's home.
+    struct TwoEntries;
+
+    impl crate::backends::QuarantineStore for TwoEntries {
+        fn quarantine(
+            &self,
+            _p: &std::path::Path,
+            _s: Option<&str>,
+            _d: &[Detection],
+            _r: &str,
+        ) -> Result<QuarantineEntry, crate::backends::BackendError> {
+            unimplemented!()
+        }
+        fn list(&self) -> Result<Vec<QuarantineEntry>, crate::backends::BackendError> {
+            let file = QuarantineEntry {
+                id: "q1".into(),
+                original_path: "/Users/secret/q.bin".into(),
+                sha256: "secrethash".into(),
+                size: 1,
+                detections: vec![Detection {
+                    engine: DetectionEngine::Yara,
+                    name: "MacOS.Test".into(),
+                    severity: Severity::High,
+                    confidence: 1.0,
+                    details: Some("/Users/secret/q.bin".into()),
+                }],
+                quarantined_at: 1,
+                owner_uid: 501,
+                owner_gid: 20,
+                mode: 0o600,
+                reason: "auto".into(),
+            };
+            // As stored by earlier versions: the detection name quotes the item's label.
+            let mut persistence = file.clone();
+            persistence.id = "q2".into();
+            persistence.reason = "persistence".into();
+            persistence.detections[0].name = "Persistance retirée : com.secret.agent".into();
+            Ok(vec![file, persistence])
+        }
+        fn get(&self, _id: &str) -> Result<QuarantineEntry, crate::backends::BackendError> {
+            unimplemented!()
+        }
+        fn restore(&self, _id: &str) -> Result<PathBuf, crate::backends::BackendError> {
+            unimplemented!()
+        }
+        fn delete(&self, _id: &str) -> Result<(), crate::backends::BackendError> {
+            unimplemented!()
+        }
+    }
+
+    /// Audit IPC-8: the read-only lists give an untrusted peer no path or alert detail.
+    #[tokio::test]
+    async fn untrusted_peer_lists_without_sensitive_paths() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        let mut backends = crate::backends::Backends::unavailable();
+        backends.quarantine = Arc::new(TwoEntries);
+        let ctx = Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            backends,
+            Config::default(),
+        ));
+        let secret = "/Users/secret/q.bin".to_string();
+        ctx.store
+            .insert_alert(
+                &Alert {
+                    id: 0,
+                    ts: 1,
+                    kind: AlertKind::Malware,
+                    severity: Severity::High,
+                    title: format!("secret {secret}"),
+                    message: format!("secret {secret}"),
+                    path: Some(secret.clone()),
+                    sha256: Some("secrethash".into()),
+                    device_id: Some("secret-device".into()),
+                    persistence_id: Some(secret.clone()),
+                    quarantine_id: Some("q1".into()),
+                    status: AlertStatus::Open,
+                    actions: vec![AlertAction::Acknowledge],
+                    process_pid: Some(1),
+                    process_path: Some(secret.clone()),
+                    process_started_at: Some(1),
+                    network_id: Some("gw:secret".into()),
+                    open_section: Some("report?secret".into()),
+                },
+                None,
+            )
+            .unwrap();
+        ctx.store
+            .upsert_job(&ScanJobSummary {
+                job_id: "j1".into(),
+                origin: ScanOrigin::Manual,
+                paths: vec![secret.clone()],
+                state: JobState::Finished,
+                started_at: 1,
+                finished_at: Some(2),
+                files_scanned: 1,
+                bytes_scanned: 1,
+                threats: 1,
+                errors: 0,
+                current_path: Some(secret.clone()),
+            })
+            .unwrap();
+
+        let peer = |can_mutate, cli, admin| Peer {
+            uid: 501,
+            pid: None,
+            exe: None,
+            can_mutate,
+            admin,
+            cli,
+        };
+        // Each request with the number of items it lists.
+        let requests = [
+            (Request::ListJobs { limit: 10 }, 1),
+            (
+                Request::ListAlerts {
+                    limit: 10,
+                    include_resolved: true,
+                    before_id: None,
+                },
+                1,
+            ),
+            (Request::ListQuarantine, 2),
+        ];
+        for (req, count) in requests {
+            // Another local process, and the CLI without sudo.
+            for p in [peer(false, false, false), peer(true, true, false)] {
+                let out = handle(&ctx, &p, req.clone()).await.unwrap();
+                assert_eq!(out.as_array().unwrap().len(), count, "{out}");
+                assert!(!out.to_string().contains("secret"), "{out}");
+            }
+            // The app, and root / an approved request.
+            for p in [peer(true, false, false), peer(true, true, true)] {
+                let out = handle(&ctx, &p, req.clone()).await.unwrap();
+                assert!(out.to_string().contains("/Users/secret/q.bin"), "{out}");
+            }
+        }
     }
 
     /// DNS stub whose `disable` takes a while (window for a concurrent config write).

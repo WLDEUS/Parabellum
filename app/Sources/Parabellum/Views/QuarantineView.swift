@@ -113,9 +113,9 @@ private struct QuarantineRow: View {
 
     private var reasonLabel: String {
         switch entry.reason {
-        case "auto": return "automatique"
-        case "user": return "manuelle"
-        case "persistence": return "persistance"
+        case "auto": return String(localized: "automatique")
+        case "user": return String(localized: "manuelle")
+        case "persistence": return String(localized: "persistance")
         default: return entry.reason
         }
     }

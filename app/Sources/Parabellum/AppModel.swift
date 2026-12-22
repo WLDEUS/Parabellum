@@ -458,7 +458,7 @@ final class AppModel {
             Task { await refreshAfterConnect() }
         case .disconnected(let error):
             cancelPrefetch()
-            connection = .unreachable(error.errorDescription ?? "Service injoignable")
+            connection = .unreachable(error.errorDescription ?? String(localized: "Service injoignable"))
             updateInProgress = false
             requestedUpdateTarget = nil
             // A restarting daemon cancels its jobs without reaching us: reloaded on reconnect.
@@ -497,7 +497,7 @@ final class AppModel {
                 return
             }
             if result.ok {
-                let version = result.newDbVersion.map { " — base \($0)" } ?? ""
+                let version = result.newDbVersion.map { String(localized: " — base \($0)") } ?? ""
                 banner = Banner(message: String(localized: "Mise à jour terminée\(version)."), isError: false)
             } else {
                 // Every step reports a line ("ClamAV à jour", "Base : erreur…"): show them all, the failing
@@ -751,7 +751,7 @@ final class AppModel {
                     true
                 )
             }
-            return (clientError.errorDescription ?? "Erreur", true)
+            return (clientError.errorDescription ?? String(localized: "Erreur"), true)
         }
         return (error.localizedDescription, true)
     }
@@ -936,7 +936,7 @@ final class AppModel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "Analyser"
+        panel.prompt = String(localized: "Analyser")
         panel.message = String(localized: "Choisis les fichiers ou dossiers à analyser")
         NSApp.activate()
         guard panel.runModal() == .OK else { return }

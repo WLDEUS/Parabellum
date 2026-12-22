@@ -104,7 +104,7 @@ private struct VpnStatusCard: View {
                 InfoRow(label: String(localized: "Interface"), value: interface, monospaced: true)
             }
             if let network = status.network {
-                InfoRow(label: String(localized: "Réseau actuel"), value: network.trusted ? "\(network.name) (de confiance)" : String(localized: "\(network.name) (non fiable)"))
+                InfoRow(label: String(localized: "Réseau actuel"), value: network.trusted ? String(localized: "\(network.name) (de confiance)") : String(localized: "\(network.name) (non fiable)"))
             }
             if status.backend == .singBox && !status.engineInstalled {
                 Label("sing-box sera téléchargé (version épinglée et vérifiée) à la première connexion.", systemImage: "arrow.down.circle")
