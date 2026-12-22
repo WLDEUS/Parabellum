@@ -111,7 +111,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
+- [x] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
   - Goal: Seuls le daemon et l'app sont exemptés de la garde d'accès aux identifiants ; un processus lancé par la CLI (`parabellum vault encrypt-folder ~/Library/Keychains`) garde `exec_indicator` et déclenche `CredentialAccess`.
   - Files: `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/intel.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib guard::tests::cli_children_are_not_exempt -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
