@@ -27,6 +27,7 @@ pub mod scoring;
 pub mod clamd;
 pub mod diskimage;
 
+mod apple;
 mod cache;
 mod clamav;
 mod containers;
@@ -507,6 +508,8 @@ pub(crate) struct ContentInfo<'p> {
     pub hash_only: bool,
     /// Last bytes of the content (DMG trailer), when `data` does not end at EOF.
     pub tail: Option<Vec<u8>>,
+    /// The open file is Apple's own XProtect rules file ([`apple::is_xprotect_rules`]).
+    pub apple_rules: bool,
 }
 
 fn read_team_ids(path: &Path) -> HashSet<String> {
@@ -1526,6 +1529,7 @@ impl Engine {
         }
         let size = meta.len();
         a.report.size = size;
+        let apple_rules = depth == 0 && apple::is_xprotect_rules(path, &meta);
         if depth == 0 {
             let key = CacheKey::new(&meta, ctx.fingerprint);
             if let Some(mut hit) = self.scan_cache.lock().ok().and_then(|mut c| c.get(&key)) {
@@ -1577,7 +1581,8 @@ impl Engine {
             None
         };
         drop(file);
-        if depth == 0 && !partial && !self.is_allowlisted(&digest) {
+        // Apple's rules: a verdict reached without our rules must never serve the same bytes elsewhere.
+        if depth == 0 && !partial && !apple_rules && !self.is_allowlisted(&digest) {
             if let Some(store) = self.verdict_store() {
                 let key = self.persist_key(ctx, path, &digest, &data, tail.as_deref(), truncated);
                 if let Some(mut hit) = store.get(&key) {
@@ -1598,6 +1603,7 @@ impl Engine {
             truncated,
             hash_only,
             tail,
+            apple_rules,
         };
         self.analyze_content(ctx, &mut a, &data, &info, depth, budget, sink);
         if depth == 0
@@ -1649,6 +1655,7 @@ impl Engine {
             truncated,
             hash_only,
             tail: if truncated { tail } else { None },
+            apple_rules: false,
         };
         self.analyze_content(ctx, &mut a, data, &info, depth, budget, sink);
         if digest.is_none() {
@@ -1691,6 +1698,10 @@ impl Engine {
         if !ctx.opts.scan_inert_text && filetype::is_inert_text(kind, Path::new(&a.report.path)) {
             // Source code / rule sources / data: pattern rules would only find what the text talks
             // about (our own rules and test samples first of all). Hash DB above, ClamAV later.
+            return;
+        }
+        if !ctx.opts.scan_inert_text && info.apple_rules && kind == FileKind::Other {
+            // Same reason: XProtect's rules talk about what our rules look for. Hash DB above, ClamAV later.
             return;
         }
         if info.hash_only {

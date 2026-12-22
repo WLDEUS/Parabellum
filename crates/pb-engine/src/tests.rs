@@ -1328,3 +1328,63 @@ fn pinned_files_must_match_the_checked_identity() {
         "{reports:?}"
     );
 }
+
+/// Apple's XProtect rules hold the texts our rules look for. The rules are skipped for that file only: same
+/// bytes elsewhere, an executable kind, a known hash or a file handed to an interpreter are still found.
+#[test]
+fn apple_rules_file_is_not_flagged() {
+    let f = fixture();
+    let known = b"rule Known { condition: true }\n// PARABELLUM-TEST-MARKER\n";
+    install_bundle(&f.paths, &[known], &[], |_| {});
+    let e = Engine::load(&f.paths, &Config::default()).unwrap();
+    let cancel = AtomicBool::new(false);
+    let scan = |data: &[u8], apple_rules: bool, o: &ScanOptions| {
+        let mut ctx = e.new_ctx(o, &cancel);
+        let mut a = Analysis::new("/x/XProtect.bundle/Contents/Resources/XProtect.yara".into());
+        let info = ContentInfo {
+            disk_path: None,
+            digest: Some(sha(data)),
+            size: data.len() as u64,
+            truncated: false,
+            hash_only: false,
+            tail: None,
+            apple_rules,
+        };
+        let mut budget = Budget::for_opts(o);
+        e.analyze_content(&mut ctx, &mut a, data, &info, 0, &mut budget, &mut |_| {});
+        a.finalize();
+        a.report.verdict
+    };
+    let rules = b"rule A\n{\n strings:\n $a = \"PARABELLUM-TEST-MARKER\"\n condition:\n $a\n}\n";
+    assert_eq!(scan(rules, true, &opts()), Verdict::Clean);
+    assert_eq!(scan(rules, false, &opts()), Verdict::Malicious);
+    assert_eq!(scan(known, true, &opts()), Verdict::Malicious);
+    let script = b"#!/bin/sh\n# PARABELLUM-TEST-MARKER\n";
+    assert_eq!(scan(script, true, &opts()), Verdict::Malicious);
+    let mut interpreted = opts();
+    interpreted.scan_inert_text = true;
+    assert_eq!(scan(rules, true, &interpreted), Verdict::Malicious);
+}
+
+/// The real file of this Mac: clean where Apple put it, flagged once copied elsewhere (even right after,
+/// with the persistent verdicts), so the exception never leaves Apple's path.
+#[cfg(target_os = "macos")]
+#[test]
+fn real_xprotect_rules_are_clean_only_in_place() {
+    let f = fixture();
+    let e = Engine::load(&f.paths, &Config::default()).unwrap();
+    let store = Arc::new(MemVerdicts::default());
+    e.set_verdict_store(store.clone());
+    let real = Path::new(
+        "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.yara",
+    );
+    let r = e.scan_file(real, &opts());
+    assert_eq!(r.verdict, Verdict::Clean, "{r:?}");
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(store.0.lock().unwrap().is_empty());
+    let copy = f.data.join("Copy.bundle/XProtect.yara");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, std::fs::read(real).unwrap()).unwrap();
+    let r = e.scan_file(&copy, &opts());
+    assert!(!r.cached && r.verdict != Verdict::Clean, "{r:?}");
+}
