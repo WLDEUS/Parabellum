@@ -1632,6 +1632,7 @@ impl Engine {
         data: &[u8],
         size: u64,
         digest: Option<hashdb::Digest>,
+        tail: Option<Vec<u8>>,
         depth: u32,
         budget: &mut Budget,
         sink: &mut dyn FnMut(ScanReport),
@@ -1640,13 +1641,14 @@ impl Engine {
         a.report.size = size;
         let truncated = (data.len() as u64) < size;
         let hash_only = size > ctx.opts.max_file_size;
+        // Last bytes of a member larger than `data` (DMG trailer), so it is typed like on disk.
         let info = ContentInfo {
             disk_path: None,
             digest,
             size,
             truncated,
             hash_only,
-            tail: None,
+            tail: if truncated { tail } else { None },
         };
         self.analyze_content(ctx, &mut a, data, &info, depth, budget, sink);
         if digest.is_none() {

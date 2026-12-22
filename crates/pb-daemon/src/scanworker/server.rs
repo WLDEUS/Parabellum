@@ -164,23 +164,45 @@ fn make_work_dir(uid: u32, gid: u32) -> Result<PathBuf, String> {
     } else {
         std::env::temp_dir()
     };
+    make_work_dir_in(&base, uid, gid)
+}
+
+/// Creates `base/parabellum-scan-…` (`0700`) and its `mnt/`, then hands them to `uid:gid`.
+/// `mnt` is handed over first, while the parent is still root-only, and both through descriptors
+/// opened without following links: once the parent belongs to the user, no root call touches a
+/// path inside it (a `mnt` swapped for a link would otherwise give a root `chown` of any target).
+fn make_work_dir_in(base: &std::path::Path, uid: u32, gid: u32) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let err = |e: std::io::Error| format!("dossier de travail : {e}");
     let dir = base.join(format!(
         "parabellum-scan-{uid}-{}",
         uuid::Uuid::new_v4().simple()
     ));
-    std::fs::create_dir(&dir).map_err(|e| format!("dossier de travail : {e}"))?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("dossier de travail : {e}"))?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(err)?;
+    // The mode given at creation is masked by the umask: set it explicitly.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
     let mnt = dir.join("mnt");
-    std::fs::create_dir(&mnt).map_err(|e| format!("dossier de travail : {e}"))?;
+    std::fs::create_dir(&mnt).map_err(err)?;
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
-        for d in [&dir, &mnt] {
-            std::os::unix::fs::chown(d, Some(uid), Some(gid))
-                .map_err(|e| format!("dossier de travail : {e}"))?;
+        for d in [&mnt, &dir] {
+            fchown_dir_nofollow(d, uid, gid).map_err(err)?;
         }
     }
     Ok(dir)
+}
+
+/// `fchown` of the directory at `path`, opened `O_NOFOLLOW | O_DIRECTORY` (a link is refused).
+fn fchown_dir_nofollow(path: &std::path::Path, uid: u32, gid: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let d = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(path)?;
+    std::os::unix::fs::fchown(&d, Some(uid), Some(gid))
 }
 
 /// Runs the worker; returns the process exit code.
@@ -477,6 +499,40 @@ fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_dir_hand_over_never_follows_a_link() {
+        use std::os::unix::fs::MetadataExt;
+        // A link where a directory is expected is refused, its target left untouched.
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = base.path().join("mnt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let before = std::fs::metadata(&target).unwrap();
+        assert!(fchown_dir_nofollow(&link, 65_534, 65_534).is_err());
+        let after = std::fs::metadata(&target).unwrap();
+        assert_eq!((after.uid(), after.gid()), (before.uid(), before.gid()));
+
+        // Work dir: real directories, the parent 0700; as root, both given to the user.
+        // SAFETY: geteuid / getegid have no preconditions.
+        let (euid, egid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        let (uid, gid) = if euid == 0 {
+            (65_534, 65_534)
+        } else {
+            (euid, egid)
+        };
+        let dir = make_work_dir_in(base.path(), uid, gid).unwrap();
+        assert_eq!(
+            std::fs::symlink_metadata(&dir).unwrap().mode() & 0o777,
+            0o700
+        );
+        for d in [dir.clone(), dir.join("mnt")] {
+            let m = std::fs::symlink_metadata(&d).unwrap();
+            assert!(m.file_type().is_dir(), "{d:?}");
+            assert_eq!((m.uid(), m.gid()), (uid, gid), "{d:?}");
+        }
+    }
 
     #[test]
     fn args() {

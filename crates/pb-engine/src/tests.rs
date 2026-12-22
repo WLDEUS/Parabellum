@@ -317,7 +317,8 @@ fn zip_bomb_guard() {
     std::fs::write(&bomb, zip_bytes(&[("zeros.bin", &zeros, false)])).unwrap();
     assert!(std::fs::metadata(&bomb).unwrap().len() < 200_000);
     let r = e.scan_file(&bomb, &opts());
-    assert_eq!(r.verdict, Verdict::Clean);
+    // Only the head of the bomb was analysed: never Clean (audit AN-6).
+    assert_eq!(r.verdict, Verdict::Suspicious, "{r:?}");
     assert!(
         r.error.as_deref().is_some_and(|x| x.contains("zip bomb")),
         "{r:?}"

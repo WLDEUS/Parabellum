@@ -109,7 +109,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T13 · Archives et copies root (AN-6, AN-8)**
+- [x] **T13 · Archives et copies root (AN-6, AN-8)**
   - Goal: Un membre « bombe » ou au CRC faux est sauté sans interrompre l'analyse du reste, et une archive interrompue donne Suspicious ; les copies cédées à `nobody` sont créées en `O_EXCL|O_NOFOLLOW` dans un dossier root 0700, `fchown` sur le descripteur, puis cédées.
   - Files: `crates/pb-engine/src/containers.rs`, `crates/pb-engine/src/proc.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-engine --lib containers::tests::bad_member_does_not_hide_the_rest -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
