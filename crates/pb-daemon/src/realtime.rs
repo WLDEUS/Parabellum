@@ -3,7 +3,8 @@
 //! - `FileActivity` → per-path debounce (quiet 2 s, max delay 30 s) → single-file scan (no ClamAV unless
 //!   `scan.clamav_realtime`, in which case clean files are batched into a `downloads` job with ClamAV).
 //! - `ProcessExec` → skip platform / trusted binaries, cache by cdhash, scan the executable; a signature hit
-//!   kills the process (if still the same image) before quarantine.
+//!   kills the process (if still the same image) before quarantine. An image deleted or swapped right
+//!   after exec raises « image exécutée disparue ou remplacée » ([`image_change`]).
 //! - `Persistence` / `Device` → ordered worker tasks ([`crate::persistence`], [`crate::devices`]).
 //! - `MonitorHealth` → watcher flags in the status.
 
@@ -16,6 +17,7 @@ use crate::system::{QosGuard, ScanPriority};
 use pb_core::events::{EsProcessInfo, MonitorEvent};
 use pb_core::model::*;
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,6 +37,10 @@ pub const BATCH_DELAY: Duration = Duration::from_secs(60);
 pub const BATCH_MAX: usize = 100;
 /// Exec verdict cache size.
 pub const EXEC_CACHE_MAX: usize = 4_096;
+/// One « image exécutée disparue ou remplacée » alert per (path, CDHash, gone / replaced) within this
+/// window (build loops).
+pub const VANISHED_ALERT_WINDOW: Duration = Duration::from_secs(3600);
+const VANISHED_SEEN_MAX: usize = 1_024;
 
 /// ES `codesigning_flags`.
 pub const CS_VALID: u32 = 0x1;
@@ -116,6 +122,8 @@ impl Debouncer {
 #[derive(Default)]
 pub struct RealtimeShared {
     exec_cache: Mutex<HashMap<String, (Verdict, u64, Instant)>>,
+    /// Last « image disparue ou remplacée » alert per [`vanished_key`].
+    vanished_seen: Mutex<HashMap<String, Instant>>,
     batch: Mutex<Vec<PathBuf>>,
     pending: AtomicUsize,
 }
@@ -139,6 +147,24 @@ impl RealtimeShared {
             }
         }
         g.insert(key, (verdict, generation, Instant::now()));
+    }
+
+    /// Whether a vanished-image alert for `key` ([`vanished_key`]) may be raised now (and record it).
+    fn vanished_first_seen(&self, key: &str, now: Instant) -> bool {
+        let mut g = self.vanished_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if g.get(key)
+            .is_some_and(|at| now.saturating_duration_since(*at) < VANISHED_ALERT_WINDOW)
+        {
+            return false;
+        }
+        if g.len() >= VANISHED_SEEN_MAX {
+            g.retain(|_, at| now.saturating_duration_since(*at) < VANISHED_ALERT_WINDOW);
+            if g.len() >= VANISHED_SEEN_MAX {
+                g.clear();
+            }
+        }
+        g.insert(key.to_string(), now);
+        true
     }
 }
 
@@ -524,12 +550,7 @@ pub async fn scan_script_exec(
     if !md.is_file() || md.len() == 0 {
         return;
     }
-    let key = format!(
-        "script:{}:{}:{}",
-        script.display(),
-        md.len(),
-        mtime_secs(&md)
-    );
+    let key = script_key(&script, &md);
     let generation = ctx.engine_generation();
     if shared.exec_cached(&key, generation) == Some(Verdict::Clean) {
         return;
@@ -580,12 +601,179 @@ pub async fn scan_script_exec(
     record_history(ctx, &report, &md, verdict).await;
 }
 
-/// Cache key of an executed image: cdhash when ES gives it, else path + size + mtime.
+/// Version of a file for the exec caches: dev, inode, size, mtime and ctime (ns). `touch -r` / `utimes`
+/// put an mtime back but not the ctime (set by the kernel on every write or attribute change), and a file
+/// renamed over the path has another inode (audit AN-5).
+fn file_version(md: &std::fs::Metadata) -> String {
+    format!(
+        "{}:{}:{}:{}.{:09}:{}.{:09}",
+        md.dev(),
+        md.ino(),
+        md.len(),
+        md.mtime(),
+        md.mtime_nsec(),
+        md.ctime(),
+        md.ctime_nsec()
+    )
+}
+
+/// Cache key of a script handed to an interpreter: path + [`file_version`].
+fn script_key(script: &Path, md: &std::fs::Metadata) -> String {
+    format!("script:{}:{}", script.display(), file_version(md))
+}
+
+/// CDHash cache key of an executed image, when ES gives one.
+fn cdhash_key(target: &EsProcessInfo) -> Option<String> {
+    target
+        .cdhash
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .map(|c| format!("cd:{}", c.to_ascii_lowercase()))
+}
+
+/// Cache key of an executed image: cdhash when ES gives it, else path + [`file_version`].
 fn exec_key(target: &EsProcessInfo, md: &std::fs::Metadata) -> String {
-    match target.cdhash.as_deref().filter(|c| !c.is_empty()) {
-        Some(c) => format!("cd:{}", c.to_ascii_lowercase()),
-        None => format!("p:{}:{}:{}", target.path, md.len(), mtime_secs(md)),
+    cdhash_key(target).unwrap_or_else(|| format!("p:{}:{}", target.path, file_version(md)))
+}
+
+/// What became of an executed image between exec and our look at its path (audit AN-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageChange {
+    /// Nothing at the path any more: the image cannot be scanned nor quarantined.
+    Gone,
+    /// Another file (other dev / inode than the ES exec event) sits at the path: scanning it says
+    /// nothing about what runs.
+    Replaced,
+}
+
+/// Compare the stat of the path now with the image ES saw at exec. `None`: same file, or unknown (stat
+/// error other than « absent », or no dev / inode in the event).
+pub fn image_change(
+    target: &EsProcessInfo,
+    now: &std::io::Result<std::fs::Metadata>,
+) -> Option<ImageChange> {
+    match now {
+        Err(e) => matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+        .then_some(ImageChange::Gone),
+        Ok(md) => match (target.image_dev, target.image_ino) {
+            (Some(dev), Some(ino)) if (md.dev(), md.ino()) != (dev, ino) => {
+                Some(ImageChange::Replaced)
+            }
+            _ => None,
+        },
     }
+}
+
+/// Severity of the « image exécutée disparue ou remplacée » alert, `None` when no alert is due.
+///
+/// Rule (false positives): Apple binaries never get here, and teams of the trusted list are skipped
+/// by `scan_exec` before any check (their updaters replace their own binaries). Any other image —
+/// unsigned, ad hoc or signed by a Team ID that is not trusted (a Developer ID costs a dropper little) —
+/// follows one rule: replaced → medium (the file scanned is not the one running); gone → medium, low
+/// in the temp folders where compilers (`go run`) and installers run then delete scratch binaries.
+pub fn vanished_image_severity(target: &EsProcessInfo, change: ImageChange) -> Option<Severity> {
+    if target.is_platform_binary {
+        return None;
+    }
+    Some(match change {
+        ImageChange::Replaced => Severity::Medium,
+        ImageChange::Gone if in_temp_folder(Path::new(&target.path)) => Severity::Low,
+        ImageChange::Gone => Severity::Medium,
+    })
+}
+
+/// The « image exécutée disparue ou remplacée » alert (no quarantine: the image is not on disk).
+pub fn vanished_image_alert(
+    target: &EsProcessInfo,
+    change: ImageChange,
+    severity: Severity,
+) -> Alert {
+    let cd = target
+        .cdhash
+        .as_deref()
+        .map(|c| format!(" CDHash de l'image lancée : {}.", c.to_ascii_lowercase()))
+        .unwrap_or_default();
+    let (title, what) = match change {
+        ImageChange::Gone => (
+            "Image exécutée disparue",
+            "a été supprimé juste après son lancement : il n'a pas pu être analysé ni mis en quarantaine",
+        ),
+        ImageChange::Replaced => (
+            "Image exécutée remplacée",
+            "a été remplacé par un autre fichier juste après son lancement : le fichier présent n'est pas celui qui s'exécute",
+        ),
+    };
+    let mut a = actions::alert(
+        AlertKind::Suspicious,
+        severity,
+        title,
+        format!(
+            "Le programme {} (processus {}) {what}. Vérifiez ce processus s'il vous est inconnu.{cd}",
+            target.path, target.pid
+        ),
+    );
+    a.path = Some(target.path.clone());
+    a.process_pid = Some(target.pid);
+    a.process_path = Some(target.path.clone());
+    a
+}
+
+/// Throttle key of a vanished-image alert: path, CDHash of the image that ran and gone / replaced, so
+/// a harmless alert at a path never hides, within the window, the one for another image there.
+fn vanished_key(target: &EsProcessInfo, change: ImageChange) -> String {
+    let kind = match change {
+        ImageChange::Gone => "gone",
+        ImageChange::Replaced => "replaced",
+    };
+    let cd = target.cdhash.as_deref().unwrap_or("").to_ascii_lowercase();
+    format!("{kind}:{cd}:{}", target.path)
+}
+
+/// Same dev / inode as at exec, but the bytes now at the path are not the image ES reported (rewritten
+/// in place right after exec): the clean verdict is about another program. Only for a CDHash event, a
+/// complete scan and a file small enough for [`pb_engine::content_matches_cdhash`] to read it whole.
+fn rewritten_in_place(
+    already_changed: bool,
+    has_cdhash: bool,
+    content_matches: bool,
+    verdict: Verdict,
+    report_ok: bool,
+    size: u64,
+) -> bool {
+    !already_changed
+        && has_cdhash
+        && !content_matches
+        && verdict == Verdict::Clean
+        && report_ok
+        && size <= pb_engine::IN_MEMORY_LIMIT
+}
+
+async fn report_vanished_image(
+    ctx: &Arc<Ctx>,
+    shared: &RealtimeShared,
+    target: &EsProcessInfo,
+    change: ImageChange,
+) {
+    tracing::warn!(pid = target.pid, path = %target.path, ?change, "executed image gone or replaced");
+    let Some(severity) = vanished_image_severity(target, change) else {
+        return;
+    };
+    if !shared.vanished_first_seen(&vanished_key(target, change), Instant::now()) {
+        return;
+    }
+    let key = match change {
+        ImageChange::Gone => "exec-image-gone",
+        ImageChange::Replaced => "exec-image-replaced",
+    };
+    actions::raise_alert(
+        ctx,
+        vanished_image_alert(target, change, severity),
+        Some(key.into()),
+    )
+    .await;
 }
 
 /// Scan a just-executed binary; kill it on a signature hit.
@@ -604,11 +792,22 @@ pub async fn scan_exec(ctx: &Arc<Ctx>, shared: &Arc<RealtimeShared>, target: EsP
             }
         }
     }
-    let Ok(md) = tokio::fs::metadata(&path).await else {
+    let generation = ctx.engine_generation();
+    // An image already scanned clean under this CDHash needs nothing more, even if its file is gone.
+    if cdhash_key(&target)
+        .is_some_and(|k| shared.exec_cached(&k, generation) == Some(Verdict::Clean))
+    {
+        return;
+    }
+    let now = tokio::fs::metadata(&path).await;
+    let change = image_change(&target, &now);
+    if let Some(change) = change {
+        report_vanished_image(ctx, shared, &target, change).await;
+    }
+    let Ok(md) = now else {
         return;
     };
     let key = exec_key(&target, &md);
-    let generation = ctx.engine_generation();
     if shared.exec_cached(&key, generation) == Some(Verdict::Clean) {
         return;
     }
@@ -654,9 +853,22 @@ pub async fn scan_exec(ctx: &Arc<Ctx>, shared: &Arc<RealtimeShared>, target: EsP
     let cacheable = match (&report.sha256, key.strip_prefix("cd:")) {
         (Some(sha), Some(cd)) => {
             let (p, sha, cd) = (path.clone(), sha.clone(), cd.to_string());
-            tokio::task::spawn_blocking(move || pb_engine::content_matches_cdhash(&p, &sha, &cd))
-                .await
-                .unwrap_or(false)
+            let matches = tokio::task::spawn_blocking(move || {
+                pb_engine::content_matches_cdhash(&p, &sha, &cd)
+            })
+            .await
+            .unwrap_or(false);
+            if rewritten_in_place(
+                change.is_some(),
+                true,
+                matches,
+                verdict,
+                report.error.is_none(),
+                md.len(),
+            ) {
+                report_vanished_image(ctx, shared, &target, ImageChange::Replaced).await;
+            }
+            matches
         }
         (Some(_), None) => true,
         (None, _) => false,
@@ -728,5 +940,272 @@ mod tests {
         assert_eq!(s.exec_cached("k", 1), Some(Verdict::Clean));
         assert_eq!(s.exec_cached("k", 2), None);
         assert_eq!(s.exec_cached("x", 1), None);
+    }
+
+    /// AN-5: a script rewritten at the same size with its mtime put back (`touch -r`, `utimes`) or a file
+    /// renamed over the path must not hit the clean verdict cached for the old version.
+    #[test]
+    fn exec_cache_key_includes_inode_and_ctime() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.json");
+        std::fs::write(&path, b"{\"a\": 1}").unwrap();
+        let md0 = std::fs::metadata(&path).unwrap();
+        let k0 = script_key(&path, &md0);
+        assert!(
+            k0.contains(&format!(":{}:{}:", md0.dev(), md0.ino())),
+            "{k0}"
+        );
+        assert!(
+            k0.ends_with(&format!(":{}.{:09}", md0.ctime(), md0.ctime_nsec())),
+            "{k0}"
+        );
+
+        // Same inode, same size, mtime restored: only the ctime tells the versions apart.
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::write(&path, b"{\"b\": 2}").unwrap();
+        let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_modified(md0.modified().unwrap()).unwrap();
+        drop(f);
+        let md1 = std::fs::metadata(&path).unwrap();
+        assert_eq!((md1.ino(), md1.len()), (md0.ino(), md0.len()));
+        assert_eq!(md1.modified().unwrap(), md0.modified().unwrap());
+        assert_eq!(mtime_secs(&md1), mtime_secs(&md0));
+        assert_ne!(script_key(&path, &md1), k0);
+
+        // Another file renamed over the path: other inode.
+        let other = dir.path().join("other.json");
+        std::fs::write(&other, b"{\"c\": 3}").unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let md2 = std::fs::metadata(&path).unwrap();
+        assert_ne!(md2.ino(), md0.ino());
+        assert_ne!(script_key(&path, &md2), k0);
+
+        // Unsigned executable (no CDHash): same rule.
+        let t = EsProcessInfo {
+            path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        assert_ne!(exec_key(&t, &md1), exec_key(&t, &md0));
+        assert!(exec_key(&t, &md2).contains(&format!(":{}:", md2.ino())));
+        let signed = EsProcessInfo {
+            cdhash: Some("ABCD".into()),
+            ..t.clone()
+        };
+        assert_eq!(exec_key(&signed, &md0), "cd:abcd");
+    }
+
+    fn exec_event(path: &Path) -> EsProcessInfo {
+        let md = std::fs::metadata(path).unwrap();
+        EsProcessInfo {
+            pid: 4242,
+            path: path.to_string_lossy().into_owned(),
+            cdhash: Some("98C4FF44079AA2402973634BE3356FB3032594C1".into()),
+            codesigning_flags: CS_VALID | CS_ADHOC,
+            image_dev: Some(md.dev()),
+            image_ino: Some(md.ino()),
+            ..Default::default()
+        }
+    }
+
+    /// AN-7: an executable deleted or swapped right after exec raises an alert instead of a silent return.
+    #[test]
+    fn exec_image_gone_or_replaced_alerts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload");
+        std::fs::write(&path, b"\xcf\xfa\xed\xfe image").unwrap();
+        let target = exec_event(&path);
+
+        // Still the image that ran: nothing to say.
+        assert_eq!(image_change(&target, &std::fs::metadata(&path)), None);
+
+        // Replaced (rename over the path, as a dropper swapping in a benign file would).
+        let benign = dir.path().join("benign");
+        std::fs::write(&benign, b"#!/bin/sh\necho hi\n").unwrap();
+        std::fs::rename(&benign, &path).unwrap();
+        let change = image_change(&target, &std::fs::metadata(&path));
+        assert_eq!(change, Some(ImageChange::Replaced));
+        let sev = vanished_image_severity(&target, ImageChange::Replaced).unwrap();
+        assert_eq!(sev, Severity::Medium);
+        let a = vanished_image_alert(&target, ImageChange::Replaced, sev);
+        assert_eq!(
+            (a.kind, a.severity),
+            (AlertKind::Suspicious, Severity::Medium)
+        );
+        assert_eq!(a.title, "Image exécutée remplacée");
+        assert_eq!(a.path.as_deref(), Some(target.path.as_str()));
+        assert_eq!(a.process_pid, Some(4242));
+        assert!(a
+            .message
+            .contains("98c4ff44079aa2402973634be3356fb3032594c1"));
+        assert!(a.quarantine_id.is_none());
+
+        // Gone.
+        std::fs::remove_file(&path).unwrap();
+        let change = image_change(&target, &std::fs::metadata(&path));
+        assert_eq!(change, Some(ImageChange::Gone));
+        let a = vanished_image_alert(&target, ImageChange::Gone, Severity::Medium);
+        assert_eq!(a.title, "Image exécutée disparue");
+        assert!(a.message.contains("supprimé"));
+
+        // Unknown identity in the event: a file at the path is not called « replaced ».
+        std::fs::write(&path, b"x").unwrap();
+        let no_stat = EsProcessInfo {
+            image_dev: None,
+            image_ino: None,
+            ..target.clone()
+        };
+        assert_eq!(image_change(&no_stat, &std::fs::metadata(&path)), None);
+
+        // A Team ID that is not trusted (trusted ones never get here) follows the unsigned rule; Apple
+        // binaries are left alone; temp scratch binaries are low.
+        let dev_signed = EsProcessInfo {
+            codesigning_flags: CS_VALID,
+            team_id: Some("ABCDE12345".into()),
+            ..target.clone()
+        };
+        assert_eq!(
+            vanished_image_severity(&dev_signed, ImageChange::Gone),
+            vanished_image_severity(&target, ImageChange::Gone)
+        );
+        assert_eq!(
+            vanished_image_severity(&dev_signed, ImageChange::Replaced),
+            Some(Severity::Medium)
+        );
+        let dev_signed_tmp = EsProcessInfo {
+            path: "/private/tmp/x/payload".into(),
+            ..dev_signed.clone()
+        };
+        assert_eq!(
+            vanished_image_severity(&dev_signed_tmp, ImageChange::Gone),
+            Some(Severity::Low)
+        );
+        let apple = EsProcessInfo {
+            is_platform_binary: true,
+            ..target.clone()
+        };
+        assert_eq!(vanished_image_severity(&apple, ImageChange::Gone), None);
+        let scratch = EsProcessInfo {
+            path: "/private/var/folders/xy/T/go-build1/b001/exe/main".into(),
+            ..target.clone()
+        };
+        assert_eq!(
+            vanished_image_severity(&scratch, ImageChange::Gone),
+            Some(Severity::Low)
+        );
+        let home = EsProcessInfo {
+            path: "/Users/q/.local/bin/payload".into(),
+            ..target.clone()
+        };
+        assert_eq!(
+            vanished_image_severity(&home, ImageChange::Gone),
+            Some(Severity::Medium)
+        );
+
+        // One alert per (path, CDHash, gone / replaced) and window.
+        let s = RealtimeShared::default();
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(60);
+        let k = vanished_key;
+        assert!(s.vanished_first_seen(&k(&home, ImageChange::Gone), t0));
+        assert!(!s.vanished_first_seen(&k(&home, ImageChange::Gone), t1));
+        // Same path, another image (the real payload after a harmless one): alerted.
+        let payload = EsProcessInfo {
+            cdhash: Some("00112233445566778899AABBCCDDEEFF00112233".into()),
+            ..home.clone()
+        };
+        assert!(s.vanished_first_seen(&k(&payload, ImageChange::Gone), t1));
+        // Same path and image, replaced instead of gone: alerted.
+        assert!(s.vanished_first_seen(&k(&home, ImageChange::Replaced), t1));
+        assert!(s.vanished_first_seen(&k(&target, ImageChange::Gone), t0));
+        assert!(s.vanished_first_seen(&k(&home, ImageChange::Gone), t0 + VANISHED_ALERT_WINDOW));
+        // CDHash case does not matter.
+        let lower = EsProcessInfo {
+            cdhash: home.cdhash.as_deref().map(str::to_ascii_lowercase),
+            ..home.clone()
+        };
+        assert_eq!(k(&lower, ImageChange::Gone), k(&home, ImageChange::Gone));
+    }
+
+    /// AN-7: rewritten in place (same dev / inode) with bytes that are not the image ES reported.
+    #[test]
+    fn exec_image_rewritten_in_place_is_replaced() {
+        use sha2::Digest;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload");
+        std::fs::write(&path, b"\xcf\xfa\xed\xfe image").unwrap();
+        let target = exec_event(&path);
+        // Rewritten in place: same inode, so the stat check sees nothing…
+        std::fs::write(&path, b"#!/bin/sh\necho hi\n").unwrap();
+        let md = std::fs::metadata(&path).unwrap();
+        assert_eq!(image_change(&target, &Ok(md.clone())), None);
+        // …but the bytes do not carry the exec CDHash.
+        let sha = hex::encode(sha2::Sha256::digest(std::fs::read(&path).unwrap()));
+        let cd = target.cdhash.clone().unwrap();
+        let matches = pb_engine::content_matches_cdhash(&path, &sha, &cd);
+        assert!(!matches);
+        assert!(rewritten_in_place(
+            false,
+            true,
+            matches,
+            Verdict::Clean,
+            true,
+            md.len()
+        ));
+        // Not twice (already gone / replaced), not without CDHash, not when the bytes are the image,
+        // not on a detection (the malware alert says it), not on a partial scan or a file too big to be
+        // read whole.
+        assert!(!rewritten_in_place(
+            true,
+            true,
+            false,
+            Verdict::Clean,
+            true,
+            10
+        ));
+        assert!(!rewritten_in_place(
+            false,
+            false,
+            false,
+            Verdict::Clean,
+            true,
+            10
+        ));
+        assert!(!rewritten_in_place(
+            false,
+            true,
+            true,
+            Verdict::Clean,
+            true,
+            10
+        ));
+        assert!(!rewritten_in_place(
+            false,
+            true,
+            false,
+            Verdict::Malicious,
+            true,
+            10
+        ));
+        assert!(!rewritten_in_place(
+            false,
+            true,
+            false,
+            Verdict::Clean,
+            false,
+            10
+        ));
+        let big = pb_engine::IN_MEMORY_LIMIT + 1;
+        assert!(!rewritten_in_place(
+            false,
+            true,
+            false,
+            Verdict::Clean,
+            true,
+            big
+        ));
+        assert_eq!(
+            vanished_image_severity(&target, ImageChange::Replaced),
+            Some(Severity::Medium)
+        );
     }
 }
