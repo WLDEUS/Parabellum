@@ -1,0 +1,8 @@
+Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=acme.example
+Authentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=acme.example
+From: dpo@acme.example
+To: me@free.fr
+Subject: Re: demande
+
+Fait.
+.

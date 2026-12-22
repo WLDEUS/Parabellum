@@ -1,0 +1,141 @@
+name: Fuzzing
+
+# Envoie des entrées hostiles aux parseurs (voir fuzz/README.md). Chaque jour, à la demande, et sur les
+# pull requests qui touchent au harnais. Le corpus n'est pas conservé ; l'entrée d'un crash l'est.
+
+on:
+  schedule:
+    - cron: "11 3 * * *" # 03:11 UTC, à l'écart des entraînements et de la base nocturne
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Durée par cible en secondes (3600 au plus)
+        default: "900"
+      planted_crash:
+        description: Lancer seulement la cible témoin (le run doit être rouge)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.planted_crash == true && '["planted_crash"]' || '["app_messages","worker_messages","update_archive","update_manifest","mail","vpn_profile"]') }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # branch "stable" (2026-10)
+        with:
+          toolchain: nightly-2026-12-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz -> target
+          shared-key: fuzz
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-fuzz (pinned, locked dependencies)
+        run: cargo install --locked cargo-fuzz --version 0.13.2
+      - name: Same dependency versions as the daemon
+        run: python3 fuzz/check_lock.py
+      - name: Build
+        run: cargo +nightly-2026-12-15 fuzz build "$TARGET"
+      - name: Fuzz
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_SECONDS: ${{ inputs.seconds }}
+        run: |
+          case "$EVENT" in
+            pull_request) duration=120 ;;
+            workflow_dispatch) duration="${INPUT_SECONDS:-900}" ;;
+            *) duration=900 ;;
+          esac
+          if [[ ! "$duration" =~ ^[1-9][0-9]{0,5}$ ]]; then
+            echo "::error::seconds doit être un entier positif"
+            exit 1
+          fi
+          if ((duration > 3600)); then duration=3600; fi
+          case "$TARGET" in
+            mail) max_len=32768 ;;
+            vpn_profile) max_len=8192 ;;
+            planted_crash) max_len=64 ;;
+            *) max_len=16384 ;;
+          esac
+          mkdir -p "fuzz/corpus/$TARGET"
+          cargo +nightly-2026-12-15 fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- \
+            -max_total_time="$duration" -rss_limit_mb=4096 -timeout=25 -max_len="$max_len"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          retention-days: 14
+          if-no-files-found: ignore
+
+  selftest:
+    name: Harness can fail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # branch "stable" (2026-10)
+        with:
+          toolchain: nightly-2026-12-15
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz -> target
+          shared-key: fuzz
+          save-if: false
+      - name: Install cargo-fuzz (pinned, locked dependencies)
+        run: cargo install --locked cargo-fuzz --version 0.13.2
+      - name: The planted crash must be caught and its input kept
+        run: |
+          cargo +nightly-2026-12-15 fuzz build planted_crash
+          mkdir -p fuzz/corpus/planted_crash
+          if cargo +nightly-2026-12-15 fuzz run planted_crash fuzz/corpus/planted_crash fuzz/seeds/planted_crash -- \
+            -max_total_time=60; then
+            echo "::error::la cible témoin n'a pas échoué"
+            exit 1
+          fi
+          if ! compgen -G "fuzz/artifacts/planted_crash/crash-*" >/dev/null; then
+            echo "::error::échec sans entrée conservée"
+            exit 1
+          fi
+
+  cargo-deny:
+    name: Fuzz dependencies (cargo-deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # branch "stable" (2026-10)
+        with:
+          toolchain: stable
+      - name: Install cargo-deny (pinned, locked dependencies)
+        run: cargo install --locked cargo-deny --version 0.22.0
+      - name: cargo deny
+        run: cargo deny --manifest-path fuzz/Cargo.toml --locked --config deny.toml check advisories sources bans
