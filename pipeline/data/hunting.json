@@ -15,7 +15,7 @@
       "description": "Hidden (dot-prefixed) launchd property lists."
     },
     "launchd_unsigned_programs": {
-      "query": "SELECT l.path AS plist, l.label, l.program, s.signed, s.identifier, s.team_identifier, s.authority FROM launchd l JOIN signature s ON s.path = l.program WHERE l.program != '' AND l.program NOT LIKE '/System/%' AND l.program NOT LIKE '/usr/libexec/%' AND s.signed = 0;",
+      "query": "SELECT l.path AS plist, l.label, l.program, s.signed, s.identifier, s.team_identifier, s.authority FROM launchd l JOIN signature s ON s.path = l.program WHERE l.program NOT IN ('', '/usr/sbin/snmpd') AND (l.program LIKE '%/../%' OR l.program LIKE '/System/Volumes/Data/%' OR (l.program NOT LIKE '/System/%' AND l.program NOT LIKE '/usr/libexec/%')) AND s.signed = 0 AND NOT (l.program NOT LIKE '%/../%' AND l.program LIKE '/Library/Apple/%' AND COALESCE((SELECT MIN(a.signed = 1 AND COALESCE(a.authority, '') IN ('Software Signing', 'macOS Software Signing')) FROM signature a WHERE a.path = l.program AND a.hash_resources = 0), 0) = 1);",
       "interval": 86400,
       "snapshot": true,
       "description": "Launchd jobs whose executable is not code-signed."
@@ -51,13 +51,13 @@
       "description": "Processes executing from temporary, shared or hidden paths."
     },
     "processes_unsigned": {
-      "query": "SELECT p.pid, p.name, p.path, s.signed, s.identifier, s.team_identifier FROM processes p JOIN signature s ON s.path = p.path WHERE p.path != '' AND p.path NOT LIKE '/System/%' AND p.path NOT LIKE '/usr/%' AND p.path NOT LIKE '/bin/%' AND p.path NOT LIKE '/sbin/%' AND s.signed = 0;",
+      "query": "SELECT p.pid, p.name, p.path, s.signed, s.identifier, s.team_identifier FROM processes p JOIN signature s ON s.path = p.path WHERE p.path != '' AND p.path NOT LIKE '/System/%' AND p.path NOT LIKE '/usr/%' AND p.path NOT LIKE '/bin/%' AND p.path NOT LIKE '/sbin/%' AND s.signed = 0 AND NOT (p.path LIKE '/Library/Apple/%' AND COALESCE((SELECT MIN(a.signed = 1 AND COALESCE(a.authority, '') IN ('Software Signing', 'macOS Software Signing')) FROM signature a WHERE a.path = p.path AND a.hash_resources = 0), 0) = 1);",
       "interval": 86400,
       "snapshot": true,
       "description": "Running unsigned executables outside the system volume."
     },
     "listening_ports_unsigned": {
-      "query": "SELECT DISTINCT lp.port, lp.protocol, lp.address, p.pid, p.name, p.path FROM listening_ports lp JOIN processes p USING (pid) JOIN signature s ON s.path = p.path WHERE lp.port != 0 AND lp.address NOT IN ('127.0.0.1', '::1') AND s.signed = 0;",
+      "query": "SELECT DISTINCT lp.port, lp.protocol, lp.address, p.pid, p.name, p.path FROM listening_ports lp JOIN processes p USING (pid) JOIN signature s ON s.path = p.path WHERE lp.port != 0 AND lp.address NOT IN ('127.0.0.1', '::1') AND s.signed = 0 AND NOT (p.path LIKE '/Library/Apple/%' AND COALESCE((SELECT MIN(a.signed = 1 AND COALESCE(a.authority, '') IN ('Software Signing', 'macOS Software Signing')) FROM signature a WHERE a.path = p.path AND a.hash_resources = 0), 0) = 1);",
       "interval": 86400,
       "snapshot": true,
       "description": "Unsigned processes listening on non-loopback addresses (backdoors, reverse shells)."
