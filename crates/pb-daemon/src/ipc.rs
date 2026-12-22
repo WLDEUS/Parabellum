@@ -509,7 +509,7 @@ async fn handle_connection(ctx: Arc<Ctx>, stream: UnixStream, limits: ConnLimits
                                     ctx.bus.subscribe(),
                                     out_tx.clone(),
                                     kill.clone(),
-                                    (peer.can_mutate && !peer.cli) || peer.admin,
+                                    peer.sees_sensitive(),
                                 ));
                             }
                             ResponseEnvelope::ok_empty(id)

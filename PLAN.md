@@ -74,7 +74,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 
 ## Revue de sécurité : constats moyens (docs/AUDIT-2026-12-21.md)
 
-- [ ] **T8 · Ne pas montrer les chemins sensibles à un pair IPC non fiable (IPC-8)**
+- [x] **T8 · Ne pas montrer les chemins sensibles à un pair IPC non fiable (IPC-8)**
   - Goal: `ListJobs`, `ListAlerts` et `ListQuarantine` appliquent à un pair non fiable la même politique que `event_is_sensitive` : chemins rédigés (ou admin exigé), comme IPC-1 / IPC-2.
   - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib router::tests::untrusted_peer_lists_without_sensitive_paths -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
