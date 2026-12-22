@@ -105,6 +105,38 @@ public struct CleanCategoryReport: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+// The CLI sends category titles and descriptions in French (`rules.rs`): known categories are translated
+// here, unknown ones keep the text received.
+extension CleanCategoryReport {
+    public var displayTitle: String {
+        switch category {
+        case .caches: return String(localized: "Caches des applications")
+        case .browserCaches: return String(localized: "Caches des navigateurs")
+        case .developerCaches: return String(localized: "Outils de développement")
+        case .logs: return String(localized: "Journaux")
+        case .downloads: return String(localized: "Installeurs téléchargés")
+        case .largeFiles: return String(localized: "Gros fichiers anciens")
+        case .appLeftovers: return String(localized: "Restes d'applications")
+        case .trash: return String(localized: "Corbeille")
+        case .unknown: return title
+        }
+    }
+
+    public var displayDescription: String {
+        switch category {
+        case .caches: return String(localized: "Fichiers temporaires que les applications recréent toutes seules. Les caches d'Apple et du système ne sont jamais touchés.")
+        case .browserCaches: return String(localized: "Pages et images gardées par Chrome, Brave, Edge, Firefox, Safari… Jamais les cookies, l'historique, les mots de passe ni les profils.")
+        case .developerCaches: return String(localized: "Xcode, simulateurs, Homebrew, npm, Yarn, pip, cargo, Go… Recréés ou retéléchargés à la demande ; les dossiers des projets ne sont jamais touchés.")
+        case .logs: return String(localized: "Journaux et rapports de plantage de plus de 30 jours.")
+        case .downloads: return String(localized: "Images disque, paquets et archives d'applications de plus de 30 jours dans Téléchargements. À vérifier : rien n'est coché d'office.")
+        case .largeFiles: return String(localized: "Plus de 500 Mo, pas ouverts depuis 6 mois (hors Bibliothèque, Photos et Musique). À vérifier : rien n'est coché d'office.")
+        case .appLeftovers: return String(localized: "Données d'applications désinstallées. Les caches sont cochés ; réglages et données sont à vérifier.")
+        case .trash: return String(localized: "Vider la corbeille est définitif.")
+        case .unknown: return description
+        }
+    }
+}
+
 public struct CleanScanReport: Codable, Sendable, Hashable {
     public let generatedAt: Int64
     public let durationMs: Int

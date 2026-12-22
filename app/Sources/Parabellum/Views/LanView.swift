@@ -51,6 +51,7 @@ struct LanView: View {
             }
             .padding(20)
         }
+        .searchable(text: $store.search, placement: .toolbar, prompt: "Nom, IP, fabricant…")
         .navigationTitle("Réseau local")
         .toolbar {
             ToolbarItem {
@@ -79,26 +80,14 @@ struct LanView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 12) {
-            Picker("Filtre", selection: $store.filter) {
-                ForEach(LanFilter.allCases) { f in
-                    Text("\(f.label) (\(store.count(f)))").tag(f)
-                }
+        Picker("Filtre", selection: $store.filter) {
+            ForEach(LanFilter.allCases) { f in
+                Text("\(f.label) (\(store.count(f)))").tag(f)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 480)
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Nom, IP, fabricant…", text: $store.search)
-                    .textFieldStyle(.plain)
-                    .frame(width: 180)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .glassCapsule()
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: 480)
     }
 
     private func emptyDevices(_ network: LanNetwork) -> some View {
@@ -179,12 +168,12 @@ private struct LanHeaderCard: View {
                     Circle().fill(Brand.indigo.opacity(0.18)).frame(width: 64, height: 64)
                     Image(systemName: network.trusted ? "wifi.router.fill" : "wifi.router")
                         .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Brand.gradient)
+                        .foregroundStyle(Brand.accent)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Text(network.name.isEmpty ? "Réseau actuel" : network.name)
-                            .font(.system(.title2, design: .rounded).weight(.semibold))
+                            .font(.title2.weight(.semibold))
                         networkPicker
                     }
                     HStack(spacing: 6) {
@@ -278,14 +267,15 @@ private struct LanHeaderCard: View {
             } label: {
                 if store.isScanning || model.isBusy(LanStore.scanKey) {
                     HStack(spacing: 6) {
-                        ProgressView().controlSize(.small).tint(.white)
+                        ProgressView().controlSize(.small)
                         Text("Analyse…")
                     }
                 } else {
                     Label("Analyser maintenant", systemImage: "dot.radiowaves.up.forward")
                 }
             }
-            .buttonStyle(.brand)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
             .disabled(store.isScanning || !network.current)
             if !network.trusted && network.current {
                 Button("Lecture passive seulement") { Task { await store.scan(active: false) } }
@@ -310,7 +300,7 @@ struct LanDeviceCard: View {
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(tint)
                     .frame(width: 46, height: 46)
-                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous))
                 Circle()
                     .fill(device.online ? Color.green : Color.gray.opacity(0.6))
                     .frame(width: 10, height: 10)
@@ -341,7 +331,7 @@ struct LanDeviceCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassSurface(cornerRadius: 16, tint: device.isUnknown && device.isNew() ? Color.orange : nil)
+        .glassSurface(tint: device.isUnknown && device.isNew() ? Color.orange : nil)
         .scaleEffect(hover ? 1.015 : 1)
         .animation(.snappy(duration: 0.18), value: hover)
         .onHover { hover = $0 }
@@ -473,9 +463,9 @@ private struct LanDeviceSheet: View {
         HStack(spacing: 14) {
             Image(systemName: device.deviceType.symbol)
                 .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(Brand.gradient)
+                .foregroundStyle(Brand.accent)
                 .frame(width: 60, height: 60)
-                .glassSurface(cornerRadius: 16)
+                .glassSurface()
             VStack(alignment: .leading, spacing: 4) {
                 Text(device.displayName).font(.title2.weight(.semibold))
                 Text(device.deviceType.label).foregroundStyle(.secondary)
@@ -541,7 +531,7 @@ private struct LanDeviceSheet: View {
                     } label: {
                         Label("Je connais cet appareil", systemImage: "checkmark.seal")
                     }
-                    .buttonStyle(.brand)
+                    .buttonStyle(.borderedProminent)
                     .help("Demande une autorisation administrateur")
                 }
             }
@@ -557,16 +547,16 @@ private struct LanDeviceSheet: View {
         case 25: return "SMTP"
         case 53: return "DNS"
         case 80: return "HTTP"
-        case 139, 445: return "Partage de fichiers (SMB)"
+        case 139, 445: return String(localized: "Partage de fichiers (SMB)")
         case 443: return "HTTPS"
-        case 515, 631, 9100: return "Impression"
+        case 515, 631, 9100: return String(localized: "Impression")
         case 548: return "AFP"
         case 554: return String(localized: "Flux vidéo (RTSP)")
         case 3389: return String(localized: "Bureau à distance")
         case 5000: return "UPnP / NAS"
         case 5900: return String(localized: "Partage d'écran (VNC)")
-        case 8008, 8080: return "HTTP alternatif"
-        case 8443: return "HTTPS alternatif"
+        case 8008, 8080: return String(localized: "HTTP alternatif")
+        case 8443: return String(localized: "HTTPS alternatif")
         default: return ""
         }
     }

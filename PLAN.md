@@ -18,6 +18,36 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Security review: oui | non
 ```
 
+## Interface alignée sur macOS Sequoia
+
+- [x] **T30 · Socle visuel natif**
+  - Goal: Les composants communs, la barre latérale et le menu de l'app suivent le style de macOS Sequoia (couleur d'accentuation du système, police système, fonds et groupes comme dans Réglages Système, sélection native) au lieu du décor maison.
+  - Files: `app/Sources/Parabellum/Design.swift`, `app/Sources/Parabellum/ParabellumApp.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Sources/Parabellum/Views/MenuBarContentView.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE 'AuroraBackground|auroraBackground|BrandButtonStyle|design: \.(rounded|serif)' app/Sources/Parabellum/Design.swift app/Sources/Parabellum/ParabellumApp.swift app/Sources/Parabellum/Views/CommonViews.swift app/Sources/Parabellum/Views/MainWindowView.swift app/Sources/Parabellum/Views/MenuBarContentView.swift`
+  - Model: sonnet
+  - Security review: non
+
+- [x] **T31 · Écrans sur le socle natif**
+  - Goal: Tous les écrans utilisent les boutons, polices, rayons et champs de recherche natifs du socle T30, sans style maison restant (le PDF du rapport garde sa mise en page).
+  - Files: `app/Sources/Parabellum/Views/DashboardView.swift`, `app/Sources/Parabellum/Views/LanView.swift`, `app/Sources/Parabellum/Views/PermissionsView.swift`, `app/Sources/Parabellum/Views/VaultView.swift`, `app/Sources/Parabellum/Views/CleaningView.swift`, `app/Sources/Parabellum/Views/IntelligenceView.swift`, `app/Sources/Parabellum/Views/TravelViews.swift`, `app/Sources/Parabellum/Views/ReportView.swift`, `app/Sources/Parabellum/Views/ReportCharts.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/PrivacyToolsViews.swift`, `app/Sources/Parabellum/Design.swift` (retrait de `glassCapsule`), `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE 'buttonStyle\(\.brand\)|design: \.rounded|Brand\.gradient|cornerRadius: (1[1-9]|2[0-9])' app/Sources/Parabellum/Views --include='*.swift' --exclude=ReportPDF.swift && ! grep -rn glassCapsule app/Sources`
+  - Model: sonnet
+  - Security review: non
+
+- [x] **T32 · Défauts de mise en page vus sur le Mac**
+  - Goal: L'écran Analyse occupe toute la largeur avec ses boutons lisibles, les dossiers surveillés des Réglages n'affichent plus un faux libellé, le mode Voyage date son activation et les tuiles de chiffres d'une même rangée ont la même hauteur.
+  - Files: `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/TravelViews.swift`, `app/Sources/Parabellum/Design.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `grep -q 'reservesSpace: true' app/Sources/Parabellum/Design.swift && ! grep -q 'TextField(placeholder, text' app/Sources/Parabellum/Views/CommonViews.swift && grep -q 'maxWidth: .infinity, minHeight: 280' app/Sources/Parabellum/Views/ScanView.swift && ! grep -n 'PBFormat.time(since)' app/Sources/Parabellum/Views/TravelViews.swift`
+  - Model: sonnet
+  - Security review: non
+
+- [x] **T33 · Textes français restants dans l'interface anglaise**
+  - Goal: Tout texte écrit dans l'app (hors messages du daemon) est traduit en anglais, y compris les mots isolés passés comme `String` que le contrôle de langue ne repère pas.
+  - Files: `app/Sources/Parabellum/`, `app/Sources/ParabellumKit/`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE '(\? |: |, |\(|return )"(Actif|Inactif|Actif \(automatique\)|Aucune|Jamais|Secteur|utilisateur|Alertes ouvertes|Persistance|Demandes|Abouties|Action requise|analyses|alertes|Tests de fuite|Ouvrir Freebox OS|Choisir…|Voir|Connexion…|Service injoignable|Chargement…|1 alerte ouverte|Base de menaces absente)"' app/Sources --include='*.swift' | grep -vE 'localized: |Text\("|Label\("|Button\("|ProgressView\("|navigationTitle\("|\.value\("' | grep .`
+  - Model: sonnet
+  - Security review: non
+
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
 - [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**
