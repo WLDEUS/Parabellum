@@ -153,7 +153,7 @@ impl Job {
 pub enum CancelOutcome {
     /// Running job flagged; it will finish as `cancelled`.
     Signalled,
-    /// Queued job removed (caller persists it).
+    /// Queued job removed: the caller must call [`finalize_dequeued`], which writes it.
     Dequeued(Arc<Job>),
     NotFound,
 }
@@ -165,6 +165,24 @@ struct Inner {
     /// Downloads batch) so "Analyser" never waits behind it. A full scan (hours) has its own slot on top:
     /// it neither waits for nor blocks the others.
     running: Vec<Arc<Job>>,
+    /// Jobs whose stored row may still be behind: first write under way, or cancelled in the queue and not
+    /// written yet. They take no slot, but stay visible so that nobody trusts the stale row.
+    settling: Vec<Arc<Job>>,
+}
+
+/// Keeps a job in `Inner::settling` until its row is written (also if the caller is dropped meanwhile).
+struct Settling<'a> {
+    jobs: &'a JobManager,
+    id: String,
+}
+
+impl Drop for Settling<'_> {
+    fn drop(&mut self) {
+        let mut g = self.jobs.lock();
+        if let Some(pos) = g.settling.iter().position(|j| j.id == self.id) {
+            g.settling.remove(pos);
+        }
+    }
 }
 
 /// Queue + running slots.
@@ -201,20 +219,35 @@ impl JobManager {
         Ok(())
     }
 
-    /// Queued or running job by id.
+    fn settling(&self, job: &Arc<Job>) -> Settling<'_> {
+        self.lock().settling.push(job.clone());
+        Settling {
+            jobs: self,
+            id: job.id.clone(),
+        }
+    }
+
+    /// Queued or running job by id (or one whose row is still being written).
     pub fn get(&self, id: &str) -> Option<Arc<Job>> {
         let g = self.lock();
         g.running
             .iter()
             .chain(g.queue.iter())
+            .chain(g.settling.iter())
             .find(|j| j.id == id)
             .cloned()
     }
 
-    /// Running job first, then queued ones.
+    /// Running job first, then queued ones, then those whose row is still being written.
     pub fn active(&self) -> Vec<Arc<Job>> {
         let g = self.lock();
-        g.running.iter().chain(g.queue.iter()).cloned().collect()
+        let mut out: Vec<Arc<Job>> = g.running.iter().chain(g.queue.iter()).cloned().collect();
+        for j in &g.settling {
+            if !out.iter().any(|o| o.id == j.id) {
+                out.push(j.clone());
+            }
+        }
+        out
     }
 
     /// Wake the runner (battery state changed: deferred jobs may run now).
@@ -228,7 +261,11 @@ impl JobManager {
 
     /// Is a job with this origin queued or running?
     pub fn has_active(&self, origin: ScanOrigin) -> bool {
-        self.active().iter().any(|j| j.origin() == origin)
+        let g = self.lock();
+        g.running
+            .iter()
+            .chain(g.queue.iter())
+            .any(|j| j.origin() == origin)
     }
 
     pub fn cancel(&self, id: &str) -> CancelOutcome {
@@ -240,8 +277,9 @@ impl JobManager {
         if let Some(pos) = g.queue.iter().position(|j| j.id == id) {
             if let Some(j) = g.queue.remove(pos) {
                 j.cancel();
-                j.set_state(JobState::Cancelled);
                 j.finished_at.store(pb_core::now_ts(), Ordering::Relaxed);
+                j.set_state(JobState::Cancelled);
+                g.settling.push(j.clone());
                 return CancelOutcome::Dequeued(j);
             }
         }
@@ -289,18 +327,39 @@ pub async fn submit(ctx: &Arc<Ctx>, spec: JobSpec) -> Result<String, pb_core::ip
     use pb_core::ipc::{ErrorCode, IpcError};
     let job = Job::new(spec);
     let summary = job.summary();
+    let settling = ctx.jobs.settling(&job);
     ctx.jobs
         .enqueue(job.clone())
         .map_err(|_| IpcError::new(ErrorCode::Busy, "trop d'analyses en attente"))?;
-    if let Err(e) = ctx.store.run(move |s| s.upsert_job(&summary)).await {
-        tracing::warn!(error = %e, "cannot persist job");
-    }
+    store_first(ctx, &job, summary).await;
+    drop(settling);
     tracing::info!(job = %job.id, origin = ?job.origin(), paths = job.spec.roots.len(), "scan job queued");
     Ok(job.id.clone())
 }
 
+/// First write of a job. The runner may already be done with it: this write can land after the final one
+/// and undo it, so write again until the row says what the job says.
+async fn store_first(ctx: &Arc<Ctx>, job: &Arc<Job>, mut summary: ScanJobSummary) {
+    loop {
+        let written = summary.state;
+        if let Err(e) = ctx.store.run(move |s| s.upsert_job(&summary)).await {
+            tracing::warn!(error = %e, "cannot persist job");
+            return;
+        }
+        summary = job.summary();
+        if summary.state == written {
+            return;
+        }
+    }
+}
+
 /// Persist a cancelled-while-queued job and tell subscribers.
 pub async fn finalize_dequeued(ctx: &Arc<Ctx>, job: Arc<Job>) {
+    // Registered by `JobManager::cancel`; released once the row is written.
+    let _settling = Settling {
+        jobs: &ctx.jobs,
+        id: job.id.clone(),
+    };
     let summary = job.summary();
     let s2 = summary.clone();
     if let Err(e) = ctx.store.run(move |s| s.upsert_job(&s2)).await {
@@ -612,6 +671,82 @@ mod tests {
         // Low battery: the automatic full scan waits.
         assert!(m.take_next(true).is_none());
         assert_eq!(m.take_next(false).unwrap().id, full2.id);
+    }
+
+    fn ctx(root: &std::path::Path) -> Arc<Ctx> {
+        let paths = pb_core::paths::Paths::with_root(root);
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            pb_core::config::Config::default(),
+        ))
+    }
+
+    /// States of `id` as told by `ListJobs` and `GetJob`.
+    async fn reported(ctx: &Arc<Ctx>, id: &str) -> (JobState, JobState) {
+        use pb_core::ipc::Request;
+        let root = crate::router::Peer {
+            uid: 0,
+            pid: None,
+            exe: None,
+            can_mutate: true,
+            admin: true,
+            cli: true,
+        };
+        let list = Request::ListJobs { limit: 10 };
+        let list = crate::router::handle(ctx, &root, list).await.unwrap();
+        let list: Vec<ScanJobSummary> = serde_json::from_value(list).unwrap();
+        let get = Request::GetJob { job_id: id.into() };
+        let get = crate::router::handle(ctx, &root, get).await.unwrap();
+        let get: pb_core::model::ScanJobDetail = serde_json::from_value(get).unwrap();
+        let one: Vec<_> = list.iter().filter(|s| s.job_id == id).collect();
+        assert_eq!(one.len(), 1);
+        (one[0].state, get.summary.state)
+    }
+
+    /// Between the cancellation of a queued job and its write, the row still says `queued`.
+    #[tokio::test]
+    async fn cancelled_queued_job_is_never_reported_failed() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = ctx(d.path());
+        let id = submit(&ctx, spec(ScanOrigin::Iphone)).await.unwrap();
+        assert!(ctx.jobs.has_active(ScanOrigin::Iphone));
+        let CancelOutcome::Dequeued(job) = ctx.jobs.cancel(&id) else {
+            panic!("not dequeued");
+        };
+        let cancelled = (JobState::Cancelled, JobState::Cancelled);
+        assert_eq!(reported(&ctx, &id).await, cancelled);
+        assert!(!ctx.jobs.has_active(ScanOrigin::Iphone), "slot is free");
+        finalize_dequeued(&ctx, job).await;
+        assert!(ctx.jobs.get(&id).is_none() && ctx.jobs.active().is_empty());
+        assert_eq!(reported(&ctx, &id).await, cancelled);
+    }
+
+    /// The first write (`queued`) lands after the final one.
+    #[tokio::test]
+    async fn late_first_write_does_not_undo_the_result() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = ctx(d.path());
+        let job = Job::new(spec(ScanOrigin::Manual));
+        let first = job.summary();
+        let settling = ctx.jobs.settling(&job);
+        job.threats.store(2, Ordering::Relaxed);
+        job.set_state(JobState::Finished);
+        persist(&ctx, &job).await;
+        // The late write, then its correction: the job stays visible in between.
+        let stale = first.clone();
+        ctx.store.run(move |s| s.upsert_job(&stale)).await.unwrap();
+        let finished = (JobState::Finished, JobState::Finished);
+        assert_eq!(reported(&ctx, &job.id).await, finished);
+        store_first(&ctx, &job, first).await;
+        drop(settling);
+        assert!(ctx.jobs.active().is_empty());
+        assert_eq!(reported(&ctx, &job.id).await, finished);
+        let row = ctx.store.get_job_summary(&job.id).unwrap().unwrap();
+        assert_eq!(row.threats, 2);
     }
 
     #[test]

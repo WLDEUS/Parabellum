@@ -22,6 +22,8 @@ const UPDATE_WAIT: Duration = Duration::from_secs(30 * 60);
 /// Delay between two looks at a running job: short at first, then doubled up to the maximum.
 const POLL_FIRST: Duration = Duration::from_millis(100);
 const POLL_MAX: Duration = Duration::from_secs(1);
+/// How long the end-of-scan event may trail behind the job list.
+const EVENT_GRACE: Duration = Duration::from_secs(1);
 
 /// CLI errors.
 #[derive(Debug, thiserror::Error)]
@@ -705,9 +707,28 @@ fn run_job(
     }
     let mut shown = false;
     let mut pause = POLL_FIRST;
-    let summary = 'wait: loop {
-        let s = job_summary(c, &j.job_id)?;
-        if !matches!(s.state, JobState::Queued | JobState::Running) {
+    let summary = loop {
+        let seen = job_summary(c, &j.job_id);
+        let ended = match &seen {
+            Ok(s) => !matches!(s.state, JobState::Queued | JobState::Running),
+            Err(CliError::Usage(_)) => true,
+            Err(_) => return seen.map(|_| EXIT_ERROR),
+        };
+        // `failed` or unknown job: maybe only the write was refused, the event has the real result.
+        let doubtful = ended && !matches!(&seen, Ok(s) if s.state != JobState::Failed);
+        let announced = finished.as_ref().and_then(|rx| {
+            let wait = if doubtful {
+                EVENT_GRACE
+            } else {
+                Duration::ZERO
+            };
+            announced_end(rx, &j.job_id, wait)
+        });
+        if let Some(s) = announced {
+            break s;
+        }
+        let s = seen?;
+        if ended {
             break s;
         }
         if io.progress && !cli.json {
@@ -717,11 +738,6 @@ fn run_job(
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(POLL_MAX);
-        for s in finished.iter().flat_map(|rx| rx.try_iter()) {
-            if s.job_id == j.job_id {
-                break 'wait s;
-            }
-        }
     };
     if shown {
         writeln!(io.err)?;
@@ -775,6 +791,23 @@ fn finished_scans(cli: &Cli) -> Option<std::sync::mpsc::Receiver<ScanJobSummary>
         }
     });
     Some(rx)
+}
+
+/// The announced end of `job_id`, waiting at most `wait` for it.
+fn announced_end(
+    rx: &std::sync::mpsc::Receiver<ScanJobSummary>,
+    job_id: &str,
+    wait: Duration,
+) -> Option<ScanJobSummary> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(s) if s.job_id == job_id => return Some(s),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
 }
 
 /// State of one job, from the job list: the only view of a job the service gives without sudo (paths
@@ -947,9 +980,16 @@ mod tests {
         }
     }
 
-    /// The database refuses the final state: the job list says `running` for ever, only the event tells.
+    /// The database refuses the final state: only the event has the result, whether the job list says
+    /// `running`, `failed` with stale counters, or nothing at all.
     #[test]
     fn scan_with_sudo_ends_even_if_the_result_is_not_stored() {
+        for listed in [Some(JobState::Running), Some(JobState::Failed), None] {
+            assert_eq!(scan_result_not_stored(listed), EXIT_THREATS, "{listed:?}");
+        }
+    }
+
+    fn scan_result_not_stored(listed: Option<JobState>) -> i32 {
         use std::io::{BufRead, BufReader};
         let d = tempfile::tempdir().unwrap();
         let sock = d.path().join("s.sock");
@@ -987,24 +1027,30 @@ mod tests {
                     client = Some((r, s));
                 }
             }
-            let (mut subscriber, (r, mut w)) = (subscriber.unwrap(), client.unwrap());
+            let (mut subscriber, (r, mut w)) = (subscriber, client.unwrap());
             w.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             for line in r.lines() {
                 let Ok(line) = line else { return };
                 let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
                 let resp = match env.request {
-                    Request::Scan { .. } => {
-                        let done = DaemonEvent::ScanFinished(job(JobState::Finished, 1));
-                        subscriber.write_all(&encode_line(&done).unwrap()).unwrap();
-                        ResponseEnvelope::ok(
-                            env.id,
-                            &JobStarted {
-                                job_id: "j1".into(),
-                            },
-                        )
-                    }
+                    Request::Scan { .. } => ResponseEnvelope::ok(
+                        env.id,
+                        &JobStarted {
+                            job_id: "j1".into(),
+                        },
+                    ),
                     Request::ListJobs { .. } => {
-                        ResponseEnvelope::ok(env.id, &vec![job(JobState::Running, 0)])
+                        // The event trails behind the list.
+                        if let Some(mut w) = subscriber.take() {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(200));
+                                let done = DaemonEvent::ScanFinished(job(JobState::Finished, 1));
+                                w.write_all(&encode_line(&done).unwrap()).unwrap();
+                                std::thread::sleep(Duration::from_secs(1));
+                            });
+                        }
+                        let list: Vec<_> = listed.map(|state| job(state, 0)).into_iter().collect();
+                        ResponseEnvelope::ok(env.id, &list)
                     }
                     _ => ResponseEnvelope::ok(
                         env.id,
@@ -1042,8 +1088,8 @@ mod tests {
             let _ = tx.send(code);
         });
         let code = rx.recv_timeout(Duration::from_secs(10));
-        assert_eq!(code.expect("the command never ended"), EXIT_THREATS);
         h.join().unwrap();
+        code.expect("the command never ended")
     }
 
     #[test]

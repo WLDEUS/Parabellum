@@ -55,7 +55,7 @@ fn unfinished(s: &ScanJobSummary) -> bool {
 }
 
 /// Job stored as queued / running that is no longer in memory. A job enters the memory before the
-/// database and leaves it after its final write: read again, the row is final, unless the database refused
+/// database and leaves it once its row is up to date (`JobManager`, `settling`): read again, the row is final, unless the database refused
 /// that write (full disk). Then it would say `running` until the next start: report it as failed.
 async fn settle_orphan(ctx: &Arc<Ctx>, s: ScanJobSummary) -> Result<ScanJobSummary, IpcError> {
     let id = s.job_id.clone();
