@@ -16,7 +16,7 @@ enum AdminAuthorizationError: Error, Equatable, LocalizedError {
         case .denied:
             return String(localized: "Autorisation administrateur refusée.")
         case .failed(let status):
-            return "Impossible d'obtenir l'autorisation administrateur (erreur \(status))."
+            return String(localized: "Impossible d'obtenir l'autorisation administrateur (erreur \(status)).")
         }
     }
 }

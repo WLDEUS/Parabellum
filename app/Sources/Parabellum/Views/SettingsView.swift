@@ -177,13 +177,13 @@ struct SettingsView: View {
             Toggle("Analyser le contenu des DMG (montage en lecture seule)", isOn: $draft.scan.mountDmg)
             Toggle("Analyser le contenu des PKG (scripts et charge utile)", isOn: $draft.scan.expandPkg)
             Stepper(value: $draft.scan.maxFileSizeMb, in: 1...4096, step: 10) {
-                LabeledContent("Taille max. analysée", value: "\(draft.scan.maxFileSizeMb) Mo")
+                LabeledContent("Taille max. analysée", value: String(localized: "\(draft.scan.maxFileSizeMb) Mo"))
             }
             Stepper(value: $draft.scan.archiveMaxDepth, in: 0...10) {
                 LabeledContent("Archives imbriquées (profondeur)", value: "\(draft.scan.archiveMaxDepth)")
             }
             Stepper(value: $draft.scan.archiveMaxTotalMb, in: 16...16_384, step: 64) {
-                LabeledContent("Décompression max. par archive", value: "\(draft.scan.archiveMaxTotalMb) Mo")
+                LabeledContent("Décompression max. par archive", value: String(localized: "\(draft.scan.archiveMaxTotalMb) Mo"))
             }
             Stepper(value: $draft.scan.archiveMaxEntries, in: 100...1_000_000, step: 1000) {
                 LabeledContent("Entrées max. par archive", value: PBFormat.count(draft.scan.archiveMaxEntries))
@@ -376,7 +376,7 @@ struct SettingsView: View {
             Stepper(value: $draft.energy.pauseOnBatteryBelow, in: 0...100, step: 5) {
                 LabeledContent(
                     "Reporter les analyses sur batterie sous",
-                    value: draft.energy.pauseOnBatteryBelow == 0 ? "jamais" : "\(draft.energy.pauseOnBatteryBelow) %"
+                    value: draft.energy.pauseOnBatteryBelow == 0 ? String(localized: "jamais") : "\(draft.energy.pauseOnBatteryBelow) %"
                 )
             }
             Toggle("Analyses en priorité basse (cœurs efficience)", isOn: $draft.energy.backgroundQos)
@@ -510,7 +510,7 @@ struct SettingsView: View {
             )
             Toggle("Apprendre le fonctionnement normal de ce Mac et signaler les nouveautés", isOn: $draft.intelligence.behaviorAnomaly)
             Stepper(value: $draft.intelligence.learningDays, in: 1...60) {
-                LabeledContent("Période d'apprentissage", value: "\(draft.intelligence.learningDays) j")
+                LabeledContent("Période d'apprentissage", value: String(localized: "\(draft.intelligence.learningDays) j"))
             }
             .disabled(!draft.intelligence.behaviorAnomaly)
             LabeledContent("Seuil d'alerte") {
@@ -571,16 +571,16 @@ struct SettingsView: View {
                     TextField("Serveur SMTP", text: $draft.dataRemoval.smtpHost, prompt: Text("smtp.gmail.com"))
                     TextField("Port SMTP", value: $draft.dataRemoval.smtpPort, format: .number)
                     TextField("Identifiant SMTP", text: $draft.dataRemoval.smtpUsername)
-                    secretField("Mot de passe d'application SMTP", $draft.dataRemoval.smtpPassword)
+                    secretField(String(localized: "Mot de passe d'application SMTP"), $draft.dataRemoval.smtpPassword)
                     Stepper(value: $draft.dataRemoval.maxEmailsPerDay, in: 1...200) {
                         LabeledContent("E-mails par jour au maximum", value: "\(draft.dataRemoval.maxEmailsPerDay)")
                     }
                 }
                 Stepper(value: $draft.dataRemoval.reminderAfterDays, in: 7...90) {
-                    LabeledContent("Relance sans réponse après", value: "\(draft.dataRemoval.reminderAfterDays) jours")
+                    LabeledContent("Relance sans réponse après", value: String(localized: "\(draft.dataRemoval.reminderAfterDays) jours"))
                 }
                 Stepper(value: $draft.dataRemoval.escalateAfterDays, in: 7...90) {
-                    LabeledContent("Plainte CNIL proposée après la relance", value: "\(draft.dataRemoval.escalateAfterDays) jours")
+                    LabeledContent("Plainte CNIL proposée après la relance", value: String(localized: "\(draft.dataRemoval.escalateAfterDays) jours"))
                 }
                 Stepper(value: $draft.dataRemoval.repeatEveryDays, in: 0...720, step: 30) {
                     LabeledContent(
@@ -608,7 +608,7 @@ struct SettingsView: View {
                 TextField("Serveur IMAP de la boîte dédiée", text: $draft.mailAgent.imapHost, prompt: Text("imap.gmail.com"))
                 TextField("Port IMAP (TLS)", value: $draft.mailAgent.imapPort, format: .number)
                 TextField("Identifiant", text: $draft.mailAgent.imapUsername)
-                secretField("Mot de passe d'application IMAP", $draft.mailAgent.imapPassword)
+                secretField(String(localized: "Mot de passe d'application IMAP"), $draft.mailAgent.imapPassword)
                 TextField("Dossier", text: $draft.mailAgent.mailbox)
                 TextField("Modèle (Ollama)", text: $draft.mailAgent.model)
                 Stepper(value: $draft.mailAgent.idleMinutes, in: 1...240) {
@@ -634,7 +634,7 @@ struct SettingsView: View {
             if hasMaskedIdentifiers {
                 maskedIdentifiersRow
             }
-            StringListEditor(title: String(localized: "Adresses surveillées"), placeholder: "prenom.nom@exemple.fr", items: $draft.breach.emails)
+            StringListEditor(title: String(localized: "Adresses surveillées"), placeholder: String(localized: "prenom.nom@exemple.fr"), items: $draft.breach.emails)
             Picker("Service", selection: $draft.breach.provider) {
                 ForEach(BreachProvider.allCases, id: \.self) { provider in
                     Text(provider.label).tag(provider)

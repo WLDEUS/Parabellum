@@ -56,9 +56,9 @@ final class IntelligenceStore: ObservableObject {
         if let v = m.metrics.tprAtThreshold { metrics["tpr_at_threshold"] = v }
         if let v = m.metrics.fprAtThreshold { metrics["fpr_at_threshold"] = v }
         var detail: [String] = []
-        if let trees = m.trees { detail.append("\(trees) arbres") }
+        if let trees = m.trees { detail.append(String(localized: "\(trees) arbres")) }
         if let calibration = m.calibration { detail.append("calibration \(calibration)") }
-        if let n = m.metrics.nPos, let k = m.metrics.nNeg { detail.append("\(n) malveillants / \(k) sains") }
+        if let n = m.metrics.nPos, let k = m.metrics.nNeg { detail.append(String(localized: "\(n) malveillants / \(k) sains")) }
         if let error = m.error { detail.append(error) }
         return IntelModelInfo(
             id: m.name,

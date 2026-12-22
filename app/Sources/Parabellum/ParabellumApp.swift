@@ -33,6 +33,14 @@ struct ParabellumApp: App {
         }
         .defaultSize(width: 1040, height: 700)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Réglages…") {
+                    model.showMainWindow(section: .settings)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 }
 
