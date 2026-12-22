@@ -116,7 +116,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T14 · Cache persistant écrit par le worker (AN-9)**
+- [x] **T14 · Cache persistant écrit par le worker (AN-9)**
   - Goal: Le worker ne peut écrire un verdict Clean persistant que pour un fichier d'une requête en cours, et ces entrées sont purgées après un plantage du worker.
   - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::worker_cannot_persist_clean_for_foreign_key -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
