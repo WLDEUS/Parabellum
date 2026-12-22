@@ -102,7 +102,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T12 · Temps réel : cache d'exécution et image exécutée disparue (AN-5, AN-7)**
+- [x] **T12 · Temps réel : cache d'exécution et image exécutée disparue (AN-5, AN-7)**
   - Goal: Le cache d'exécution des scripts est indexé aussi par dev, ino et ctime (une mtime remise à l'identique ne suffit plus), et un exécutable supprimé ou remplacé juste après exec donne une alerte « image exécutée disparue ou remplacée » au lieu d'un abandon silencieux.
   - Files: `crates/pb-daemon/src/realtime.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib realtime::tests::exec_cache_key_includes_inode_and_ctime -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
