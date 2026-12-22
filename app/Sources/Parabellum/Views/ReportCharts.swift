@@ -51,7 +51,7 @@ struct DailyActivityChart: View {
                         x: .value("Jour", day.day, unit: .day),
                         y: .value(String(localized: "Fichiers analysés"), day.filesScanned)
                     )
-                    .foregroundStyle(Brand.gradient)
+                    .foregroundStyle(Brand.accent)
                     .cornerRadius(3)
                 }
                 ForEach(report.daily.filter { $0.threats > 0 }) { day in

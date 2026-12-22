@@ -1193,7 +1193,6 @@
 "Programmes lancés à l'ouverture de session ou en arrière-plan, tels que les voit la surveillance des persistances." = "Programs launched at login or in the background, as seen by persistence monitoring.";
 "Programmes profilés" = "Profiled programs";
 "Proposer le mode Voyage sur un réseau non approuvé" = "Suggest Travel mode on an unapproved network";
-"PROTECTION" = "PROTECTION";
 "Protection" = "Protection";
 "Protection active" = "Protection on";
 "Protection dégradée" = "Protection degraded";
@@ -1315,6 +1314,7 @@
 "Réglages du VPN" = "VPN settings";
 "Réglages enregistrés." = "Settings saved.";
 "Réglages indisponibles" = "Settings unavailable";
+"Réglages…" = "Settings…";
 "Réinitialiser" = "Reset";
 "Réinitialiser les filtres" = "Reset the filters";
 "Réponse" = "Reply";

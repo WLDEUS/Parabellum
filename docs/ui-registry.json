@@ -7,7 +7,7 @@
   "screen": 18,
   "sheet": 12,
   "tab": 18,
-  "view": 142
+  "view": 141
  },
  "index": {
   "actions": [
@@ -283,9 +283,6 @@
    "action:PermissionsStore.refreshAudit",
    "ipc:permissionsAudit"
   ],
-  "aurora": [
-   "view:AuroraBackground"
-  ],
   "auth": [
    "action:AppModel.withAdminAuth"
   ],
@@ -295,9 +292,6 @@
   "auto": [
    "action:AppModel.setAutoUpdate",
    "ipc:setComponentAutoUpdate"
-  ],
-  "background": [
-   "view:AuroraBackground"
   ],
   "backups": [
    "ipc:iphoneBackups"
@@ -601,7 +595,6 @@
    "action:AppModel.describe"
   ],
   "design": [
-   "view:AuroraBackground",
    "view:BrandMark",
    "view:BrandWordmark",
    "view:StatTile",
@@ -2577,8 +2570,8 @@
    "kind": "view",
    "title": "Card",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 130,
-   "end_line": 158,
+   "line": 129,
+   "end_line": 155,
    "children": [],
    "parent": "view:AddToVaultCard",
    "prev": "view:DailyReportCard",
@@ -2617,8 +2610,8 @@
    "kind": "view",
    "title": "RefreshButton",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 161,
-   "end_line": 176,
+   "line": 158,
+   "end_line": 173,
    "children": [],
    "parent": "view:AlertsView",
    "prev": "sheet:DailyReportHistoryView",
@@ -2629,8 +2622,8 @@
    "kind": "view",
    "title": "SeverityBadge",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 35,
-   "end_line": 41,
+   "line": 34,
+   "end_line": 40,
    "children": [
     "view:Pill"
    ],
@@ -2644,7 +2637,7 @@
    "title": "Pill",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
    "line": 6,
-   "end_line": 25,
+   "end_line": 24,
    "children": [],
    "parent": "view:AlertDetailView",
    "prev": "view:SeverityBadge",
@@ -2655,8 +2648,8 @@
    "kind": "view",
    "title": "StatusRing",
    "file": "app/Sources/Parabellum/Design.swift",
-   "line": 254,
-   "end_line": 284,
+   "line": 188,
+   "end_line": 211,
    "children": [],
    "parent": "view:DashboardView",
    "prev": "view:Pill",
@@ -2667,8 +2660,8 @@
    "kind": "view",
    "title": "StatTile",
    "file": "app/Sources/Parabellum/Design.swift",
-   "line": 289,
-   "end_line": 315,
+   "line": 216,
+   "end_line": 242,
    "children": [],
    "parent": "view:CleaningView",
    "prev": "view:StatusRing",
@@ -2679,8 +2672,8 @@
    "kind": "view",
    "title": "VaultDashboardTile",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 1004,
-   "end_line": 1021,
+   "line": 1005,
+   "end_line": 1022,
    "children": [
     "view:StatTile"
    ],
@@ -2711,8 +2704,8 @@
    "kind": "view",
    "title": "InfoRow",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 44,
-   "end_line": 66,
+   "line": 43,
+   "end_line": 65,
    "children": [],
    "parent": "view:AlertDetailView",
    "prev": "view:TravelDashboardTile",
@@ -2724,7 +2717,7 @@
    "title": "QuickAction",
    "file": "app/Sources/Parabellum/Views/DashboardView.swift",
    "line": 460,
-   "end_line": 496,
+   "end_line": 492,
    "children": [],
    "parent": "view:ActionsWidgetView",
    "prev": "view:InfoRow",
@@ -2853,8 +2846,8 @@
    "kind": "view",
    "title": "VerdictBadge",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 27,
-   "end_line": 33,
+   "line": 26,
+   "end_line": 32,
    "children": [
     "view:Pill"
    ],
@@ -2867,8 +2860,8 @@
    "kind": "view",
    "title": "DetectionList",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 69,
-   "end_line": 98,
+   "line": 68,
+   "end_line": 97,
    "children": [],
    "parent": "view:FindingRow",
    "prev": "view:VerdictBadge",
@@ -3709,7 +3702,7 @@
    "title": "LanView",
    "file": "app/Sources/Parabellum/Views/LanView.swift",
    "line": 6,
-   "end_line": 137,
+   "end_line": 126,
    "children": [
     "view:LanHeaderCard",
     "view:LanDeviceCard",
@@ -3736,8 +3729,8 @@
    "kind": "view",
    "title": "LanHeaderCard",
    "file": "app/Sources/Parabellum/Views/LanView.swift",
-   "line": 169,
-   "end_line": 298,
+   "line": 158,
+   "end_line": 288,
    "children": [
     "view:Pill",
     "view:RouterAdminButton",
@@ -3757,8 +3750,8 @@
    "kind": "view",
    "title": "RouterAdminButton",
    "file": "app/Sources/Parabellum/Views/LanView.swift",
-   "line": 143,
-   "end_line": 167,
+   "line": 132,
+   "end_line": 156,
    "children": [],
    "parent": "view:LanHeaderCard",
    "prev": "view:LanHeaderCard",
@@ -3769,8 +3762,8 @@
    "kind": "view",
    "title": "LanDeviceCard",
    "file": "app/Sources/Parabellum/Views/LanView.swift",
-   "line": 302,
-   "end_line": 390,
+   "line": 292,
+   "end_line": 380,
    "children": [
     "view:Pill"
    ],
@@ -3783,8 +3776,8 @@
    "kind": "view",
    "title": "LanDeviceSheet",
    "file": "app/Sources/Parabellum/Views/LanView.swift",
-   "line": 394,
-   "end_line": 573,
+   "line": 384,
+   "end_line": 563,
    "children": [
     "view:InfoRow"
    ],
@@ -3805,7 +3798,7 @@
    "kind": "sheet",
    "title": "LanDeviceSheet",
    "file": "app/Sources/Parabellum/Views/LanView.swift",
-   "line": 394,
+   "line": 384,
    "view": "view:LanDeviceSheet",
    "presented_by": [
     "view:LanView"
@@ -3935,7 +3928,7 @@
    "title": "PermissionsView",
    "file": "app/Sources/Parabellum/Views/PermissionsView.swift",
    "line": 6,
-   "end_line": 189,
+   "end_line": 180,
    "children": [
     "view:RefreshButton",
     "view:StatTile",
@@ -3959,8 +3952,8 @@
    "kind": "view",
    "title": "PermissionGroupCard",
    "file": "app/Sources/Parabellum/Views/PermissionsView.swift",
-   "line": 193,
-   "end_line": 227,
+   "line": 184,
+   "end_line": 218,
    "children": [
     "view:GrantRow"
    ],
@@ -3976,8 +3969,8 @@
    "kind": "view",
    "title": "GrantRow",
    "file": "app/Sources/Parabellum/Views/PermissionsView.swift",
-   "line": 229,
-   "end_line": 333,
+   "line": 220,
+   "end_line": 324,
    "children": [
     "view:SeverityBadge",
     "view:Pill"
@@ -3997,8 +3990,8 @@
    "kind": "view",
    "title": "ExtensionRow",
    "file": "app/Sources/Parabellum/Views/PermissionsView.swift",
-   "line": 337,
-   "end_line": 406,
+   "line": 328,
+   "end_line": 397,
    "children": [
     "view:SeverityBadge",
     "view:Pill"
@@ -4024,7 +4017,7 @@
    "title": "CleaningView",
    "file": "app/Sources/Parabellum/Views/CleaningView.swift",
    "line": 6,
-   "end_line": 242,
+   "end_line": 243,
    "children": [
     "view:CleaningCategoryCard",
     "view:Card",
@@ -4050,8 +4043,8 @@
    "kind": "view",
    "title": "CleaningCategoryCard",
    "file": "app/Sources/Parabellum/Views/CleaningView.swift",
-   "line": 269,
-   "end_line": 400,
+   "line": 270,
+   "end_line": 401,
    "children": [
     "view:Pill"
    ],
@@ -4243,8 +4236,8 @@
    "kind": "view",
    "title": "StringListEditor",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 196,
-   "end_line": 238,
+   "line": 193,
+   "end_line": 235,
    "children": [],
    "parent": "view:IdentityEditor",
    "prev": "view:IdentityEditor",
@@ -4578,7 +4571,7 @@
    "title": "VaultHero",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
    "line": 133,
-   "end_line": 223,
+   "end_line": 224,
    "children": [
     "view:StatusRing"
    ],
@@ -4597,8 +4590,8 @@
    "kind": "view",
    "title": "AddToVaultCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 373,
-   "end_line": 394,
+   "line": 374,
+   "end_line": 395,
    "children": [
     "view:Card",
     "view:VaultDropZone"
@@ -4616,8 +4609,8 @@
    "kind": "view",
    "title": "VaultDropZone",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 317,
-   "end_line": 371,
+   "line": 318,
+   "end_line": 372,
    "children": [],
    "parent": "view:AddToVaultCard",
    "prev": "view:AddToVaultCard",
@@ -4628,8 +4621,8 @@
    "kind": "view",
    "title": "RecentItemsCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 396,
-   "end_line": 428,
+   "line": 397,
+   "end_line": 429,
    "children": [
     "view:Card"
    ],
@@ -4645,8 +4638,8 @@
    "kind": "view",
    "title": "CreateVaultCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 227,
-   "end_line": 312,
+   "line": 228,
+   "end_line": 313,
    "children": [
     "view:Card"
    ],
@@ -4664,8 +4657,8 @@
    "kind": "view",
    "title": "ShredCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 432,
-   "end_line": 472,
+   "line": 433,
+   "end_line": 473,
    "children": [
     "view:Card",
     "view:VaultDropZone",
@@ -4685,8 +4678,8 @@
    "kind": "view",
    "title": "ShredReportRow",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 474,
-   "end_line": 516,
+   "line": 475,
+   "end_line": 517,
    "children": [],
    "parent": "view:ShredCard",
    "prev": "view:ShredCard",
@@ -4697,8 +4690,8 @@
    "kind": "view",
    "title": "FileVaultCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 621,
-   "end_line": 649,
+   "line": 622,
+   "end_line": 650,
    "children": [
     "view:Card"
    ],
@@ -4714,8 +4707,8 @@
    "kind": "view",
    "title": "VaultSettingsCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 653,
-   "end_line": 734,
+   "line": 654,
+   "end_line": 735,
    "children": [
     "view:Card"
    ],
@@ -4735,8 +4728,8 @@
    "kind": "view",
    "title": "RecoveryKeySheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 738,
-   "end_line": 786,
+   "line": 739,
+   "end_line": 787,
    "children": [],
    "actions": [
     "action:VaultStore.copyRecoveryKey",
@@ -4751,8 +4744,8 @@
    "kind": "view",
    "title": "PasswordPromptSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 788,
-   "end_line": 836,
+   "line": 789,
+   "end_line": 837,
    "children": [],
    "actions": [
     "action:VaultStore.submitPassword"
@@ -4766,8 +4759,8 @@
    "kind": "view",
    "title": "ShredConfirmSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 518,
-   "end_line": 617,
+   "line": 519,
+   "end_line": 618,
    "children": [
     "view:ShredReportRow"
    ],
@@ -4783,8 +4776,8 @@
    "kind": "view",
    "title": "HoldersSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 838,
-   "end_line": 883,
+   "line": 839,
+   "end_line": 884,
    "children": [],
    "actions": [
     "action:AppModel.isBusy",
@@ -4799,8 +4792,8 @@
    "kind": "view",
    "title": "ChangePasswordSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 885,
-   "end_line": 932,
+   "line": 886,
+   "end_line": 933,
    "children": [],
    "actions": [
     "action:VaultStore.changePassword"
@@ -4814,8 +4807,8 @@
    "kind": "view",
    "title": "DestroyVaultSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 934,
-   "end_line": 969,
+   "line": 935,
+   "end_line": 970,
    "children": [],
    "actions": [
     "action:AppModel.isBusy",
@@ -4830,7 +4823,7 @@
    "kind": "sheet",
    "title": "PasswordPromptSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 788,
+   "line": 789,
    "view": "view:PasswordPromptSheet",
    "presented_by": [
     "view:VaultView"
@@ -4843,7 +4836,7 @@
    "kind": "sheet",
    "title": "ShredConfirmSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 518,
+   "line": 519,
    "view": "view:ShredConfirmSheet",
    "presented_by": [
     "view:VaultView"
@@ -4856,7 +4849,7 @@
    "kind": "sheet",
    "title": "HoldersSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 838,
+   "line": 839,
    "view": "view:HoldersSheet",
    "presented_by": [
     "view:VaultView"
@@ -4869,7 +4862,7 @@
    "kind": "sheet",
    "title": "ChangePasswordSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 885,
+   "line": 886,
    "view": "view:ChangePasswordSheet",
    "presented_by": [
     "view:VaultView"
@@ -4882,7 +4875,7 @@
    "kind": "sheet",
    "title": "DestroyVaultSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 934,
+   "line": 935,
    "view": "view:DestroyVaultSheet",
    "presented_by": [
     "view:VaultView"
@@ -5143,17 +5136,6 @@
    ],
    "parent": "view:ParabellumActionsWidget",
    "prev": "view:FinderExtensionStatusView",
-   "next": "view:AuroraBackground"
-  },
-  "view:AuroraBackground": {
-   "id": "view:AuroraBackground",
-   "kind": "view",
-   "title": "AuroraBackground",
-   "file": "app/Sources/Parabellum/Design.swift",
-   "line": 124,
-   "end_line": 197,
-   "children": [],
-   "prev": "view:ActionsWidgetView",
    "next": "view:BannerView"
   },
   "view:BannerView": {
@@ -5161,11 +5143,11 @@
    "kind": "view",
    "title": "BannerView",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 101,
-   "end_line": 127,
+   "line": 100,
+   "end_line": 126,
    "children": [],
    "parent": "view:MainWindowView",
-   "prev": "view:AuroraBackground",
+   "prev": "view:ActionsWidgetView",
    "next": "view:BrandMark"
   },
   "view:BrandMark": {
@@ -5173,8 +5155,8 @@
    "kind": "view",
    "title": "BrandMark",
    "file": "app/Sources/Parabellum/Design.swift",
-   "line": 202,
-   "end_line": 225,
+   "line": 148,
+   "end_line": 163,
    "children": [],
    "parent": "view:BrandWordmark",
    "prev": "view:BannerView",
@@ -5185,8 +5167,8 @@
    "kind": "view",
    "title": "BrandWordmark",
    "file": "app/Sources/Parabellum/Design.swift",
-   "line": 228,
-   "end_line": 247,
+   "line": 166,
+   "end_line": 183,
    "children": [
     "view:BrandMark"
    ],
@@ -5199,8 +5181,8 @@
    "kind": "view",
    "title": "DisconnectedBar",
    "file": "app/Sources/Parabellum/Views/MainWindowView.swift",
-   "line": 128,
-   "end_line": 171,
+   "line": 126,
+   "end_line": 169,
    "children": [],
    "actions": [
     "action:AppModel.copyToPasteboard",
@@ -5265,7 +5247,7 @@
    "title": "MainWindowView",
    "file": "app/Sources/Parabellum/Views/MainWindowView.swift",
    "line": 6,
-   "end_line": 125,
+   "end_line": 123,
    "children": [
     "view:BrandWordmark",
     "view:SidebarRow",
@@ -5307,8 +5289,8 @@
    "kind": "view",
    "title": "SidebarRow",
    "file": "app/Sources/Parabellum/Views/MainWindowView.swift",
-   "line": 224,
-   "end_line": 272,
+   "line": 240,
+   "end_line": 300,
    "children": [],
    "parent": "view:MainWindowView",
    "prev": "view:MainWindowView",
@@ -5347,8 +5329,8 @@
    "kind": "view",
    "title": "UnreachableView",
    "file": "app/Sources/Parabellum/Views/MainWindowView.swift",
-   "line": 174,
-   "end_line": 221,
+   "line": 172,
+   "end_line": 220,
    "children": [
     "view:StatusRing"
    ],
@@ -5366,7 +5348,7 @@
    "title": "MenuActionButton",
    "file": "app/Sources/Parabellum/Views/MenuBarContentView.swift",
    "line": 293,
-   "end_line": 314,
+   "end_line": 324,
    "children": [],
    "parent": "view:MenuBarContentView",
    "prev": "view:UnreachableView",
@@ -5377,8 +5359,8 @@
    "kind": "view",
    "title": "MenuBanner",
    "file": "app/Sources/Parabellum/Views/MenuBarContentView.swift",
-   "line": 317,
-   "end_line": 339,
+   "line": 327,
+   "end_line": 349,
    "children": [],
    "parent": "view:MenuBarContentView",
    "prev": "view:MenuActionButton",
@@ -5438,8 +5420,8 @@
    "kind": "view",
    "title": "VaultMenuRow",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 974,
-   "end_line": 1001,
+   "line": 975,
+   "end_line": 1002,
    "children": [],
    "actions": [
     "action:AppModel.isBusy",
@@ -5455,8 +5437,8 @@
    "kind": "view",
    "title": "MenuBarLabel",
    "file": "app/Sources/Parabellum/ParabellumApp.swift",
-   "line": 40,
-   "end_line": 53,
+   "line": 48,
+   "end_line": 61,
    "children": [],
    "actions": [
     "action:AppModel.registerOpenWindow"
@@ -5484,11 +5466,14 @@
    "title": "ParabellumApp",
    "file": "app/Sources/Parabellum/ParabellumApp.swift",
    "line": 6,
-   "end_line": 37,
+   "end_line": 45,
    "children": [
     "view:MenuBarContentView",
     "view:MenuBarLabel",
     "view:MainWindowView"
+   ],
+   "actions": [
+    "action:AppModel.showMainWindow"
    ],
    "prev": "view:ParabellumActionsWidget",
    "next": "view:ParabellumScansWidget"

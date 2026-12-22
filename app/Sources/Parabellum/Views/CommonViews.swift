@@ -20,7 +20,6 @@ struct Pill: View {
         .padding(.vertical, 3)
         .foregroundStyle(color)
         .background(color.opacity(0.14), in: Capsule(style: .continuous))
-        .overlay(Capsule(style: .continuous).strokeBorder(color.opacity(0.28), lineWidth: 0.6))
     }
 }
 
@@ -119,7 +118,7 @@ struct BannerView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .glassSurface(cornerRadius: 14, tint: banner.isError ? .orange : .green)
+        .floatingSurface(cornerRadius: Brand.Radius.card, tint: banner.isError ? .orange : .green)
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .transition(.move(edge: .top).combined(with: .opacity))
@@ -139,19 +138,17 @@ struct Card<Content: View>: View {
             HStack(spacing: 10) {
                 if let symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(tint)
-                        .frame(width: 28, height: 28)
-                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 Text(title)
-                    .font(.system(.headline, design: .rounded))
+                    .font(.headline)
                 Spacer(minLength: 0)
             }
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(18)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassSurface()
     }

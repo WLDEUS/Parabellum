@@ -97,7 +97,7 @@ struct CleaningView: View {
                 }
                 VStack(spacing: 2) {
                     Text(PBFormat.bytes(store.selectedSize))
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .font(.largeTitle.weight(.semibold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     Text("récupérables").font(.callout).foregroundStyle(.secondary)
@@ -108,7 +108,7 @@ struct CleaningView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text(store.selectedSize > 0 ? "Prêt à faire de la place" : "Ton Mac est propre")
-                    .font(.system(.title2, design: .rounded).weight(.bold))
+                    .font(.title2.weight(.semibold))
                 Text("\(store.selectedCount) élément(s) cochés sur \(PBFormat.bytes(store.scan?.totalSize ?? 0)) trouvés. Par défaut tout va à la corbeille : rien n'est perdu tant qu'elle n'est pas vidée.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +119,8 @@ struct CleaningView: View {
                     } label: {
                         Label("Nettoyer", systemImage: "sparkles")
                     }
-                    .buttonStyle(.brand)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled(store.selectedCount == 0 || store.isCleaning || store.isScanning)
                     if store.isCleaning {
                         ProgressView(value: store.progress) {
@@ -297,7 +298,7 @@ private struct CleaningCategoryCard: View {
                 RoundedRectangle(cornerRadius: 3).fill(CleaningPalette.color(category.category)).frame(width: 4, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(category.title).font(.system(.headline, design: .rounded))
+                        Text(category.title).font(.headline)
                         let safety = CleaningPalette.safety(category.safety)
                         Pill(text: safety.0, color: safety.1)
                     }

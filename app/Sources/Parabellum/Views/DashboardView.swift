@@ -118,12 +118,11 @@ struct DashboardView: View {
                 size: 120
             )
             VStack(alignment: .leading, spacing: 6) {
-                Text("PROTECTION")
-                    .font(.caption.weight(.bold))
-                    .tracking(1.6)
+                Text("Protection")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Text(status.protection.label)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.largeTitle.weight(.semibold))
                 Group {
                     if status.protection == .paused, let until = status.pausedUntilDate {
                         Text("Reprise automatique à \(PBFormat.time(until)) (\(PBFormat.relative(until)))")
@@ -139,7 +138,7 @@ struct DashboardView: View {
                         Button("Reprendre la protection") {
                             Task { await model.setProtection(pausedMinutes: 0) }
                         }
-                        .buttonStyle(.brand)
+                        .buttonStyle(.borderedProminent)
                     } else {
                         Button {
                             model.section = .scan
@@ -147,7 +146,7 @@ struct DashboardView: View {
                         } label: {
                             Label("Analyse rapide", systemImage: "sparkle.magnifyingglass")
                         }
-                        .buttonStyle(.brand)
+                        .buttonStyle(.borderedProminent)
                         Menu("Mettre en pause") {
                             Button("15 minutes") { Task { await model.setProtection(pausedMinutes: 15) } }
                             Button("1 heure") { Task { await model.setProtection(pausedMinutes: 60) } }
@@ -156,13 +155,14 @@ struct DashboardView: View {
                         .fixedSize()
                     }
                 }
+                .controlSize(.large)
                 .padding(.top, 6)
             }
             Spacer(minLength: 0)
         }
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassSurface(cornerRadius: 26, tint: status.protection.color)
+        .glassSurface(tint: status.protection.color)
     }
 
     private func statTiles(_ status: StatusInfo) -> some View {
@@ -456,7 +456,7 @@ struct DashboardView: View {
     }
 }
 
-/// Glass action tile (icon + title) for the dashboard.
+/// Action tile (icon + title) for the dashboard.
 private struct QuickAction: View {
     let title: String
     let symbol: String
@@ -469,7 +469,7 @@ private struct QuickAction: View {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Brand.gradient)
+                    .foregroundStyle(Brand.accent)
                     .frame(width: 22)
                 Text(title)
                     .font(.callout.weight(.medium))
@@ -480,11 +480,7 @@ private struct QuickAction: View {
             .padding(.vertical, 11)
             .background(
                 RoundedRectangle(cornerRadius: Brand.Radius.control, style: .continuous)
-                    .fill(Color.primary.opacity(hovering ? 0.09 : 0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Brand.Radius.control, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                    .fill(Color(nsColor: hovering ? .tertiarySystemFill : .quaternarySystemFill))
             )
             .contentShape(Rectangle())
             .opacity(isEnabled ? 1 : 0.5)

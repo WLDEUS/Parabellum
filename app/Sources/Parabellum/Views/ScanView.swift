@@ -72,8 +72,8 @@ struct ScanView: View {
         .frame(maxWidth: .infinity)
         .padding(18)
         .background(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                 .foregroundStyle(isDropTargeted ? Color.accentColor : Color.secondary.opacity(0.5))
         )
         .dropDestination(for: URL.self) { urls, _ in

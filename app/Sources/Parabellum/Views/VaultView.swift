@@ -21,7 +21,7 @@ struct VaultView: View {
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(12)
-                            .glassSurface(cornerRadius: 14, tint: .orange)
+                            .glassSurface(tint: .orange)
                     }
                     if status.exists {
                         tiles(status)
@@ -171,7 +171,7 @@ private struct VaultHero: View {
             )
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
-                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                    .font(.largeTitle.weight(.semibold))
                 Text(subtitle)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -183,7 +183,7 @@ private struct VaultHero: View {
                             } label: {
                                 busyLabel("Verrouiller", symbol: "lock.fill", key: "vault-lock")
                             }
-                            .buttonStyle(.brand)
+                            .buttonStyle(.borderedProminent)
                             .keyboardShortcut("l", modifiers: [.command, .shift])
                             Button {
                                 store.revealInFinder()
@@ -196,17 +196,18 @@ private struct VaultHero: View {
                             } label: {
                                 busyLabel(String(localized: "Déverrouiller"), symbol: "touchid", key: "vault-unlock")
                             }
-                            .buttonStyle(.brand)
+                            .buttonStyle(.borderedProminent)
                             .disabled(model.isBusy("vault-unlock"))
                         }
                     }
                 }
+                .controlSize(.large)
                 .padding(.top, 4)
             }
             Spacer(minLength: 0)
         }
         .padding(22)
-        .glassSurface(cornerRadius: 26, tint: color)
+        .glassSurface(tint: color)
     }
 
     @ViewBuilder
@@ -304,7 +305,7 @@ private struct CreateVaultCard: View {
                         Label("Créer le coffre", systemImage: "plus.circle.fill")
                     }
                 }
-                .buttonStyle(.brand)
+                .buttonStyle(.borderedProminent)
                 .disabled(passwordProblem != nil || model.isBusy("vault-create"))
             }
         }
@@ -313,7 +314,7 @@ private struct CreateVaultCard: View {
 
 // MARK: - Drop zones
 
-/// Dashed glass drop target for Finder files, with a "Choisir…" fallback.
+/// Dashed drop target for Finder files, with a "Choisir…" fallback.
 private struct VaultDropZone: View {
     let title: String
     let subtitle: String
@@ -341,12 +342,12 @@ private struct VaultDropZone: View {
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 150)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous)
                 .fill(tint.opacity(targeted ? 0.14 : 0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+            RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                 .foregroundStyle(targeted ? tint : Color.secondary.opacity(0.45))
         )
         .animation(.snappy(duration: 0.18), value: targeted)
@@ -576,7 +577,7 @@ private struct ShredConfirmSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
-                .glassSurface(cornerRadius: 14, tint: filevault == .on ? .green : .orange)
+                .glassSurface(tint: filevault == .on ? .green : .orange)
                 Toggle(isOn: $purgeSnapshots) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Supprimer aussi les instantanés Time Machine locaux qui peuvent en garder une copie")
@@ -753,7 +754,7 @@ private struct RecoveryKeySheet: View {
                 .textSelection(.enabled)
                 .padding(16)
                 .frame(maxWidth: .infinity)
-                .glassSurface(cornerRadius: 14, tint: Brand.indigo)
+                .glassSurface(tint: Brand.indigo)
             HStack {
                 Button {
                     store.copyRecoveryKey(key)

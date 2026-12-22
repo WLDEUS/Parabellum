@@ -20,6 +20,7 @@ struct PermissionsView: View {
             }
             .padding(20)
         }
+        .searchable(text: $store.search, placement: .toolbar, prompt: "Rechercher")
         .navigationTitle("Permissions")
         .toolbar {
             ToolbarItem {
@@ -52,7 +53,7 @@ struct PermissionsView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Qui a accès à quoi")
-                        .font(.system(.title2, design: .rounded).weight(.semibold))
+                        .font(.title2.weight(.semibold))
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -114,16 +115,6 @@ struct PermissionsView: View {
             .frame(width: 170)
             Toggle(store.tab == .apps ? "Afficher les refus" : "Afficher les désactivées", isOn: $store.showDenied)
                 .toggleStyle(.checkbox)
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Rechercher", text: $store.search)
-                    .textFieldStyle(.plain)
-                    .frame(width: 150)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .glassCapsule()
         }
     }
 
@@ -203,7 +194,7 @@ private struct PermissionGroupCard: View {
                     .foregroundStyle(group.maxRisk.color)
                     .frame(width: 30, height: 30)
                     .background(group.maxRisk.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text(group.label).font(.system(.headline, design: .rounded))
+                Text(group.label).font(.headline)
                 Text("\(group.grants.count)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if let first = group.grants.first {

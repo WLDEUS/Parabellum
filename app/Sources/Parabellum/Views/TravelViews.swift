@@ -17,7 +17,7 @@ struct TravelMenuCard: View {
                     .foregroundStyle(active ? Brand.cyan : Color.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Mode Voyage")
-                        .font(.system(.headline, design: .rounded))
+                        .font(.headline)
                     Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -42,7 +42,7 @@ struct TravelMenuCard: View {
             }
         }
         .padding(12)
-        .glassSurface(cornerRadius: 18, tint: cardTint)
+        .glassSurface(tint: cardTint)
         .task { await store.load() }
     }
 
@@ -112,7 +112,7 @@ struct TravelCard: View {
                     Button(store.isActive ? "Désactiver et rétablir" : "Activer") {
                         Task { await store.toggle() }
                     }
-                    .buttonStyle(.brand)
+                    .buttonStyle(.borderedProminent)
                     .disabled(store.isBusy)
                 }
                 if let status = store.status, status.active, !status.changes.isEmpty {

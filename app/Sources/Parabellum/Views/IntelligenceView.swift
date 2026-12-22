@@ -107,7 +107,7 @@ private struct IntelHero: View {
             )
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
-                    .font(.system(.title2, design: .rounded).weight(.semibold))
+                    .font(.title2.weight(.semibold))
                 Text(subtitle)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -323,7 +323,7 @@ private struct DomainTestCard: View {
                     Button("Évaluer") {
                         Task { await store.scoreTestDomain() }
                     }
-                    .buttonStyle(.brand)
+                    .buttonStyle(.borderedProminent)
                     .disabled(store.testDomain.trimmingCharacters(in: .whitespaces).isEmpty
                         || model.isBusy(IntelligenceStore.scoreKey))
                 }
