@@ -27,7 +27,7 @@ pub fn production(paths: &Paths) -> Backends {
     Backends {
         engine_loader: Arc::new(EngineLoaderImpl),
         quarantine,
-        monitors: Arc::new(MonitorsAdapter::default()),
+        monitors: Arc::new(MonitorsAdapter::new(paths)),
         updater: Arc::new(UpdaterAdapter::new(paths.clone())),
         dns: Arc::new(DnsAdapter::new(paths.clone())),
         reputation: Arc::new(crate::virustotal::VirusTotal::new()),
@@ -386,9 +386,19 @@ impl QuarantineStore for QuarantineAdapter {
 // ---------------------------------------------------------------------------------------------
 
 /// Watchers, HID blocker, osquery.
-#[derive(Default)]
 pub struct MonitorsAdapter {
     hid: Arc<pb_monitor::HidBlocker>,
+    /// Root-only directory where osquery runs get their private home.
+    state_dir: PathBuf,
+}
+
+impl MonitorsAdapter {
+    pub fn new(paths: &Paths) -> Self {
+        Self {
+            hid: Arc::default(),
+            state_dir: paths.state_dir(),
+        }
+    }
 }
 
 /// Max size of a hunting pack file.
@@ -472,6 +482,7 @@ impl Monitors for MonitorsAdapter {
         &self,
         pack: Option<PathBuf>,
     ) -> Result<Vec<OsqueryRow>, BackendError> {
+        let state_dir = self.state_dir.clone();
         tokio::task::spawn_blocking(move || {
             let bin = pb_monitor::osquery::find_osqueryi()
                 .ok_or_else(|| BackendError::Unavailable("osquery non installé".into()))?;
@@ -485,7 +496,8 @@ impl Monitors for MonitorsAdapter {
                 .unwrap_or_else(|| pb_monitor::osquery::DEFAULT_HUNTING_PACK.to_string());
             let flags = pack_alert_flags(&json);
             let mut rows = Vec::new();
-            for r in pb_monitor::osquery::run_pack(&bin, &json, Duration::from_secs(60)) {
+            for r in pb_monitor::osquery::run_pack(&bin, &json, Duration::from_secs(60), &state_dir)
+            {
                 if let Some(e) = &r.error {
                     tracing::warn!(query = %r.query, error = %e, "osquery query failed");
                 }
@@ -714,8 +726,19 @@ impl Updater for UpdaterAdapter {
     }
 
     fn startup_housekeeping(&self) -> Option<String> {
-        pb_updater::finish_self_update(&self.paths)
-            .map(|v| format!("Mise à jour de Parabellum terminée ({v})"))
+        let end = pb_updater::finish_self_update(&self.paths)?;
+        if !end.applied {
+            tracing::warn!(
+                wanted = %end.wanted,
+                running = pb_core::VERSION,
+                "self-update not applied: another version is running"
+            );
+            return None;
+        }
+        Some(format!(
+            "Mise à jour de Parabellum terminée ({})",
+            end.wanted
+        ))
     }
 }
 

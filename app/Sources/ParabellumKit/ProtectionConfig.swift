@@ -350,7 +350,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
                 e.append(String(localized: "L'agent courrier a besoin du serveur IMAP de la boîte dédiée."))
             }
             if !(1...65535).contains(imapPort) {
-                e.append("Port IMAP invalide.")
+                e.append(String(localized: "Port IMAP invalide."))
             }
             if imapUsername.trimmingCharacters(in: .whitespaces).isEmpty {
                 e.append(String(localized: "L'agent courrier a besoin de l'identifiant de la boîte dédiée."))

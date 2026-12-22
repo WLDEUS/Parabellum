@@ -317,7 +317,8 @@ fn zip_bomb_guard() {
     std::fs::write(&bomb, zip_bytes(&[("zeros.bin", &zeros, false)])).unwrap();
     assert!(std::fs::metadata(&bomb).unwrap().len() < 200_000);
     let r = e.scan_file(&bomb, &opts());
-    assert_eq!(r.verdict, Verdict::Clean);
+    // Only the head of the bomb was analysed: never Clean (audit AN-6).
+    assert_eq!(r.verdict, Verdict::Suspicious, "{r:?}");
     assert!(
         r.error.as_deref().is_some_and(|x| x.contains("zip bomb")),
         "{r:?}"
@@ -404,6 +405,21 @@ fn dmg_and_pkg_are_raw_scanned_off_macos() {
     let mut o = opts();
     o.expand_pkg = false;
     assert!(e.scan_file(&p, &o).error.is_none());
+}
+
+#[test]
+fn dotdot_root_is_not_excluded() {
+    let f = fixture();
+    let e = Engine::load(&f.paths, &Config::default()).unwrap();
+    let skip = f.data.join("skip");
+    let x = f.data.join("x");
+    std::fs::create_dir_all(&skip).unwrap();
+    std::fs::create_dir_all(&x).unwrap();
+    std::fs::write(x.join("eicar.com"), EICAR).unwrap();
+    let mut o = opts();
+    o.exclude_prefixes = vec![skip.clone()];
+    let (reports, totals) = collect(&e, &[skip.join("../x")], &o);
+    assert_eq!(totals.threats, 1, "{reports:?}");
 }
 
 #[test]

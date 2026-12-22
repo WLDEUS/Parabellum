@@ -387,10 +387,106 @@ pub struct HashListEntry {
     pub added_at: i64,
 }
 
+/// Alerts kept in memory at most while the database refuses writes.
+pub const PENDING_ALERTS_CAP: usize = 500;
+
+#[derive(Default)]
+struct PendingAlerts {
+    /// Alert (negative id) + its `detection` key, oldest first.
+    items: Vec<(Alert, Option<String>)>,
+    last_id: i64,
+    /// Alerts given up for lack of room since the last [`Store::take_dropped_alerts`].
+    dropped: u64,
+}
+
+impl PendingAlerts {
+    /// Negative ids never collide with the table's own (AUTOINCREMENT, positive) and the row keeps its id
+    /// once written, so the app sees one alert, not two. The clock keeps them unique across restarts.
+    fn next_id(&mut self) -> i64 {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        self.last_id = (self.last_id - 1).min(-ms.saturating_mul(1000));
+        self.last_id
+    }
+
+    fn push(&mut self, mut a: Alert, detection: Option<String>) -> Alert {
+        a.id = self.next_id();
+        self.items.push((a.clone(), detection));
+        if self.items.len() > PENDING_ALERTS_CAP {
+            // Resolved first, then the least severe, then the oldest.
+            let victim = self
+                .items
+                .iter()
+                .enumerate()
+                .min_by_key(|(i, (a, _))| (a.status != AlertStatus::Resolved, a.severity, *i))
+                .map(|(i, _)| i);
+            if let Some(i) = victim {
+                let (lost, _) = self.items.remove(i);
+                self.dropped += 1;
+                tracing::error!(title = %lost.title, path = ?lost.path, "too many unsaved alerts: one dropped");
+            }
+        }
+        a
+    }
+}
+
+fn newest_first(a: &Alert, b: &Alert) -> std::cmp::Ordering {
+    (b.ts, b.id).cmp(&(a.ts, a.id))
+}
+
+/// The rows read, or none when the database cannot be read but alerts are kept in memory: those are then
+/// shown alone (the status says the database is failing) instead of an error hiding them too.
+fn rows_or_unsaved<T: Default>(rows: Result<T>, pending: &[Alert]) -> Result<T> {
+    match rows {
+        Err(e) if !pending.is_empty() => {
+            tracing::warn!(error = %e, "alerts unreadable: only those in memory are used");
+            Ok(T::default())
+        }
+        r => r,
+    }
+}
+
+/// The last one raised. On the same second, an unsaved alert is later than a stored one, and its id
+/// (going down) says which came last.
+fn latest(stored: Option<Alert>, pending: Vec<Alert>) -> Option<Alert> {
+    let unsaved = pending
+        .into_iter()
+        .max_by_key(|a| (a.ts, std::cmp::Reverse(a.id)));
+    match (stored, unsaved) {
+        (Some(s), Some(u)) if s.ts > u.ts => Some(s),
+        (s, u) => u.or(s),
+    }
+}
+
+/// Add the unsaved alerts to rows read afterwards (an alert written in between is in both).
+fn with_pending(mut rows: Vec<Alert>, pending: Vec<Alert>) -> Vec<Alert> {
+    let new: Vec<Alert> = pending
+        .into_iter()
+        .filter(|p| rows.iter().all(|r| r.id != p.id))
+        .collect();
+    rows.extend(new);
+    rows
+}
+
+/// [`with_pending`], newest first, at most `limit`.
+fn page_with_pending(rows: Vec<Alert>, pending: Vec<Alert>, limit: usize) -> Vec<Alert> {
+    if pending.is_empty() {
+        return rows;
+    }
+    let mut v = with_pending(rows, pending);
+    v.sort_by(newest_first);
+    v.truncate(limit);
+    v
+}
+
 /// Cloneable handle to the SQLite database.
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
+    /// Alerts the database refused (disk full…), readable like the others until they can be written.
+    /// Lock order: `pending`, then `conn`; never the other way round.
+    pending: Arc<Mutex<PendingAlerts>>,
     /// Database file (`None` in memory): the daily integrity check reads it on its own connection.
     path: Option<std::path::PathBuf>,
 }
@@ -447,6 +543,35 @@ impl StoreHealth {
     pub fn is_ok(&self) -> bool {
         matches!(self, StoreHealth::Ok)
     }
+}
+
+/// Write one alert row (`id` = None: chosen by SQLite). A given id replaces its own earlier copy.
+fn insert_alert_row(
+    conn: &Connection,
+    id: Option<i64>,
+    a: &Alert,
+    detection: Option<&str>,
+    json: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO alerts(id, ts, kind, severity, status, path, sha256, device_id, persistence_id, quarantine_id, detection, json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            id,
+            a.ts,
+            enum_str(&a.kind),
+            enum_str(&a.severity),
+            enum_str(&a.status),
+            a.path,
+            a.sha256,
+            a.device_id,
+            a.persistence_id,
+            a.quarantine_id,
+            detection,
+            json
+        ],
+    )?;
+    Ok(())
 }
 
 impl Store {
@@ -656,6 +781,7 @@ impl Store {
             .map(std::path::PathBuf::from);
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            pending: Arc::default(),
             path,
         })
     }
@@ -720,35 +846,107 @@ impl Store {
 
     /// Insert an alert; returns it with its row id. `detection` = main detection name (weekly top list).
     pub fn insert_alert(&self, alert: &Alert, detection: Option<&str>) -> Result<Alert> {
-        let conn = self.lock();
+        let mut conn = self.lock();
+        // One transaction: a failure between the two statements would leave a row nobody can read.
+        let tx = conn.transaction()?;
         let mut a = alert.clone();
         a.id = 0;
-        conn.execute(
-            "INSERT INTO alerts(ts, kind, severity, status, path, sha256, device_id, persistence_id, quarantine_id, detection, json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, '{}')",
-            params![
-                a.ts,
-                enum_str(&a.kind),
-                enum_str(&a.severity),
-                enum_str(&a.status),
-                a.path,
-                a.sha256,
-                a.device_id,
-                a.persistence_id,
-                a.quarantine_id,
-                detection
-            ],
-        )?;
-        a.id = conn.last_insert_rowid();
-        conn.execute(
+        insert_alert_row(&tx, None, &a, detection, "{}")?;
+        a.id = tx.last_insert_rowid();
+        tx.execute(
             "UPDATE alerts SET json = ?1 WHERE id = ?2",
             params![serde_json::to_string(&a)?, a.id],
         )?;
+        tx.commit()?;
         Ok(a)
+    }
+
+    /// [`Store::insert_alert`] that never loses the alert: refused by the database, it is kept in memory
+    /// under a negative id until [`Store::flush_pending_alerts`] can write it.
+    pub fn insert_or_keep_alert(&self, alert: Alert, detection: Option<String>) -> Alert {
+        match self.insert_alert(&alert, detection.as_deref()) {
+            Ok(a) => a,
+            Err(e) => self.keep_alert(alert, detection, &e),
+        }
+    }
+
+    /// Keep in memory an alert that could not be stored.
+    pub fn keep_alert(&self, alert: Alert, detection: Option<String>, why: &StoreError) -> Alert {
+        tracing::error!(error = %why, title = %alert.title, path = ?alert.path, "cannot store alert, kept in memory");
+        self.lock_pending().push(alert, detection)
+    }
+
+    /// Try again to write the alerts kept in memory (same id); returns how many are still unsaved.
+    pub fn flush_pending_alerts(&self) -> usize {
+        let mut p = self.lock_pending();
+        let mut done = 0;
+        for (a, detection) in &p.items {
+            let written = serde_json::to_string(a)
+                .map_err(StoreError::from)
+                .and_then(|json| {
+                    insert_alert_row(&self.lock(), Some(a.id), a, detection.as_deref(), &json)
+                });
+            if let Err(e) = written {
+                tracing::warn!(error = %e, left = p.items.len() - done, "alerts still not stored");
+                break;
+            }
+            done += 1;
+        }
+        p.items.drain(..done);
+        if done > 0 {
+            tracing::info!(done, "alerts kept in memory are now stored");
+        }
+        p.items.len()
+    }
+
+    /// How many alerts were given up while the database refused writes (then forgotten).
+    pub fn take_dropped_alerts(&self) -> u64 {
+        std::mem::take(&mut self.lock_pending().dropped)
+    }
+
+    /// One JSON alert, if any.
+    fn read_alert(&self, sql: &str, p: impl rusqlite::Params) -> Result<Option<Alert>> {
+        let json: Option<String> = self.lock().query_row(sql, p, |r| r.get(0)).optional()?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    fn read_alerts(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Alert>> {
+        let conn = self.lock();
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(p, |r| from_json::<Alert>(&r.get::<_, String>(0)?))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn read_count(&self, sql: &str) -> Result<u32> {
+        let n: i64 = self.lock().query_row(sql, [], |r| r.get(0))?;
+        Ok(n.clamp(0, u32::MAX as i64) as u32)
+    }
+
+    fn lock_pending(&self) -> MutexGuard<'_, PendingAlerts> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Unsaved alerts matching `f` (alert, `detection` key). Call before locking `conn`.
+    fn pending_where(&self, f: impl Fn(&Alert, Option<&str>) -> bool) -> Vec<Alert> {
+        self.lock_pending()
+            .items
+            .iter()
+            .filter(|(a, d)| f(a, d.as_deref()))
+            .map(|(a, _)| a.clone())
+            .collect()
     }
 
     /// Replace an existing alert (by id).
     pub fn update_alert(&self, a: &Alert) -> Result<()> {
+        if let Some((p, _)) = self
+            .lock_pending()
+            .items
+            .iter_mut()
+            .find(|(p, _)| p.id == a.id)
+        {
+            *p = a.clone();
+            return Ok(());
+        }
         self.lock().execute(
             "UPDATE alerts SET ts = ?2, kind = ?3, severity = ?4, status = ?5, path = ?6, sha256 = ?7, device_id = ?8,
              persistence_id = ?9, quarantine_id = ?10, json = ?11 WHERE id = ?1",
@@ -770,6 +968,9 @@ impl Store {
     }
 
     pub fn get_alert(&self, id: i64) -> Result<Option<Alert>> {
+        if let Some(a) = self.pending_where(|a, _| a.id == id).pop() {
+            return Ok(Some(a));
+        }
         let conn = self.lock();
         let json: Option<String> = conn
             .query_row("SELECT json FROM alerts WHERE id = ?1", [id], |r| r.get(0))
@@ -851,15 +1052,14 @@ impl Store {
         let Some(before) = before_id else {
             return self.list_alerts_first(limit, include_resolved);
         };
-        let conn = self.lock();
-        let Some(ts): Option<i64> = conn
-            .query_row("SELECT ts FROM alerts WHERE id = ?1", [before], |r| {
-                r.get(0)
-            })
-            .optional()?
-        else {
+        let Some(ts) = self.alert_ts(before)? else {
             return Ok(Vec::new());
         };
+        let limit = limit.min(10_000);
+        let pending = self.pending_where(|a, _| {
+            (a.ts, a.id) < (ts, before) && (include_resolved || a.status == AlertStatus::Open)
+        });
+        let conn = self.lock();
         let status = if include_resolved {
             ""
         } else {
@@ -869,14 +1069,26 @@ impl Store {
             "SELECT json FROM alerts WHERE (ts < ?1 OR (ts = ?1 AND id < ?2)){status} \
              ORDER BY ts DESC, id DESC LIMIT ?3"
         ))?;
-        let rows = stmt.query_map(params![ts, before, limit.min(10_000)], |r| {
+        let rows = stmt.query_map(params![ts, before, limit], |r| {
             from_json::<Alert>(&r.get::<_, String>(0)?)
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(page_with_pending(rows, pending, limit as usize))
+    }
+
+    fn alert_ts(&self, id: i64) -> Result<Option<i64>> {
+        if let Some(a) = self.pending_where(|a, _| a.id == id).pop() {
+            return Ok(Some(a.ts));
+        }
+        Ok(self
+            .lock()
+            .query_row("SELECT ts FROM alerts WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?)
     }
 
     fn list_alerts_first(&self, limit: u32, include_resolved: bool) -> Result<Vec<Alert>> {
-        let conn = self.lock();
+        let limit = limit.min(10_000);
+        let pending = self.pending_where(|a, _| include_resolved || a.status == AlertStatus::Open);
         let sql = if include_resolved {
             "SELECT json FROM alerts ORDER BY ts DESC, id DESC LIMIT ?1"
         } else {
@@ -885,11 +1097,8 @@ impl Store {
             // `open_alerts_by` keeps counting them on purpose: an acknowledged alert still suppresses re-raises.
             "SELECT json FROM alerts WHERE status = 'open' ORDER BY ts DESC, id DESC LIMIT ?1"
         };
-        let mut stmt = conn.prepare(sql)?;
-        let rows = stmt.query_map([limit.min(10_000)], |r| {
-            from_json::<Alert>(&r.get::<_, String>(0)?)
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = rows_or_unsaved(self.read_alerts(sql, [limit]), &pending)?;
+        Ok(page_with_pending(rows, pending, limit as usize))
     }
 
     /// Alerts with `start <= ts < end`, newest first, at most `limit` (+ how many match in all).
@@ -900,6 +1109,9 @@ impl Store {
         include_resolved: bool,
         limit: u32,
     ) -> Result<(Vec<Alert>, u32)> {
+        let pending = self.pending_where(|a, _| {
+            a.ts >= start && a.ts < end && (include_resolved || a.status == AlertStatus::Open)
+        });
         let conn = self.lock();
         let status = if include_resolved {
             ""
@@ -917,23 +1129,21 @@ impl Store {
         let rows = stmt.query_map(params![start, end, limit], |r| {
             from_json::<Alert>(&r.get::<_, String>(0)?)
         })?;
-        Ok((rows.collect::<rusqlite::Result<Vec<_>>>()?, total))
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let total = total.saturating_add(pending.len() as u32);
+        Ok((page_with_pending(rows, pending, limit as usize), total))
     }
 
     /// Most recent alert with the same sha256 + path since `since` (dedupe).
     pub fn find_recent_alert(&self, sha256: &str, path: &str, since: i64) -> Result<Option<Alert>> {
-        let conn = self.lock();
-        let json: Option<String> = conn
-            .query_row(
-                "SELECT json FROM alerts WHERE sha256 = ?1 AND path = ?2 AND ts >= ?3 ORDER BY ts DESC, id DESC LIMIT 1",
-                params![sha256, path, since],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(match json {
-            Some(j) => Some(serde_json::from_str(&j)?),
-            None => None,
-        })
+        let pending = self.pending_where(|a, _| {
+            a.ts >= since && a.sha256.as_deref() == Some(sha256) && a.path.as_deref() == Some(path)
+        });
+        let stored = self.read_alert(
+            "SELECT json FROM alerts WHERE sha256 = ?1 AND path = ?2 AND ts >= ?3 ORDER BY ts DESC, id DESC LIMIT 1",
+            params![sha256, path, since],
+        );
+        Ok(latest(rows_or_unsaved(stored, &pending)?, pending))
     }
 
     /// Most recent alert of `kind` matching an optional key column, since `since`.
@@ -943,51 +1153,51 @@ impl Store {
         key: AlertKey<'_>,
         since: i64,
     ) -> Result<Option<Alert>> {
-        let conn = self.lock();
+        let pending = self.pending_where(|a, d| {
+            a.kind == kind && a.ts >= since && (matches!(key, AlertKey::None) || key.matches(a, d))
+        });
         let (col, val) = match key {
             AlertKey::Device(d) => ("device_id", Some(d)),
             AlertKey::Persistence(p) => ("persistence_id", Some(p)),
             AlertKey::Title(t) => ("detection", Some(t)),
             AlertKey::None => ("id", None),
         };
-        let json: Option<String> = match val {
-            Some(v) => conn
-                .query_row(
-                    &format!(
-                        "SELECT json FROM alerts WHERE kind = ?1 AND {col} = ?2 AND ts >= ?3 ORDER BY ts DESC, id DESC LIMIT 1"
-                    ),
-                    params![enum_str(&kind), v, since],
-                    |r| r.get(0),
-                )
-                .optional()?,
-            None => conn
-                .query_row(
-                    "SELECT json FROM alerts WHERE kind = ?1 AND ts >= ?2 ORDER BY ts DESC, id DESC LIMIT 1",
-                    params![enum_str(&kind), since],
-                    |r| r.get(0),
-                )
-                .optional()?,
+        let stored = match val {
+            Some(v) => self.read_alert(
+                &format!(
+                    "SELECT json FROM alerts WHERE kind = ?1 AND {col} = ?2 AND ts >= ?3 ORDER BY ts DESC, id DESC LIMIT 1"
+                ),
+                params![enum_str(&kind), v, since],
+            ),
+            None => self.read_alert(
+                "SELECT json FROM alerts WHERE kind = ?1 AND ts >= ?2 ORDER BY ts DESC, id DESC LIMIT 1",
+                params![enum_str(&kind), since],
+            ),
         };
-        Ok(match json {
-            Some(j) => Some(serde_json::from_str(&j)?),
-            None => None,
-        })
+        Ok(latest(rows_or_unsaved(stored, &pending)?, pending))
     }
 
     /// Alerts referring to a quarantine entry.
     pub fn alerts_by_quarantine(&self, quarantine_id: &str) -> Result<Vec<Alert>> {
-        let conn = self.lock();
-        let mut stmt =
-            conn.prepare("SELECT json FROM alerts WHERE quarantine_id = ?1 ORDER BY id")?;
-        let rows = stmt.query_map([quarantine_id], |r| {
-            from_json::<Alert>(&r.get::<_, String>(0)?)
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let pending = self.pending_where(|a, _| a.quarantine_id.as_deref() == Some(quarantine_id));
+        let rows = self.read_alerts(
+            "SELECT json FROM alerts WHERE quarantine_id = ?1 ORDER BY id",
+            [quarantine_id],
+        );
+        Ok(with_pending(rows_or_unsaved(rows, &pending)?, pending))
     }
 
     /// Open alerts referring to a persistence item / device.
     /// Not-resolved alerts whose dedupe key (`detection`) starts with `prefix`, with that key.
     pub fn open_alerts_with_key_prefix(&self, prefix: &str) -> Result<Vec<(Alert, String)>> {
+        let pending: Vec<(Alert, String)> = self
+            .lock_pending()
+            .items
+            .iter()
+            .filter(|(a, _)| a.status != AlertStatus::Resolved)
+            .filter_map(|(a, d)| Some((a.clone(), d.clone()?)))
+            .filter(|(_, d)| d.starts_with(prefix))
+            .collect();
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT json, detection FROM alerts
@@ -999,7 +1209,13 @@ impl Store {
                 r.get::<_, String>(1)?,
             ))
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        for p in pending {
+            if rows.iter().all(|(a, _)| a.id != p.0.id) {
+                rows.push(p);
+            }
+        }
+        Ok(rows)
     }
 
     /// Cached clean report for a verdict key (`pb_engine::VerdictStore`); refreshes its age.
@@ -1039,37 +1255,37 @@ impl Store {
     }
 
     pub fn open_alerts_by(&self, key: AlertKey<'_>) -> Result<Vec<Alert>> {
-        let conn = self.lock();
+        let pending =
+            self.pending_where(|a, d| a.status != AlertStatus::Resolved && key.matches(a, d));
         let (col, val) = match key {
             AlertKey::Device(d) => ("device_id", d),
             AlertKey::Persistence(p) => ("persistence_id", p),
             AlertKey::Title(t) => ("detection", t),
             AlertKey::None => return Ok(vec![]),
         };
-        let mut stmt = conn.prepare(&format!(
-            "SELECT json FROM alerts WHERE {col} = ?1 AND status != 'resolved' ORDER BY id"
-        ))?;
-        let rows = stmt.query_map([val], |r| from_json::<Alert>(&r.get::<_, String>(0)?))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = self.read_alerts(
+            &format!(
+                "SELECT json FROM alerts WHERE {col} = ?1 AND status != 'resolved' ORDER BY id"
+            ),
+            [val],
+        );
+        Ok(with_pending(rows_or_unsaved(rows, &pending)?, pending))
     }
 
     pub fn count_open_alerts(&self) -> Result<u32> {
-        let n: i64 = self.lock().query_row(
-            "SELECT COUNT(*) FROM alerts WHERE status = 'open'",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok(n.max(0) as u32)
+        let pending = self.pending_where(|a, _| a.status == AlertStatus::Open);
+        let n = self.read_count("SELECT COUNT(*) FROM alerts WHERE status = 'open'");
+        Ok(rows_or_unsaved(n, &pending)?.saturating_add(pending.len() as u32))
     }
 
     /// Open alerts of high or critical severity.
     pub fn count_open_threats(&self) -> Result<u32> {
-        let n: i64 = self.lock().query_row(
+        let pending = self
+            .pending_where(|a, _| a.status == AlertStatus::Open && a.severity >= Severity::High);
+        let n = self.read_count(
             "SELECT COUNT(*) FROM alerts WHERE status = 'open' AND severity IN ('high', 'critical')",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok(n.max(0) as u32)
+        );
+        Ok(rows_or_unsaved(n, &pending)?.saturating_add(pending.len() as u32))
     }
 
     /// Count alerts of `kind` in `[from, to)`.
@@ -1680,6 +1896,7 @@ impl Store {
 
     /// Flush the WAL into the main database file (shutdown).
     pub fn checkpoint(&self) -> Result<()> {
+        self.flush_pending_alerts();
         let conn = self.lock();
         let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         Ok(())
@@ -1689,6 +1906,9 @@ impl Store {
 
     /// The `detection` key stored with an alert (intelligence alerts keep their subject there).
     pub fn alert_detection(&self, id: i64) -> Result<Option<String>> {
+        if let Some((_, d)) = self.lock_pending().items.iter().find(|(a, _)| a.id == id) {
+            return Ok(d.clone());
+        }
         let conn = self.lock();
         let v: Option<Option<String>> = conn
             .query_row("SELECT detection FROM alerts WHERE id = ?1", [id], |r| {
@@ -1707,6 +1927,18 @@ pub enum AlertKey<'a> {
     /// Matches the `detection` column (also used as a dedupe key for system alerts).
     Title(&'a str),
     None,
+}
+
+impl AlertKey<'_> {
+    /// Same match as the SQL on the key column (`None` matches nothing).
+    fn matches(&self, a: &Alert, detection: Option<&str>) -> bool {
+        match *self {
+            AlertKey::Device(d) => a.device_id.as_deref() == Some(d),
+            AlertKey::Persistence(p) => a.persistence_id.as_deref() == Some(p),
+            AlertKey::Title(t) => detection == Some(t),
+            AlertKey::None => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2005,6 +2237,153 @@ mod tests {
                 count: 2
             }]
         );
+    }
+
+    fn refuse_alerts(s: &Store) {
+        s.lock()
+            .execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON alerts BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .unwrap();
+    }
+
+    #[test]
+    fn refused_alerts_stay_readable_then_are_stored_under_the_same_id() {
+        let s = Store::open_in_memory().unwrap();
+        let stored = s.insert_alert(&alert("/a", "aa", 100), None).unwrap();
+        refuse_alerts(&s);
+        let mut kept = alert("/b", "bb", 200);
+        kept.quarantine_id = Some("q9".into());
+        kept.device_id = Some("hid:9".into());
+        let kept = s.insert_or_keep_alert(kept, Some("Fam.B".into()));
+        assert!(kept.id < 0);
+        // Another handle on the same store sees it, through every way of reading alerts.
+        let s = s.clone();
+        assert_eq!(s.get_alert(kept.id).unwrap().as_ref(), Some(&kept));
+        assert_eq!(
+            s.list_alerts(10, false).unwrap(),
+            vec![kept.clone(), stored.clone()]
+        );
+        assert_eq!(
+            s.alerts_between(150, 300, false, 10).unwrap(),
+            (vec![kept.clone()], 1)
+        );
+        assert_eq!(
+            s.find_recent_alert("bb", "/b", 0).unwrap().as_ref(),
+            Some(&kept)
+        );
+        assert!(s.find_recent_alert("bb", "/b", 201).unwrap().is_none());
+        for key in [
+            AlertKey::Device("hid:9"),
+            AlertKey::Title("Fam.B"),
+            AlertKey::None,
+        ] {
+            let found = s.find_recent_alert_by(AlertKind::Malware, key, 0).unwrap();
+            assert_eq!(found.as_ref(), Some(&kept), "{key:?}");
+        }
+        assert_eq!(
+            s.open_alerts_by(AlertKey::Title("Fam.B")).unwrap(),
+            vec![kept.clone()]
+        );
+        assert!(s.open_alerts_by(AlertKey::None).unwrap().is_empty());
+        assert_eq!(
+            s.open_alerts_with_key_prefix("Fam").unwrap(),
+            vec![(kept.clone(), "Fam.B".to_string())]
+        );
+        assert_eq!(s.alerts_by_quarantine("q9").unwrap(), vec![kept.clone()]);
+        assert_eq!(
+            s.alert_detection(kept.id).unwrap().as_deref(),
+            Some("Fam.B")
+        );
+        assert_eq!(s.count_open_alerts().unwrap(), 2);
+        // The user can answer it meanwhile.
+        let mut done = kept.clone();
+        done.status = AlertStatus::Resolved;
+        s.update_alert(&done).unwrap();
+        assert_eq!(s.count_open_alerts().unwrap(), 1);
+        assert_eq!(s.flush_pending_alerts(), 1, "still refused");
+        s.lock().execute_batch("DROP TRIGGER refuse;").unwrap();
+        assert_eq!(s.flush_pending_alerts(), 0);
+        assert_eq!(s.get_alert(done.id).unwrap(), Some(done.clone()));
+        assert_eq!(s.list_alerts(10, true).unwrap(), vec![done, stored]);
+        // Ids given by the database stay positive.
+        let next = s.insert_alert(&alert("/c", "cc", 300), None).unwrap();
+        assert!(next.id > 0);
+    }
+
+    #[test]
+    fn pages_mix_stored_and_unsaved_alerts() {
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..5 {
+            s.insert_alert(&alert(&format!("/s{i}"), "aa", 100 + i / 2), None)
+                .unwrap();
+        }
+        refuse_alerts(&s);
+        for i in 0..5 {
+            s.insert_or_keep_alert(alert(&format!("/k{i}"), "bb", 100 + i / 2), None);
+        }
+        let all = s.list_alerts(100, false).unwrap();
+        assert_eq!(all.len(), 10);
+        let (mut paged, mut cursor) = (Vec::new(), None);
+        loop {
+            let page = s.list_alerts_page(3, false, cursor).unwrap();
+            let Some(last) = page.last() else { break };
+            cursor = Some(last.id);
+            paged.extend(page);
+        }
+        assert_eq!(paged, all);
+    }
+
+    #[test]
+    fn unsaved_alerts_are_bounded_and_the_severe_ones_stay() {
+        let s = Store::open_in_memory().unwrap();
+        refuse_alerts(&s);
+        let mut first = alert("/critical", "aa", 1);
+        first.severity = Severity::Critical;
+        let first = s.insert_or_keep_alert(first, None);
+        for i in 0..PENDING_ALERTS_CAP + 10 {
+            let mut a = alert(&format!("/low{i}"), "bb", 2);
+            a.severity = Severity::Low;
+            s.insert_or_keep_alert(a, None);
+        }
+        assert_eq!(s.count_open_alerts().unwrap() as usize, PENDING_ALERTS_CAP);
+        assert_eq!(s.get_alert(first.id).unwrap(), Some(first));
+        assert_eq!(s.take_dropped_alerts(), 11);
+        assert_eq!(s.take_dropped_alerts(), 0);
+    }
+
+    #[test]
+    fn unreadable_table_does_not_hide_unsaved_alerts() {
+        let s = Store::open_in_memory().unwrap();
+        s.lock()
+            .execute_batch("ALTER TABLE alerts RENAME TO gone;")
+            .unwrap();
+        assert!(
+            s.list_alerts(10, false).is_err(),
+            "nothing to show: an error"
+        );
+        assert!(s.count_open_alerts().is_err());
+        let mut a = alert("/x", "aa", 100);
+        a.severity = Severity::High;
+        let a = s.insert_or_keep_alert(a, Some("Fam".into()));
+        assert_eq!(s.list_alerts(10, false).unwrap(), vec![a.clone()]);
+        assert_eq!(s.count_open_alerts().unwrap(), 1);
+        assert_eq!(s.count_open_threats().unwrap(), 1);
+        assert_eq!(
+            s.open_alerts_by(AlertKey::Title("Fam")).unwrap(),
+            vec![a.clone()]
+        );
+        let by = s.find_recent_alert_by(AlertKind::Malware, AlertKey::Title("Fam"), 0);
+        assert_eq!(by.unwrap(), Some(a.clone()));
+        assert_eq!(s.find_recent_alert("aa", "/x", 0).unwrap(), Some(a));
+    }
+
+    #[test]
+    fn half_written_alert_leaves_no_row() {
+        let s = Store::open_in_memory().unwrap();
+        s.lock()
+            .execute_batch("CREATE TRIGGER refuse BEFORE UPDATE ON alerts BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .unwrap();
+        assert!(s.insert_alert(&alert("/x", "aa", 1), None).is_err());
+        assert!(s.list_alerts(10, true).unwrap().is_empty());
     }
 
     #[test]

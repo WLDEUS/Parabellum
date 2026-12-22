@@ -54,7 +54,7 @@ struct MenuBarContentView: View {
                 HStack(spacing: 6) {
                     BrandMark(size: 13)
                     Text("Parabellum")
-                        .font(.system(.headline, design: .rounded).weight(.bold))
+                        .font(.headline)
                 }
                 Text(headerSubtitle)
                     .font(.subheadline)
@@ -63,7 +63,7 @@ struct MenuBarContentView: View {
             Spacer()
         }
         .padding(12)
-        .glassSurface(cornerRadius: 18, tint: headerColor)
+        .glassSurface(cornerRadius: Brand.Radius.card, tint: headerColor)
     }
 
     private var headerProgress: Double {
@@ -88,11 +88,11 @@ struct MenuBarContentView: View {
     private var headerSubtitle: String {
         switch model.connection {
         case .connecting:
-            return "Connexion…"
+            return String(localized: "Connexion…")
         case .unreachable:
-            return "Service injoignable"
+            return String(localized: "Service injoignable")
         case .connected:
-            guard let status = model.status else { return "Chargement…" }
+            guard let status = model.status else { return String(localized: "Chargement…") }
             if status.protection == .paused, let until = status.pausedUntilDate {
                 return String(localized: "En pause jusqu'à \(PBFormat.time(until))")
             }
@@ -275,17 +275,17 @@ struct MenuBarContentView: View {
     private func alertsText(_ count: Int) -> String {
         switch count {
         case 0: return String(localized: "Aucune alerte ouverte")
-        case 1: return "1 alerte ouverte"
-        default: return "\(count) alertes ouvertes"
+        case 1: return String(localized: "1 alerte ouverte")
+        default: return String(localized: "\(count) alertes ouvertes")
         }
     }
 
     private func dbText(_ db: DbStatus) -> String {
-        guard let version = db.version else { return "Base de menaces absente" }
+        guard let version = db.version else { return String(localized: "Base de menaces absente") }
         if let built = db.builtDate {
-            return "Base \(version) · \(PBFormat.relative(built))"
+            return String(localized: "Base \(version) · \(PBFormat.relative(built))")
         }
-        return "Base \(version)"
+        return String(localized: "Base \(version)")
     }
 }
 
@@ -295,6 +295,12 @@ struct MenuActionButton: View {
     let symbol: String
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// Menu-item highlight: only an enabled row reacts to the pointer.
+    private var highlighted: Bool {
+        hovering && isEnabled
+    }
 
     var body: some View {
         Button(action: action) {
@@ -306,7 +312,11 @@ struct MenuActionButton: View {
             .padding(.vertical, 4)
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
-            .background(hovering ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+            .foregroundStyle(highlighted ? Color.white : Color.primary)
+            .background(
+                highlighted ? Color(nsColor: .selectedContentBackgroundColor) : Color.clear,
+                in: RoundedRectangle(cornerRadius: Brand.Radius.row, style: .continuous)
+            )
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -334,6 +344,6 @@ private struct MenuBanner: View {
             .help("Fermer")
         }
         .padding(10)
-        .glassSurface(cornerRadius: 12, tint: banner.isError ? .orange : .green)
+        .glassSurface(cornerRadius: Brand.Radius.card, tint: banner.isError ? .orange : .green)
     }
 }

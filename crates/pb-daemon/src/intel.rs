@@ -663,8 +663,8 @@ pub fn on_exec(ctx: &Arc<Ctx>, target: &EsProcessInfo, parent: Option<&EsProcess
     if !wants_behavior(ctx, &target.path) {
         return;
     }
-    // What our own verified binaries start is not user behaviour to learn or flag.
-    if parent.is_some_and(|p| ctx.own.is_own_image(Path::new(&p.path))) {
+    // What the daemon or the app start is not user behaviour to learn or flag (the CLI is not exempt).
+    if crate::guard::started_by_us(ctx, parent) {
         return;
     }
     if let Some(tx) = ctx.intel.behavior_tx.get() {

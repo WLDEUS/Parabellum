@@ -100,7 +100,7 @@ public enum PrivacySearch {
                 "donnees": f.dataClasses.joined(separator: ", "),
             ]
             fields["date"] = f.breachDate
-            if f.new { fields["etat"] = "nouvelle" }
+            if f.new { fields["etat"] = String(localized: "nouvelle") }
             docs.append(SearchDocument(
                 kind: Kind.breach.rawValue, key: f.id, title: f.breach, subtitle: f.email,
                 date: f.breachDate.flatMap(parseDay) ?? Date(unixSeconds: f.firstSeen), fields: fields
@@ -113,7 +113,7 @@ public enum PrivacySearch {
                 fields: [
                     "libelle": a.label,
                     "fournisseur": a.provider.label,
-                    "etat": a.active ? "actif" : String(localized: "désactivé"),
+                    "etat": a.active ? String(localized: "actif") : String(localized: "désactivé"),
                 ]
             ))
         }

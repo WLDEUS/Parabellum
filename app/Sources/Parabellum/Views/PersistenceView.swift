@@ -154,7 +154,7 @@ private struct PersistenceRow: View {
     private var seenText: String {
         var text = String(localized: "Vu pour la première fois ") + PBFormat.relative(item.firstSeenDate)
         if let user = item.user {
-            text += " · utilisateur " + user
+            text += String(localized: " · utilisateur \(user)")
         }
         return text
     }

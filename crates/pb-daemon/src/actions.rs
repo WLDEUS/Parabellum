@@ -139,23 +139,21 @@ pub fn alert(
 }
 
 /// Insert + publish an alert. `key` is stored in the `detection` column (weekly top list / dedupe key).
+/// Always published, even when the database refuses it (disk full): the store then keeps it in memory.
 pub async fn raise_alert(ctx: &Arc<Ctx>, alert: Alert, key: Option<String>) -> Option<Alert> {
-    match ctx
+    let (alert2, key2) = (alert.clone(), key.clone());
+    let a = match ctx
         .store
-        .run(move |s| s.insert_alert(&alert, key.as_deref()))
+        .run(move |s| Ok(s.insert_or_keep_alert(alert2, key2)))
         .await
     {
-        Ok(a) => {
-            tracing::info!(id = a.id, kind = ?a.kind, severity = ?a.severity, title = %a.title, "alert");
-            ctx.bus.publish(DaemonEvent::Alert(a.clone()));
-            ctx.status_dirty.notify_one();
-            Some(a)
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "cannot store alert");
-            None
-        }
-    }
+        Ok(a) => a,
+        Err(e) => ctx.store.keep_alert(alert, key, &e),
+    };
+    tracing::info!(id = a.id, kind = ?a.kind, severity = ?a.severity, title = %a.title, "alert");
+    ctx.bus.publish(DaemonEvent::Alert(a.clone()));
+    ctx.status_dirty.notify_one();
+    Some(a)
 }
 
 /// Update + publish an existing alert.
@@ -188,7 +186,9 @@ async fn raise_file_alert(ctx: &Arc<Ctx>, alert: Alert, key: Option<String>) -> 
                 ex.status = AlertStatus::Open;
                 ex.ts = alert.ts;
                 if let Err(e) = save_alert(ctx, &ex).await {
+                    // The stored alert does not mention the quarantine: raise a new one that does.
                     tracing::warn!(error = %e.message, "cannot refresh alert");
+                    return raise_alert(ctx, alert, key).await;
                 }
             } else {
                 tracing::debug!(id = ex.id, "duplicate alert suppressed");
@@ -834,6 +834,48 @@ mod tests {
             !dismiss_needs_admin(&a),
             "already quarantined: nothing pending"
         );
+    }
+
+    /// Database refusing every write to `alerts`: the same file seen again adds nothing, and a quarantine
+    /// that cannot be noted on the stored alert is announced by a new one.
+    #[tokio::test]
+    async fn refused_file_alerts_are_published_once() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = Arc::new(Ctx::new(
+            pb_core::paths::Paths::with_root(d.path()),
+            true,
+            crate::store::Store::open(&d.path().join("s.db")).unwrap(),
+            crate::backends::Backends::unavailable(),
+            Default::default(),
+        ));
+        let file = |quarantine: Option<&str>| {
+            let mut a = alert(AlertKind::Malware, Severity::High, "t", "m");
+            a.path = Some("/x".into());
+            a.sha256 = Some("aa".into());
+            a.quarantine_id = quarantine.map(Into::into);
+            a
+        };
+        let stored = raise_file_alert(&ctx, file(None), None).await.unwrap();
+        rusqlite::Connection::open(d.path().join("s.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER i BEFORE INSERT ON alerts BEGIN SELECT RAISE(ABORT, 'full'); END;
+                 CREATE TRIGGER u BEFORE UPDATE ON alerts BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        let mut rx = ctx.bus.subscribe();
+        let first = raise_file_alert(&ctx, file(Some("q1")), None)
+            .await
+            .unwrap();
+        assert!(first.id < 0 && first.id != stored.id);
+        assert_eq!(first.quarantine_id.as_deref(), Some("q1"));
+        assert!(matches!(rx.try_recv(), Ok(DaemonEvent::Alert(a)) if a == first));
+        let again = raise_file_alert(&ctx, file(Some("q1")), None)
+            .await
+            .unwrap();
+        assert_eq!(again.id, first.id);
+        assert!(rx.try_recv().is_err(), "duplicate not published");
+        assert_eq!(ctx.store.list_alerts(10, false).unwrap().len(), 2);
     }
 
     fn det(engine: DetectionEngine, sev: Severity, conf: f32, name: &str) -> Detection {

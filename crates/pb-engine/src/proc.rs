@@ -1,6 +1,7 @@
 //! Subprocess helper: absolute program paths, argument vectors, timeout, cancellation, bounded output.
 
 use std::io::{Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -197,18 +198,120 @@ fn lookup_user(name: &std::ffi::CStr) -> Option<(u32, u32)> {
 
 /// Fresh work directory (created `0700` by us under `base`, then chowned to `ids` when given) for
 /// a helper running unprivileged. Removed when the guard drops.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn unprivileged_workspace(
     base: &std::path::Path,
     ids: Option<(u32, u32)>,
 ) -> std::io::Result<tempfile::TempDir> {
+    unprivileged_workspace_with(base, ids, &[])
+}
+
+/// A private copy to place in a workspace (see [`unprivileged_workspace_with`]).
+pub(crate) struct CopyIn<'a> {
+    /// File name inside the workspace (a single path component).
+    pub name: &'a str,
+    /// File to copy: opened without following a link, must be a regular file.
+    pub src: &'a std::path::Path,
+    /// Larger sources are refused (the copy is bounded to this many bytes).
+    pub max_bytes: u64,
+    /// SHA-256 the copied bytes must have (the content that was analysed), when known.
+    pub expected: Option<[u8; 32]>,
+}
+
+/// Like [`unprivileged_workspace`], with private copies of `inputs` placed in it *before* it is
+/// handed over (audit AN-8): while the directory is still root-only `0700`, each copy is created
+/// `O_CREAT | O_EXCL | O_NOFOLLOW` (an existing entry or link is an error, never followed), filled,
+/// `fchown`'d through its descriptor, and only then is the directory itself handed to `ids` through
+/// a descriptor opened `O_NOFOLLOW | O_DIRECTORY`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn unprivileged_workspace_with(
+    base: &std::path::Path,
+    ids: Option<(u32, u32)>,
+    inputs: &[CopyIn<'_>],
+) -> std::io::Result<tempfile::TempDir> {
+    // Explicit 0700: the default mode of a temp dir follows the umask.
     let d = tempfile::Builder::new()
         .prefix("pb-unpriv-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(base)?;
+    for input in inputs {
+        place_copy(d.path(), input, ids)?;
+    }
     if let Some((uid, gid)) = ids {
-        std::os::unix::fs::chown(d.path(), Some(uid), Some(gid))?;
+        let dir = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .open(d.path())?;
+        std::os::unix::fs::fchown(&dir, Some(uid), Some(gid))?;
     }
     Ok(d)
+}
+
+fn invalid(msg: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, msg.to_owned())
+}
+
+/// Copies `input.src` to `dir/input.name` through a file we create exclusively (no link followed),
+/// then gives it to `ids` through the descriptor. The source is opened `O_NOFOLLOW | O_NONBLOCK`
+/// (no link, no blocking FIFO), must be a regular file per `fstat`, is copied at most
+/// `max_bytes` bytes and must hash to `expected` when given.
+fn place_copy(
+    dir: &std::path::Path,
+    input: &CopyIn<'_>,
+    ids: Option<(u32, u32)>,
+) -> std::io::Result<()> {
+    use sha2::{Digest as _, Sha256};
+    let name = input.name;
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+        return Err(invalid(
+            "workspace file name must be a single path component",
+        ));
+    }
+    let from = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(input.src)?;
+    let meta = from.metadata()?;
+    if !meta.is_file() {
+        return Err(invalid("source is not a regular file"));
+    }
+    if meta.len() > input.max_bytes {
+        return Err(invalid("source larger than the copy limit"));
+    }
+    let mut to = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true) // O_CREAT | O_EXCL
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.join(name))?;
+    let mut limited = from.take(input.max_bytes.saturating_add(1));
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut copied = 0u64;
+    loop {
+        let n = match limited.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        copied += n as u64;
+        if copied > input.max_bytes {
+            return Err(invalid("source grew past the copy limit"));
+        }
+        h.update(&buf[..n]);
+        to.write_all(&buf[..n])?;
+    }
+    if let Some(expected) = input.expected {
+        if <[u8; 32]>::from(h.finalize()) != expected {
+            return Err(invalid("source changed since it was analysed"));
+        }
+    }
+    to.flush()?;
+    if let Some((uid, gid)) = ids {
+        std::os::unix::fs::fchown(&to, Some(uid), Some(gid))?;
+    }
+    Ok(())
 }
 
 /// Runs the command as `ids` (std performs `setgid`, `setgroups(0)` and `setuid` in the child
@@ -245,6 +348,101 @@ mod tests {
             std::fs::metadata(ws.path().join("ok")).unwrap().uid(),
             ids.0
         );
+    }
+
+    #[test]
+    fn planted_link_in_workspace_is_never_followed() {
+        use sha2::{Digest as _, Sha256};
+        use std::os::unix::fs::MetadataExt;
+        let ids = unprivileged_ids(); // None when not root: the O_EXCL | O_NOFOLLOW part still runs
+        let base = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim");
+        std::fs::write(&victim, b"original").unwrap();
+        let src = base.path().join("src.pkg");
+        std::fs::write(&src, b"package bytes").unwrap();
+        fn input<'a>(name: &'a str, src: &'a std::path::Path) -> CopyIn<'a> {
+            CopyIn {
+                name,
+                src,
+                max_bytes: 1024,
+                expected: None,
+            }
+        }
+
+        // A link (or file) already at the copy's place: creation fails, nothing written through it.
+        let dir = base.path().join("ws");
+        std::fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(&victim, dir.join("in.pkg")).unwrap();
+        assert!(place_copy(&dir, &input("in.pkg", &src), ids).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"original");
+        std::os::unix::fs::symlink(outside.path(), dir.join("sub")).unwrap();
+        assert!(place_copy(&dir, &input("sub/x", &src), ids).is_err());
+        assert!(!outside.path().join("x").exists());
+
+        // Normal path: copy made in a root-only dir, given to `nobody` with the dir afterwards.
+        let ok = CopyIn {
+            expected: Some(Sha256::digest(b"package bytes").into()),
+            ..input("in.pkg", &src)
+        };
+        let ws = unprivileged_workspace_with(base.path(), ids, &[ok]).unwrap();
+        let copy = ws.path().join("in.pkg");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"package bytes");
+        let m = std::fs::symlink_metadata(&copy).unwrap();
+        assert!(m.file_type().is_file());
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        let dm = std::fs::metadata(ws.path()).unwrap();
+        assert_eq!(dm.permissions().mode() & 0o777, 0o700);
+        if let Some((uid, gid)) = ids {
+            assert_eq!((m.uid(), m.gid()), (uid, gid));
+            assert_eq!((dm.uid(), dm.gid()), (uid, gid));
+            // `nobody` can read its copy.
+            let mut c = Command::new("/bin/cat");
+            drop_privileges(&mut c, ids);
+            c.arg(&copy);
+            let o = run(c, None, Duration::from_secs(10), None, 1024).unwrap();
+            assert_eq!(o.stdout, b"package bytes");
+        }
+    }
+
+    #[test]
+    fn copy_source_is_checked_and_bounded() {
+        let ids = unprivileged_ids();
+        let base = tempfile::tempdir().unwrap();
+        let src = base.path().join("src.pkg");
+        std::fs::write(&src, vec![b'p'; 4096]).unwrap();
+        let tries = |c: CopyIn<'_>| unprivileged_workspace_with(base.path(), ids, &[c]).is_err();
+        fn copy(src: &std::path::Path) -> CopyIn<'_> {
+            CopyIn {
+                name: "in.pkg",
+                src,
+                max_bytes: 4096,
+                expected: None,
+            }
+        }
+        assert!(!tries(copy(&src)));
+        // Larger than the limit.
+        assert!(tries(CopyIn {
+            max_bytes: 4095,
+            ..copy(&src)
+        }));
+        // Content other than the one analysed.
+        assert!(tries(CopyIn {
+            expected: Some([0u8; 32]),
+            ..copy(&src)
+        }));
+        // Source given as a link: not followed.
+        let link = base.path().join("link.pkg");
+        std::os::unix::fs::symlink(&src, &link).unwrap();
+        assert!(tries(copy(&link)));
+        // A FIFO is refused without blocking (no writer ever opens it).
+        let fifo = base.path().join("fifo.pkg");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(tries(copy(&fifo)));
+        // A directory is not a regular file either.
+        assert!(tries(copy(base.path())));
     }
 
     #[test]

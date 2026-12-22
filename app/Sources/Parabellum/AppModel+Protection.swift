@@ -83,7 +83,7 @@ extension AppModel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Importer"
+        panel.prompt = String(localized: "Importer")
         panel.message = String(localized: "Fichier WireGuard (.conf) ou fichier texte contenant un lien de partage")
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -173,7 +173,7 @@ extension AppModel {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-        panel.prompt = "Restaurer"
+        panel.prompt = String(localized: "Restaurer")
         panel.message = String(localized: "Fichier ou dossier de ton dossier personnel à récupérer tel qu'il était dans l'instantané")
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }

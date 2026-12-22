@@ -130,7 +130,7 @@ enum VaultKeychain {
     /// binding existed are accepted once and re-bound by the caller's next save).
     static func read(reason: String, binding: String) async throws -> Stored {
         let context = LAContext()
-        context.localizedCancelTitle = "Annuler"
+        context.localizedCancelTitle = String(localized: "Annuler")
         do {
             _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch let error as LAError {

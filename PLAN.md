@@ -18,6 +18,36 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Security review: oui | non
 ```
 
+## Interface alignée sur macOS Sequoia
+
+- [x] **T30 · Socle visuel natif**
+  - Goal: Les composants communs, la barre latérale et le menu de l'app suivent le style de macOS Sequoia (couleur d'accentuation du système, police système, fonds et groupes comme dans Réglages Système, sélection native) au lieu du décor maison.
+  - Files: `app/Sources/Parabellum/Design.swift`, `app/Sources/Parabellum/ParabellumApp.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Sources/Parabellum/Views/MenuBarContentView.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE 'AuroraBackground|auroraBackground|BrandButtonStyle|design: \.(rounded|serif)' app/Sources/Parabellum/Design.swift app/Sources/Parabellum/ParabellumApp.swift app/Sources/Parabellum/Views/CommonViews.swift app/Sources/Parabellum/Views/MainWindowView.swift app/Sources/Parabellum/Views/MenuBarContentView.swift`
+  - Model: sonnet
+  - Security review: non
+
+- [x] **T31 · Écrans sur le socle natif**
+  - Goal: Tous les écrans utilisent les boutons, polices, rayons et champs de recherche natifs du socle T30, sans style maison restant (le PDF du rapport garde sa mise en page).
+  - Files: `app/Sources/Parabellum/Views/DashboardView.swift`, `app/Sources/Parabellum/Views/LanView.swift`, `app/Sources/Parabellum/Views/PermissionsView.swift`, `app/Sources/Parabellum/Views/VaultView.swift`, `app/Sources/Parabellum/Views/CleaningView.swift`, `app/Sources/Parabellum/Views/IntelligenceView.swift`, `app/Sources/Parabellum/Views/TravelViews.swift`, `app/Sources/Parabellum/Views/ReportView.swift`, `app/Sources/Parabellum/Views/ReportCharts.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/PrivacyToolsViews.swift`, `app/Sources/Parabellum/Design.swift` (retrait de `glassCapsule`), `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE 'buttonStyle\(\.brand\)|design: \.rounded|Brand\.gradient|cornerRadius: (1[1-9]|2[0-9])' app/Sources/Parabellum/Views --include='*.swift' --exclude=ReportPDF.swift && ! grep -rn glassCapsule app/Sources`
+  - Model: sonnet
+  - Security review: non
+
+- [x] **T32 · Défauts de mise en page vus sur le Mac**
+  - Goal: L'écran Analyse occupe toute la largeur avec ses boutons lisibles, les dossiers surveillés des Réglages n'affichent plus un faux libellé, le mode Voyage date son activation et les tuiles de chiffres d'une même rangée ont la même hauteur.
+  - Files: `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/TravelViews.swift`, `app/Sources/Parabellum/Design.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `grep -q 'reservesSpace: true' app/Sources/Parabellum/Design.swift && ! grep -q 'TextField(placeholder, text' app/Sources/Parabellum/Views/CommonViews.swift && grep -q 'maxWidth: .infinity, minHeight: 280' app/Sources/Parabellum/Views/ScanView.swift && ! grep -n 'PBFormat.time(since)' app/Sources/Parabellum/Views/TravelViews.swift`
+  - Model: sonnet
+  - Security review: non
+
+- [x] **T33 · Textes français restants dans l'interface anglaise**
+  - Goal: Tout texte écrit dans l'app (hors messages du daemon) est traduit en anglais, y compris les mots isolés passés comme `String` que le contrôle de langue ne repère pas.
+  - Files: `app/Sources/Parabellum/`, `app/Sources/ParabellumKit/`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE '(\? |: |, |\(|return )"(Actif|Inactif|Actif \(automatique\)|Aucune|Jamais|Secteur|utilisateur|Alertes ouvertes|Persistance|Demandes|Abouties|Action requise|analyses|alertes|Tests de fuite|Ouvrir Freebox OS|Choisir…|Voir|Connexion…|Service injoignable|Chargement…|1 alerte ouverte|Base de menaces absente)"' app/Sources --include='*.swift' | grep -vE 'localized: |Text\("|Label\("|Button\("|ProgressView\("|navigationTitle\("|\.value\("' | grep .`
+  - Model: sonnet
+  - Security review: non
+
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
 - [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**
@@ -74,14 +104,14 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 
 ## Revue de sécurité : constats moyens (docs/AUDIT-2026-12-21.md)
 
-- [ ] **T8 · Ne pas montrer les chemins sensibles à un pair IPC non fiable (IPC-8)**
+- [x] **T8 · Ne pas montrer les chemins sensibles à un pair IPC non fiable (IPC-8)**
   - Goal: `ListJobs`, `ListAlerts` et `ListQuarantine` appliquent à un pair non fiable la même politique que `event_is_sensitive` : chemins rédigés (ou admin exigé), comme IPC-1 / IPC-2.
   - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib router::tests::untrusted_peer_lists_without_sensitive_paths -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
+- [x] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
   - Goal: Seuls le daemon et l'app sont exemptés de la garde d'accès aux identifiants ; un processus lancé par la CLI (`parabellum vault encrypt-folder ~/Library/Keychains`) garde `exec_indicator` et déclenche `CredentialAccess`.
   - Files: `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/intel.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib guard::tests::cli_children_are_not_exempt -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -95,7 +125,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T11 · Exclusions : normaliser le chemin avant de l'exclure (AN-4)**
+- [x] **T11 · Exclusions : normaliser le chemin avant de l'exclure (AN-4)**
   - Goal: Un chemin contenant `..` (ex. `…/Parabellum/../../../private/tmp/p.json`) est résolu ou refusé avant `is_excluded`, et n'est jamais exclu de l'analyse par sa forme lexicale.
   - Files: `crates/pb-daemon/src/ctx.rs`, `crates/pb-core/src/inert.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-core --lib inert::tests::dotdot_path_is_not_excluded -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -109,7 +139,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T13 · Archives et copies root (AN-6, AN-8)**
+- [x] **T13 · Archives et copies root (AN-6, AN-8)**
   - Goal: Un membre « bombe » ou au CRC faux est sauté sans interrompre l'analyse du reste, et une archive interrompue donne Suspicious ; les copies cédées à `nobody` sont créées en `O_EXCL|O_NOFOLLOW` dans un dossier root 0700, `fchown` sur le descripteur, puis cédées.
   - Files: `crates/pb-engine/src/containers.rs`, `crates/pb-engine/src/proc.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-engine --lib containers::tests::bad_member_does_not_hide_the_rest -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -123,14 +153,14 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T15 · osquery du bundle restreint (UPD-2)**
+- [x] **T15 · osquery du bundle restreint (UPD-2)**
   - Goal: Le pack osquery venu du bundle tourne en root avec `--disable_tables=curl,curl_certificate,carves` et `--disable_extensions`.
   - Files: `crates/pb-monitor/src/osquery.rs`, `crates/pb-daemon/src/scheduler.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-monitor --lib osquery::tests::bundle_pack_runs_without_network_tables -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T16 · Sauvegardes iPhone : un FIFO ne fige pas le daemon (SYS-1)**
+- [x] **T16 · Sauvegardes iPhone : un FIFO ne fige pas le daemon (SYS-1)**
   - Goal: `Manifest.plist` est ouvert en `O_NONBLOCK` puis vérifié par `fstat` (fichier régulier) comme `open_user_output`, et les analyses de sauvegardes sont plafonnées par un sémaphore.
   - Files: `crates/pb-daemon/src/iphone.rs`, `crates/pb-daemon/src/spyware.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib iphone::tests::fifo_manifest_does_not_block -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

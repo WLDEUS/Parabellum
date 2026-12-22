@@ -18,10 +18,9 @@ struct MainWindowView: View {
                         .padding(.top, 4)
                         .padding(.bottom, 14)
                     ForEach(SidebarGroup.allCases) { group in
-                        Text(group.title.uppercased())
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(1.2)
-                            .foregroundStyle(.tertiary)
+                        Text(group.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 10)
                             .padding(.top, group == .protection ? 0 : 12)
                             .padding(.bottom, 2)
@@ -43,8 +42,7 @@ struct MainWindowView: View {
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .scrollContentBackground(.hidden)
-                .auroraBackground()
+                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
                 .overlay(alignment: .top) {
                     if let banner = model.banner {
                         BannerView(banner: banner) {
@@ -156,7 +154,7 @@ private struct DisconnectedBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .glassSurface(cornerRadius: 14, tint: .red)
+        .floatingSurface(cornerRadius: Brand.Radius.card, tint: .red)
         .padding(16)
     }
 
@@ -213,30 +211,55 @@ struct UnreachableView: View {
             } label: {
                 Label("Réessayer", systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.brand)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
         }
         .padding(compact ? 0 : 40)
         .frame(maxWidth: compact ? .infinity : 620)
     }
 }
 
-/// One clickable sidebar entry (icon, title, optional badge, selection highlight).
+/// Colour of the icon tile of each sidebar entry, grouped by meaning.
+private extension SidebarSection {
+    var tileColor: Color {
+        switch self {
+        case .dashboard, .scan, .vpn: return .blue
+        case .alerts: return .red
+        case .quarantine, .permissions: return .orange
+        case .behavior: return .pink
+        case .intelligence: return .purple
+        case .network, .lan: return .teal
+        case .privacy, .vault: return .indigo
+        case .cleaning, .report: return .green
+        case .persistence, .devices, .components, .settings: return .gray
+        }
+    }
+}
+
+/// One clickable sidebar entry (icon tile, title, optional badge, selection highlight).
 private struct SidebarRow: View {
     let section: SidebarSection
     let selected: Bool
     let badge: Int
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    /// Selection in the key window: accent background and white text, as in native sidebars.
+    private var emphasized: Bool {
+        selected && controlActiveState == .key
+    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Brand.gradient))
-                    .frame(width: 20)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+                    .background(section.tileColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 Text(section.title)
-                    .fontWeight(selected ? .semibold : .regular)
+                    .font(.body)
                 Spacer(minLength: 4)
                 if badge > 0 {
                     Text("\(badge)")
@@ -245,18 +268,23 @@ private struct SidebarRow: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Capsule(style: .continuous).fill(selected ? Color.white.opacity(0.28) : Color.orange))
+                        .background(Capsule(style: .continuous).fill(emphasized ? Color.white.opacity(0.28) : Color.red))
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(selected ? Color.white : Color.primary)
+            .foregroundStyle(emphasized ? Color.white : Color.primary)
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: Brand.Radius.row, style: .continuous)
-                        .fill(Brand.gradient)
-                        .shadow(color: Brand.indigo.opacity(0.35), radius: 8, y: 3)
+                        .fill(
+                            Color(
+                                nsColor: emphasized
+                                    ? .selectedContentBackgroundColor
+                                    : .unemphasizedSelectedContentBackgroundColor
+                            )
+                        )
                 } else if hovering {
                     RoundedRectangle(cornerRadius: Brand.Radius.row, style: .continuous)
                         .fill(Color.primary.opacity(0.06))
@@ -264,9 +292,9 @@ private struct SidebarRow: View {
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(.snappy(duration: 0.2), value: selected)
         }
         .buttonStyle(.plain)
         .help(section.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
