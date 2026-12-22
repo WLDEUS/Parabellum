@@ -800,6 +800,11 @@ struct Report {
     in_memory: bool,
 }
 
+/// Written to the database: a refused alert (full disk) only lives in memory, with a negative id.
+fn stored(alert: Option<Alert>) -> bool {
+    alert.is_some_and(|a| a.id > 0)
+}
+
 /// Raise `alert` unless the same one is still open. True once it is stored.
 async fn raise_once(ctx: &Arc<Ctx>, alert: Alert, key: &'static str) -> bool {
     let pending = ctx
@@ -812,9 +817,7 @@ async fn raise_once(ctx: &Arc<Ctx>, alert: Alert, key: &'static str) -> bool {
     }) {
         return true;
     }
-    actions::raise_alert(ctx, alert, Some(key.into()))
-        .await
-        .is_some()
+    stored(actions::raise_alert(ctx, alert, Some(key.into())).await)
 }
 
 /// Called at start-up: alert about a self-restart recorded by the previous run. The note is only erased
@@ -854,7 +857,7 @@ async fn raise_crash_alert(ctx: &Arc<Ctx>, note: &str, how: Report) -> bool {
              message revient, exporte le journal (/Library/Logs/Parabellum) et signale-le."
         ),
     );
-    actions::raise_alert(ctx, alert, None).await.is_some()
+    stored(actions::raise_alert(ctx, alert, None).await)
 }
 
 /// Called at start-up: the installer put the previous version back because the new one did not start.

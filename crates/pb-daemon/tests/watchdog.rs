@@ -427,3 +427,32 @@ fn sigterm_during_start_is_a_clean_stop() {
     terminate(p);
     assert_eq!(setup::crash_streak(&paths), 0);
 }
+
+/// Full disk: the alert only lives in memory, so the notes it comes from are kept for the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notes_are_kept_until_their_alert_is_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = options(tmp.path()).paths;
+    drop(pb_daemon::store::Store::open(&paths.state_db()).unwrap());
+    let sql = |text: &str| {
+        let db = rusqlite::Connection::open(paths.state_db()).unwrap();
+        db.execute_batch(text).unwrap();
+    };
+    sql("CREATE TRIGGER full BEFORE INSERT ON alerts BEGIN SELECT RAISE(ABORT, 'full'); END;");
+    let notes = ["update-rolled-back", "crash-note"].map(|n| paths.state_dir().join(n));
+    std::fs::write(&notes[0], "9.8.7\n1\n").unwrap();
+    setup::write_crash_note(&paths, "tâche figée").unwrap();
+    for refused in [true, false] {
+        if !refused {
+            sql("DROP TRIGGER full;");
+        }
+        let d = daemon(tmp.path(), limits()).await;
+        let a = alerts(&d).await;
+        assert_eq!(count(&a, "Mise à jour annulée"), 1, "refused: {refused}");
+        assert_eq!(count(&a, "erreur interne"), 1, "refused: {refused}");
+        for n in &notes {
+            assert_eq!(n.exists(), refused, "{}", n.display());
+        }
+        d.shutdown().await;
+    }
+}
