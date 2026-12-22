@@ -91,6 +91,11 @@ struct TravelCard: View {
     @Environment(AppModel.self) private var model
     @ObservedObject var store: TravelStore
 
+    /// Time alone for today's activation, date and time for an older one.
+    private func sinceText(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? PBFormat.time(date) : PBFormat.dateTime(date)
+    }
+
     var body: some View {
         Card(title: String(localized: "Mode Voyage"), symbol: "airplane", content: {
             VStack(alignment: .leading, spacing: 10) {
@@ -98,7 +103,7 @@ struct TravelCard: View {
                     if let status = store.status, status.active {
                         Pill(text: status.automatic ? "Actif (automatique)" : "Actif", color: Brand.cyan, symbol: "checkmark.circle.fill")
                         if let since = status.sinceDate {
-                            Text("depuis \(PBFormat.time(since))")
+                            Text("depuis \(sinceText(since))")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

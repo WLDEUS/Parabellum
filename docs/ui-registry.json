@@ -2661,7 +2661,7 @@
    "title": "StatTile",
    "file": "app/Sources/Parabellum/Design.swift",
    "line": 216,
-   "end_line": 242,
+   "end_line": 244,
    "children": [],
    "parent": "view:CleaningView",
    "prev": "view:StatusRing",
@@ -2773,7 +2773,7 @@
    "title": "ScanView",
    "file": "app/Sources/Parabellum/Views/ScanView.swift",
    "line": 5,
-   "end_line": 258,
+   "end_line": 266,
    "children": [
     "view:RefreshButton",
     "view:JobRow",
@@ -2798,8 +2798,8 @@
    "kind": "view",
    "title": "JobRow",
    "file": "app/Sources/Parabellum/Views/ScanView.swift",
-   "line": 260,
-   "end_line": 286,
+   "line": 268,
+   "end_line": 294,
    "children": [
     "view:Pill"
    ],
@@ -2812,8 +2812,8 @@
    "kind": "view",
    "title": "FindingsList",
    "file": "app/Sources/Parabellum/Views/ScanView.swift",
-   "line": 289,
-   "end_line": 323,
+   "line": 297,
+   "end_line": 331,
    "children": [
     "view:FindingRow"
    ],
@@ -2826,8 +2826,8 @@
    "kind": "view",
    "title": "FindingRow",
    "file": "app/Sources/Parabellum/Views/ScanView.swift",
-   "line": 325,
-   "end_line": 398,
+   "line": 333,
+   "end_line": 406,
    "children": [
     "view:VerdictBadge",
     "view:DetectionList"
@@ -3533,7 +3533,7 @@
    "title": "TravelCard",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
    "line": 89,
-   "end_line": 152,
+   "end_line": 157,
    "children": [
     "view:Card",
     "view:Pill"
@@ -4237,7 +4237,7 @@
    "title": "StringListEditor",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
    "line": 193,
-   "end_line": 235,
+   "end_line": 239,
    "children": [],
    "parent": "view:IdentityEditor",
    "prev": "view:IdentityEditor",
@@ -5089,8 +5089,8 @@
    "kind": "view",
    "title": "TravelSettingsSection",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
-   "line": 155,
-   "end_line": 171,
+   "line": 160,
+   "end_line": 176,
    "children": [],
    "parent": "view:SettingsView",
    "prev": "view:LanguageSettingsSection",
@@ -5101,8 +5101,8 @@
    "kind": "view",
    "title": "ShortcutsSettingsSection",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
-   "line": 174,
-   "end_line": 234,
+   "line": 179,
+   "end_line": 239,
    "children": [],
    "actions": [
     "action:AppModel.copyToPasteboard",

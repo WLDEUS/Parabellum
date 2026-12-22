@@ -22,11 +22,13 @@ struct ScanView: View {
                 recentJobsView
             }
             .padding(20)
-            .frame(minHeight: 280)
+            // Without an explicit max width, VSplitView panes shrink to their ideal width.
+            .frame(maxWidth: .infinity, minHeight: 280, maxHeight: .infinity, alignment: .topLeading)
 
             findingsView
-                .frame(minHeight: 180)
+                .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Analyse")
         .toolbar {
             ToolbarItem {
@@ -89,22 +91,27 @@ struct ScanView: View {
 
     private var quickTargets: some View {
         HStack(spacing: 8) {
-            Text("Cibles rapides :").foregroundStyle(.secondary)
+            Text("Cibles rapides :")
+                .foregroundStyle(.secondary)
+                .fixedSize()
             Button {
                 scan(AppModel.downloadsPath)
             } label: {
                 Label("Téléchargements", systemImage: "arrow.down.circle")
             }
+            .labelStyle(.titleAndIcon)
             Button {
                 scan(AppModel.applicationsPath)
             } label: {
                 Label("Applications", systemImage: "app.badge")
             }
+            .labelStyle(.titleAndIcon)
             Button {
                 scan(AppModel.desktopPath)
             } label: {
                 Label("Bureau", systemImage: "menubar.dock.rectangle")
             }
+            .labelStyle(.titleAndIcon)
             Menu {
                 if volumes.isEmpty {
                     Text("Aucun volume externe monté")
@@ -121,6 +128,7 @@ struct ScanView: View {
             } label: {
                 Label("Volume externe", systemImage: "externaldrive")
             }
+            .labelStyle(.titleAndIcon)
             .fixedSize()
             Spacer()
         }

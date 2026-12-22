@@ -200,8 +200,12 @@ struct StringListEditor: View {
             Text(title)
             ForEach(Array(items.enumerated()), id: \.offset) { index, _ in
                 HStack {
-                    TextField(placeholder, text: binding(for: index))
+                    // In a grouped Form the title would show as a row label: the placeholder is a prompt.
+                    TextField("", text: binding(for: index), prompt: Text(verbatim: placeholder))
+                        .labelsHidden()
+                        .accessibilityLabel(title)
                         .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.leading)
                     Button {
                         if index < items.count {
                             items.remove(at: index)

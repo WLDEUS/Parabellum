@@ -73,8 +73,8 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:FileVaultCard` | app/Sources/Parabellum/Views/VaultView.swift:622 | `view:VaultView` | Card |
 | `view:FinderActionsRoot` | app/Sources/Parabellum/Views/FinderActionsViews.swift:6 | `—` | EncryptFolderView, UnlockCoffreView |
 | `view:FinderExtensionStatusView` | app/Sources/Parabellum/Views/SettingsView.swift:871 | `view:SettingsView` | — |
-| `view:FindingRow` | app/Sources/Parabellum/Views/ScanView.swift:325 | `view:FindingsList` | VerdictBadge, DetectionList |
-| `view:FindingsList` | app/Sources/Parabellum/Views/ScanView.swift:289 | `view:ScanView` | FindingRow |
+| `view:FindingRow` | app/Sources/Parabellum/Views/ScanView.swift:333 | `view:FindingsList` | VerdictBadge, DetectionList |
+| `view:FindingsList` | app/Sources/Parabellum/Views/ScanView.swift:297 | `view:ScanView` | FindingRow |
 | `view:FlaggedDomainsCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:243 | `view:IntelligenceView` | Card, Pill |
 | `view:FormReviewSheet` | app/Sources/Parabellum/Views/FormReviewSheet.swift:5 | `view:PrivacyView` | — |
 | `view:GrantRow` | app/Sources/Parabellum/Views/PermissionsView.swift:220 | `view:PermissionGroupCard` | SeverityBadge, Pill |
@@ -88,7 +88,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:IntelStats` | app/Sources/Parabellum/Views/IntelligenceView.swift:146 | `view:IntelligenceView` | StatTile |
 | `view:IntelligenceView` | app/Sources/Parabellum/Views/IntelligenceView.swift:5 | `screen:intelligence` | IntelHero, IntelStats, AnomaliesCard, FlaggedDomainsCard, DomainTestCard, ModelsCard, BaselineCard, RefreshButton |
 | `view:IphoneCheckSheet` | app/Sources/Parabellum/Views/IphoneCheckSheet.swift:8 | `view:DashboardView` | — |
-| `view:JobRow` | app/Sources/Parabellum/Views/ScanView.swift:260 | `view:ScanView` | Pill |
+| `view:JobRow` | app/Sources/Parabellum/Views/ScanView.swift:268 | `view:ScanView` | Pill |
 | `view:KeyboardAlertView` | app/Sources/Parabellum/Views/KeyboardAlertView.swift:5 | `—` | — |
 | `view:LanDeviceCard` | app/Sources/Parabellum/Views/LanView.swift:292 | `view:LanView` | Pill |
 | `view:LanDeviceSheet` | app/Sources/Parabellum/Views/LanView.swift:384 | `view:LanView` | InfoRow |
@@ -143,7 +143,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:SeverityBadge` | app/Sources/Parabellum/Views/CommonViews.swift:34 | `view:AlertDetailView` | Pill |
 | `view:SeverityChip` | app/Sources/Parabellum/Views/AlertsView.swift:292 | `view:AlertsView` | — |
 | `view:SeverityHeader` | app/Sources/Parabellum/Views/AlertsView.swift:279 | `view:AlertsView` | — |
-| `view:ShortcutsSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:174 | `view:SettingsView` | — |
+| `view:ShortcutsSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:179 | `view:SettingsView` | — |
 | `view:ShredCard` | app/Sources/Parabellum/Views/VaultView.swift:433 | `view:VaultView` | Card, VaultDropZone, ShredReportRow |
 | `view:ShredConfirmSheet` | app/Sources/Parabellum/Views/VaultView.swift:519 | `view:VaultView` | ShredReportRow |
 | `view:ShredReportRow` | app/Sources/Parabellum/Views/VaultView.swift:475 | `view:ShredCard` | — |
@@ -159,7 +159,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:TravelCard` | app/Sources/Parabellum/Views/TravelViews.swift:89 | `view:VpnView` | Card, Pill |
 | `view:TravelDashboardTile` | app/Sources/Parabellum/Views/TravelViews.swift:67 | `view:DashboardView` | StatTile |
 | `view:TravelMenuCard` | app/Sources/Parabellum/Views/TravelViews.swift:8 | `view:MenuBarContentView` | — |
-| `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:155 | `view:SettingsView` | — |
+| `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:160 | `view:SettingsView` | — |
 | `view:UnlockCoffreView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:131 | `view:FinderActionsRoot` | — |
 | `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:172 | `view:MainWindowView` | StatusRing |
 | `view:VaultDashboardTile` | app/Sources/Parabellum/Views/VaultView.swift:1005 | `view:DashboardView` | StatTile |

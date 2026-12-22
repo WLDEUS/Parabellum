@@ -34,6 +34,20 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+- [x] **T32 · Défauts de mise en page vus sur le Mac**
+  - Goal: L'écran Analyse occupe toute la largeur avec ses boutons lisibles, les dossiers surveillés des Réglages n'affichent plus un faux libellé, le mode Voyage date son activation et les tuiles de chiffres d'une même rangée ont la même hauteur.
+  - Files: `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/TravelViews.swift`, `app/Sources/Parabellum/Design.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `grep -q 'reservesSpace: true' app/Sources/Parabellum/Design.swift && ! grep -q 'TextField(placeholder, text' app/Sources/Parabellum/Views/CommonViews.swift && grep -q 'maxWidth: .infinity, minHeight: 280' app/Sources/Parabellum/Views/ScanView.swift && ! grep -n 'PBFormat.time(since)' app/Sources/Parabellum/Views/TravelViews.swift`
+  - Model: sonnet
+  - Security review: non
+
+- [ ] **T33 · Textes français restants dans l'interface anglaise**
+  - Goal: Tout texte écrit dans l'app (hors messages du daemon) est traduit en anglais, y compris les mots isolés passés comme `String` que le contrôle de langue ne repère pas.
+  - Files: `app/Sources/Parabellum/`, `app/Sources/ParabellumKit/`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `! grep -rnE '(\? |: |, |\(|return )"(Actif|Inactif|Actif \(automatique\)|Aucune|Jamais|Secteur|utilisateur|Alertes ouvertes|Persistance|Demandes|Abouties|Action requise|analyses|alertes|Tests de fuite|Ouvrir Freebox OS|Choisir…|Voir|Connexion…|Service injoignable|Chargement…|1 alerte ouverte|Base de menaces absente)"' app/Sources --include='*.swift' | grep -vE 'localized: |Text\("|Label\("|Button\("|ProgressView\("|navigationTitle\("|\.value\("' | grep .`
+  - Model: sonnet
+  - Security review: non
+
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
 - [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**

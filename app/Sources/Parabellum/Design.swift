@@ -225,6 +225,8 @@ struct StatTile: View {
                 Image(systemName: symbol)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(tint)
+                    // Symbols differ in height: a fixed one keeps the tiles of a row aligned.
+                    .frame(height: 18)
             }
             Text(value)
                 .font(.title2.weight(.semibold))
@@ -233,7 +235,7 @@ struct StatTile: View {
             Text(caption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .lineLimit(2, reservesSpace: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
