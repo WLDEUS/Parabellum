@@ -584,6 +584,7 @@
 "Données d'applications désinstallées. Les caches sont cochés ; réglages et données sont à vérifier." = "Data from uninstalled apps. Caches are selected; review settings and data.";
 "Données effacées" = "Data erased";
 "Données exposées" = "Exposed data";
+"Données indisponibles" = "Data unavailable";
 "Données locales uniquement" = "Local data only";
 "Dossier" = "Folder";
 "Dossier chiffré : %@ (%lld fichier(s) vérifié(s))." = "Encrypted folder: %@ (%lld file(s) verified).";
@@ -812,6 +813,7 @@
 "Indiquez les fichiers : parabellum://clean?path=/chemin/absolu" = "Give the files: parabellum://clean?path=/absolute/path";
 "Indiquez les éléments : parabellum://shred?path=/chemin/absolu" = "Give the items: parabellum://shred?path=/absolute/path";
 "Indisponible" = "Unavailable";
+"Indisponible : le service n'a pas fourni ces données." = "Unavailable: the service did not provide this data.";
 "Info" = "Info";
 "Informations demandées" = "Information requested";
 "Installe l'app depuis l'App Store, puis active l'extension dans Safari › Réglages › Extensions." = "Install the app from the App Store, then turn on the extension in Safari › Settings › Extensions.";
@@ -958,6 +960,7 @@
 "Le rapport contient un résumé (par gravité, statut et type) puis chaque alerte avec sa date, son message, le fichier, l'empreinte SHA-256 et le processus en cause. Il ne quitte pas ce Mac : rien n'est envoyé." = "The report contains a summary (by severity, status and kind) then every alert with its date, message, file, SHA-256 hash and the process involved. It stays on this Mac: nothing is sent.";
 "Le renouvellement des demandes doit être 0 (jamais) ou compris entre 30 et 730 jours." = "Request renewal must be 0 (never) or between 30 and 730 days.";
 "Le serveur SMTP est requis en mode envoi automatique." = "The SMTP server is required for automatic sending.";
+"Le service n'a pas fourni ces données. Elles ne sont pas forcément vides." = "The service did not provide this data. It is not necessarily empty.";
 "Le service n'a pas pu préparer le rapport." = "The service could not prepare the report.";
 "Le service ne répond pas" = "The service is not responding";
 "Le service Parabellum (parabellumd) ne répond pas." = "The Parabellum service (parabellumd) is not responding.";

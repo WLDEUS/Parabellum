@@ -67,10 +67,10 @@ struct PermissionsView: View {
                 }
             }
             HStack(spacing: 12) {
-                StatTile(value: "\(store.count(risk: .high))", caption: String(localized: "Risque élevé"), symbol: "exclamationmark.triangle.fill", tint: .orange)
-                StatTile(value: "\(store.count(risk: .medium))", caption: String(localized: "Accès puissants à vérifier"), symbol: "eye", tint: .yellow)
-                StatTile(value: "\(store.staleCount)", caption: String(localized: "Autorisations orphelines"), symbol: "trash.slash", tint: Brand.cyan)
-                StatTile(value: "\(store.riskyExtensions)", caption: String(localized: "Extensions à risque"), symbol: "puzzlepiece.extension", tint: Brand.violet)
+                StatTile(value: store.report == nil ? "—" : "\(store.count(risk: .high))", caption: String(localized: "Risque élevé"), symbol: "exclamationmark.triangle.fill", tint: .orange)
+                StatTile(value: store.report == nil ? "—" : "\(store.count(risk: .medium))", caption: String(localized: "Accès puissants à vérifier"), symbol: "eye", tint: .yellow)
+                StatTile(value: store.report == nil ? "—" : "\(store.staleCount)", caption: String(localized: "Autorisations orphelines"), symbol: "trash.slash", tint: Brand.cyan)
+                StatTile(value: store.extensions == nil ? "—" : "\(store.riskyExtensions)", caption: String(localized: "Extensions à risque"), symbol: "puzzlepiece.extension", tint: Brand.violet)
             }
             if let report = store.report {
                 ForEach(report.errors, id: \.self) { e in
@@ -95,7 +95,11 @@ struct PermissionsView: View {
     }
 
     private var subtitle: String {
-        guard let r = store.report else { return String(localized: "Lecture des autorisations de confidentialité…") }
+        guard let r = store.report else {
+            return model.isBusy(PermissionsStore.auditKey)
+                ? String(localized: "Lecture des autorisations de confidentialité…")
+                : String(localized: "Audit indisponible")
+        }
         return String(localized: "\(r.grants.filter(\.isGranted).count) autorisations accordées · audit \(PBFormat.relative(r.generatedDate)) · bases lues : ")
             + [r.systemDbRead ? String(localized: "système") : nil, r.userDbRead ? String(localized: "utilisateur") : nil].compactMap { $0 }.joined(separator: " + ")
     }
@@ -150,6 +154,13 @@ struct PermissionsView: View {
             ProgressView("Lecture des profils des navigateurs…")
                 .frame(maxWidth: .infinity)
                 .padding(50)
+        } else if store.extensions == nil {
+            DataUnavailableView {
+                Task { await store.refreshExtensions() }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(30)
+            .glassSurface()
         } else if store.extensionGroups.isEmpty {
             ContentUnavailableView(
                 "Aucune extension",
