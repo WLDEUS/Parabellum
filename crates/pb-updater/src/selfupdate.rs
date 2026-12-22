@@ -13,6 +13,11 @@
 //!
 //! At the next start the daemon calls [`finish_self_update`] to remove the marker, the staged package and
 //! the plist (the finished job itself is not booted out then, in case the installer is still finishing).
+//!
+//! Way back: the package's scripts keep the installed version in `state/rollback/` and restore it when the
+//! new service does not answer. They then write `state/update-failed-version`, and the same version is not
+//! installed again from here for [`FAILED_VERSION_RETRY_SECS`] (the automatic update would otherwise cut the
+//! service every day). A successful installation, by hand included, removes that file.
 
 use crate::process::{run, RunOpts};
 use crate::signing::verify_file_async;
@@ -38,6 +43,12 @@ pub fn self_update_plist(paths: &Paths) -> PathBuf {
 /// `state/selfupdate/` (root-only staging directory of the verified package).
 pub fn self_update_staging_dir(paths: &Paths) -> PathBuf {
     paths.state_dir().join("selfupdate")
+}
+
+/// `state/update-failed-version` (line 1 = version, line 2 = unix time), written by the package `postinstall`
+/// when it had to go back to the previous version.
+pub(crate) fn failed_version_file(paths: &Paths) -> PathBuf {
+    paths.state_dir().join("update-failed-version")
 }
 
 /// `<log_dir>/selfupdate.log` (installer output).
@@ -160,6 +171,39 @@ pub(crate) fn check_release_comment(
     }
 }
 
+/// A rolled-back version is tried again after this long: the failure may have come from the Mac's state that
+/// day, and refusing it for good would withhold its security fixes.
+const FAILED_VERSION_RETRY_SECS: i64 = 7 * 86_400;
+
+/// Refuse a version that was recently installed and rolled back on this Mac.
+pub(crate) fn refuse_failed_version(
+    paths: &Paths,
+    version: &str,
+    now: i64,
+) -> Result<(), UpdateError> {
+    match read_note(&failed_version_file(paths)) {
+        Some((failed, ts))
+            if failed == version
+                && (0..FAILED_VERSION_RETRY_SECS).contains(&now.saturating_sub(ts)) =>
+        {
+            Err(UpdateError::Verification(format!(
+            "la version {version} n'a pas fonctionné sur ce Mac et la précédente a été rétablie : \
+             nouvel essai automatique dans quelques jours, ou installez le paquet à la main"
+        )))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Version (line 1) and unix time (line 2, 0 if unreadable) of a note under `state/`.
+fn read_note(path: &Path) -> Option<(String, i64)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines().map(str::trim);
+    let version = lines.next().filter(|v| !v.is_empty() && v.len() <= 64)?;
+    let ts = lines.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+    Some((version.to_string(), ts))
+}
+
 /// Stage + verify the package, write the marker and the job plist, and hand the installation to launchd.
 /// Returns immediately; the daemon is restarted by the package's postinstall.
 pub(crate) async fn launch_self_update(
@@ -174,6 +218,7 @@ pub(crate) async fn launch_self_update(
             "mise à jour de Parabellum (macOS uniquement)".into(),
         ));
     }
+    refuse_failed_version(paths, version, pb_core::now_ts())?;
     let staged = stage_verified_pkg(paths, downloaded, version, sig_text, public_key).await?;
     let marker = self_update_marker(paths);
     crate::fsutil::atomic_write(
@@ -226,19 +271,45 @@ pub(crate) async fn launch_self_update(
     }
 }
 
-/// Daemon start-up housekeeping after a self-update: returns the version recorded in the marker (if a
-/// self-update was in progress) and removes the marker, the staged package and the job plist.
-pub fn finish_self_update(paths: &Paths) -> Option<String> {
+/// How a self-update ended, as seen by the daemon that starts afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelfUpdateEnd {
+    /// Version the update was meant to install.
+    pub wanted: String,
+    /// True when it is the running version.
+    pub applied: bool,
+}
+
+/// An installation is given this long before its marker counts as a leftover.
+const INSTALL_GRACE_SECS: i64 = 3600;
+
+/// Daemon start-up housekeeping after a self-update: compares the version recorded in the marker (if a
+/// self-update was in progress) with the running one, and removes the marker, the staged package and the
+/// job plist. If another version is running and the marker is recent, the installer may still be at work
+/// (the old daemon was restarted meanwhile): nothing is touched and `None` is returned.
+pub fn finish_self_update(paths: &Paths) -> Option<SelfUpdateEnd> {
+    finish_with(paths, pb_core::VERSION, pb_core::now_ts())
+}
+
+fn finish_with(paths: &Paths, running: &str, now: i64) -> Option<SelfUpdateEnd> {
     let marker = self_update_marker(paths);
-    let version = std::fs::read_to_string(&marker)
-        .ok()
-        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-        .filter(|v| !v.is_empty() && v.len() < 32);
+    let end = read_note(&marker).map(|(wanted, ts)| {
+        let applied = wanted == running;
+        let recent = (0..INSTALL_GRACE_SECS).contains(&now.saturating_sub(ts));
+        (SelfUpdateEnd { wanted, applied }, recent)
+    });
+    if matches!(&end, Some((e, true)) if !e.applied) {
+        return None;
+    }
     let _ = std::fs::remove_file(&marker);
     let _ = std::fs::remove_dir_all(self_update_staging_dir(paths));
     let _ = std::fs::remove_file(self_update_plist(paths));
-    version
+    end.map(|(e, _)| e)
 }
+
+#[cfg(all(test, unix))]
+#[path = "installer_tests.rs"]
+mod installer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -344,10 +415,50 @@ mod tests {
                 Err(UpdateError::Unsupported(_))
             ));
         }
-        // Housekeeping.
-        std::fs::write(self_update_marker(&paths), "0.2.0\n1761400000\n").unwrap();
-        assert_eq!(finish_self_update(&paths).as_deref(), Some("0.2.0"));
+    }
+
+    #[test]
+    fn end_of_update_is_judged_on_the_running_version() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(d.path());
+        let begin = || {
+            std::fs::create_dir_all(self_update_staging_dir(&paths)).unwrap();
+            std::fs::write(self_update_marker(&paths), "0.2.0\n1000000\n").unwrap();
+        };
+        let end = |applied| {
+            Some(SelfUpdateEnd {
+                wanted: "0.2.0".into(),
+                applied,
+            })
+        };
+        // The new version is running.
+        begin();
+        assert_eq!(finish_with(&paths, "0.2.0", 1_000_060), end(true));
         assert!(!self_update_marker(&paths).exists() && !self_update_staging_dir(&paths).exists());
-        assert_eq!(finish_self_update(&paths), None);
+        assert_eq!(finish_with(&paths, "0.2.0", 1_000_060), None);
+        // The old one is still running: the installer may be at work, then the marker is a leftover.
+        begin();
+        assert_eq!(finish_with(&paths, "0.1.0", 1_000_060), None);
+        assert!(self_update_marker(&paths).exists() && self_update_staging_dir(&paths).exists());
+        assert_eq!(finish_with(&paths, "0.1.0", 1_010_000), end(false));
+        assert!(!self_update_marker(&paths).exists() && !self_update_staging_dir(&paths).exists());
+    }
+
+    #[test]
+    fn a_rolled_back_version_is_not_installed_again() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(d.path());
+        let now = 1_000_060;
+        assert!(refuse_failed_version(&paths, "0.2.0", now).is_ok());
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(failed_version_file(&paths), "0.2.0\n1000000\n").unwrap();
+        assert!(refuse_failed_version(&paths, "0.2.0", now).is_err());
+        assert!(refuse_failed_version(&paths, "0.2.1", now).is_ok());
+        // Not for good, and a note without a usable time (or from the future) does not block.
+        let later = now + FAILED_VERSION_RETRY_SECS;
+        assert!(refuse_failed_version(&paths, "0.2.0", later).is_ok());
+        assert!(refuse_failed_version(&paths, "0.2.0", 999_999).is_ok());
+        std::fs::write(failed_version_file(&paths), "0.2.0\n").unwrap();
+        assert!(refuse_failed_version(&paths, "0.2.0", now + 10 * 86_400).is_ok());
     }
 }

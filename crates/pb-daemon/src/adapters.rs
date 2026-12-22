@@ -726,8 +726,19 @@ impl Updater for UpdaterAdapter {
     }
 
     fn startup_housekeeping(&self) -> Option<String> {
-        pb_updater::finish_self_update(&self.paths)
-            .map(|v| format!("Mise à jour de Parabellum terminée ({v})"))
+        let end = pb_updater::finish_self_update(&self.paths)?;
+        if !end.applied {
+            tracing::warn!(
+                wanted = %end.wanted,
+                running = pb_core::VERSION,
+                "self-update not applied: another version is running"
+            );
+            return None;
+        }
+        Some(format!(
+            "Mise à jour de Parabellum terminée ({})",
+            end.wanted
+        ))
     }
 }
 
