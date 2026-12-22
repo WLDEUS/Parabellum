@@ -44,8 +44,13 @@ pub struct KillSwitchRules {
     pub allow_lan: bool,
 }
 
+/// pf expands each port range into one rule per protocol and address.
+const MAX_PORT_RANGES: usize = 64;
+
 /// Every port `profile` may use, so that a reconnection (Hysteria2 port hopping included) always goes
-/// through. Empty (= no port restriction) if one of them cannot be read: the VPN must stay reachable.
+/// through. Overlapping or adjacent ranges are merged. Empty (= no port restriction) if one of them cannot
+/// be read or if more than [`MAX_PORT_RANGES`] remain: the VPN must stay reachable, and `pfctl` must not
+/// choke on the rules.
 pub fn profile_ports(profile: &VpnProfile) -> Vec<(u16, u16)> {
     let mut out = vec![(profile.port, profile.port)];
     if let Protocol::Hysteria2 { server_ports, .. } = &profile.protocol {
@@ -59,7 +64,18 @@ pub fn profile_ports(profile: &VpnProfile) -> Vec<(u16, u16)> {
             }
         }
     }
-    out
+    out.sort_unstable();
+    let mut merged: Vec<(u16, u16)> = Vec::new();
+    for (a, b) in out {
+        match merged.last_mut() {
+            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    if merged.len() > MAX_PORT_RANGES {
+        merged.clear();
+    }
+    merged
 }
 
 fn valid_ifname(s: &str) -> bool {
@@ -465,6 +481,24 @@ mod tests {
             server_ports.push("abc".into());
         }
         assert!(profile_ports(&p).is_empty());
+        let mut set = |ranges: Vec<String>| {
+            if let Protocol::Hysteria2 { server_ports, .. } = &mut p.protocol {
+                *server_ports = ranges;
+            }
+            profile_ports(&p)
+        };
+        // Overlapping / adjacent ranges, up to the last port.
+        assert_eq!(
+            set(["444:500", "450:600", "65000:65535", "65535:65535"]
+                .map(String::from)
+                .to_vec()),
+            vec![(443, 600), (65000, 65535)]
+        );
+        // Too many separate ranges for pf.
+        assert!(set((1..=100)
+            .map(|i| format!("{0}:{0}", 1000 + 2 * i))
+            .collect())
+        .is_empty());
     }
 
     #[test]

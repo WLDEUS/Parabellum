@@ -693,6 +693,11 @@ fn run_job(
         })?;
         return Ok(EXIT_OK);
     }
+    let finished = if io.is_root {
+        finished_scans(cli)
+    } else {
+        None
+    };
     let j: JobStarted = c.call(req)?;
     if !cli.json {
         writeln!(io.out, "{what} {} lancée…", j.job_id)?;
@@ -700,7 +705,7 @@ fn run_job(
     }
     let mut shown = false;
     let mut pause = POLL_FIRST;
-    let summary = loop {
+    let summary = 'wait: loop {
         let s = job_summary(c, &j.job_id)?;
         if !matches!(s.state, JobState::Queued | JobState::Running) {
             break s;
@@ -712,6 +717,11 @@ fn run_job(
         }
         std::thread::sleep(pause);
         pause = (pause * 2).min(POLL_MAX);
+        for s in finished.iter().flat_map(|rx| rx.try_iter()) {
+            if s.job_id == j.job_id {
+                break 'wait s;
+            }
+        }
     };
     if shown {
         writeln!(io.err)?;
@@ -719,7 +729,11 @@ fn run_job(
     let d = match c.call::<ScanJobDetail>(Request::GetJob {
         job_id: j.job_id.clone(),
     }) {
-        Ok(d) => d,
+        // The stored state may be stale (final write refused by the database).
+        Ok(d) => ScanJobDetail {
+            summary,
+            findings: d.findings,
+        },
         // Without sudo the service keeps paths and detections to itself: counters only.
         Err(ClientError::Daemon(e)) if e.code == ErrorCode::AuthRequired => {
             if summary.threats > 0 || summary.errors > 0 {
@@ -739,6 +753,28 @@ fn run_job(
     };
     emit(cli, io, &d, format::job)?;
     Ok(scan_exit_code(&d.summary))
+}
+
+/// Ends of scans as announced by the service, on a second connection. Root only (nobody else is sent
+/// them): the job list keeps showing `running` when the database refused the final state of a job (full
+/// disk), the event is still published. Best effort, the job list remains the main source.
+fn finished_scans(cli: &Cli) -> Option<std::sync::mpsc::Receiver<ScanJobSummary>> {
+    let path = cli.socket.clone().unwrap_or_else(default_socket);
+    let mut c = Client::connect(&path, Some(Duration::from_secs(cli.timeout.max(1)))).ok()?;
+    c.subscribe().ok()?;
+    c.set_timeout(None).ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Ends with the process, or when the service closes the connection.
+    std::thread::spawn(move || {
+        while let Ok(ev) = c.next_event() {
+            if let DaemonEvent::ScanFinished(s) = ev {
+                if tx.send(s).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Some(rx)
 }
 
 /// State of one job, from the job list: the only view of a job the service gives without sudo (paths
@@ -909,6 +945,105 @@ mod tests {
             assert!(out.contains(&format!("{threats} menace(s)")), "{out}");
             assert_eq!(err.contains("job j1"), threats > 0, "{err}");
         }
+    }
+
+    /// The database refuses the final state: the job list says `running` for ever, only the event tells.
+    #[test]
+    fn scan_with_sudo_ends_even_if_the_result_is_not_stored() {
+        use std::io::{BufRead, BufReader};
+        let d = tempfile::tempdir().unwrap();
+        let sock = d.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let job = |state, threats| ScanJobSummary {
+            job_id: "j1".into(),
+            origin: ScanOrigin::Manual,
+            paths: vec!["/x".into()],
+            state,
+            started_at: 1,
+            finished_at: None,
+            files_scanned: 3,
+            bytes_scanned: 4,
+            threats,
+            errors: 0,
+            current_path: None,
+        };
+        let h = std::thread::spawn(move || {
+            let (mut subscriber, mut client): (Option<_>, Option<_>) = (None, None);
+            // Whatever the order of the two connections: serve each until the scan is requested.
+            for _ in 0..2 {
+                let (s, _) = listener.accept().unwrap();
+                s.set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_ok() {
+                    let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
+                    assert_eq!(env.request, Request::Subscribe);
+                    let mut w = s;
+                    w.write_all(&encode_line(&ResponseEnvelope::ok_empty(env.id)).unwrap())
+                        .unwrap();
+                    subscriber = Some(w);
+                } else {
+                    client = Some((r, s));
+                }
+            }
+            let (mut subscriber, (r, mut w)) = (subscriber.unwrap(), client.unwrap());
+            w.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            for line in r.lines() {
+                let Ok(line) = line else { return };
+                let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
+                let resp = match env.request {
+                    Request::Scan { .. } => {
+                        let done = DaemonEvent::ScanFinished(job(JobState::Finished, 1));
+                        subscriber.write_all(&encode_line(&done).unwrap()).unwrap();
+                        ResponseEnvelope::ok(
+                            env.id,
+                            &JobStarted {
+                                job_id: "j1".into(),
+                            },
+                        )
+                    }
+                    Request::ListJobs { .. } => {
+                        ResponseEnvelope::ok(env.id, &vec![job(JobState::Running, 0)])
+                    }
+                    _ => ResponseEnvelope::ok(
+                        env.id,
+                        &ScanJobDetail {
+                            summary: job(JobState::Running, 0),
+                            findings: vec![],
+                        },
+                    ),
+                };
+                if w.write_all(&encode_line(&resp).unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        let cli = Cli::try_parse_args([
+            "parabellum",
+            "--socket",
+            sock.to_str().unwrap(),
+            "scan",
+            "/x",
+        ])
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &cli,
+                &mut Output {
+                    out: &mut out,
+                    err: &mut err,
+                    progress: false,
+                    is_root: true,
+                },
+            );
+            let _ = tx.send(code);
+        });
+        let code = rx.recv_timeout(Duration::from_secs(10));
+        assert_eq!(code.expect("the command never ended"), EXIT_THREATS);
+        h.join().unwrap();
     }
 
     #[test]
