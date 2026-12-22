@@ -162,7 +162,7 @@ struct OnboardingView: View {
             Text("Ils sont installés depuis leurs sources officielles, signature vérifiée, puis tenus à jour automatiquement.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            componentRow(name: "lulu", title: "LuLu", subtitle: "Pare-feu sortant (Objective-See)")
+            componentRow(name: "lulu", title: "LuLu", subtitle: String(localized: "Pare-feu sortant (Objective-See)"))
             componentRow(name: "blockblock", title: "BlockBlock", subtitle: String(localized: "Alerte sur les nouvelles persistances (Objective-See)"))
             Divider()
             if let adblock = model.adblock {

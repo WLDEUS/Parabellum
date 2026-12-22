@@ -21,7 +21,7 @@ struct VaultView: View {
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(12)
-                            .glassSurface(cornerRadius: 14, tint: .orange)
+                            .glassSurface(tint: .orange)
                     }
                     if status.exists {
                         tiles(status)
@@ -113,7 +113,7 @@ struct VaultView: View {
                 symbol: status.mounted ? "doc.on.doc.fill" : "lock.fill"
             )
             StatTile(
-                value: store.autoLockMinutes == 0 ? "Jamais" : "\(store.autoLockMinutes) min",
+                value: store.autoLockMinutes == 0 ? String(localized: "Jamais") : "\(store.autoLockMinutes) min",
                 caption: String(localized: "Verrouillage après inactivité"),
                 symbol: "timer",
                 tint: .orange
@@ -171,7 +171,7 @@ private struct VaultHero: View {
             )
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
-                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                    .font(.largeTitle.weight(.semibold))
                 Text(subtitle)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -183,7 +183,7 @@ private struct VaultHero: View {
                             } label: {
                                 busyLabel("Verrouiller", symbol: "lock.fill", key: "vault-lock")
                             }
-                            .buttonStyle(.brand)
+                            .buttonStyle(.borderedProminent)
                             .keyboardShortcut("l", modifiers: [.command, .shift])
                             Button {
                                 store.revealInFinder()
@@ -196,17 +196,18 @@ private struct VaultHero: View {
                             } label: {
                                 busyLabel(String(localized: "Déverrouiller"), symbol: "touchid", key: "vault-unlock")
                             }
-                            .buttonStyle(.brand)
+                            .buttonStyle(.borderedProminent)
                             .disabled(model.isBusy("vault-unlock"))
                         }
                     }
                 }
+                .controlSize(.large)
                 .padding(.top, 4)
             }
             Spacer(minLength: 0)
         }
         .padding(22)
-        .glassSurface(cornerRadius: 26, tint: color)
+        .glassSurface(tint: color)
     }
 
     @ViewBuilder
@@ -304,7 +305,7 @@ private struct CreateVaultCard: View {
                         Label("Créer le coffre", systemImage: "plus.circle.fill")
                     }
                 }
-                .buttonStyle(.brand)
+                .buttonStyle(.borderedProminent)
                 .disabled(passwordProblem != nil || model.isBusy("vault-create"))
             }
         }
@@ -313,13 +314,13 @@ private struct CreateVaultCard: View {
 
 // MARK: - Drop zones
 
-/// Dashed glass drop target for Finder files, with a "Choisir…" fallback.
+/// Dashed drop target for Finder files, with a "Choisir…" fallback.
 private struct VaultDropZone: View {
     let title: String
     let subtitle: String
     let symbol: String
     var tint: Color = Brand.accent
-    var chooseTitle = "Choisir…"
+    var chooseTitle = String(localized: "Choisir…")
     let onURLs: ([URL]) -> Void
     @State private var targeted = false
 
@@ -341,12 +342,12 @@ private struct VaultDropZone: View {
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 150)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous)
                 .fill(tint.opacity(targeted ? 0.14 : 0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+            RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                 .foregroundStyle(targeted ? tint : Color.secondary.opacity(0.45))
         )
         .animation(.snappy(duration: 0.18), value: targeted)
@@ -363,7 +364,7 @@ private struct VaultDropZone: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "Choisir"
+        panel.prompt = String(localized: "Choisir")
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
         onURLs(panel.urls)
@@ -438,7 +439,7 @@ private struct ShredCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
                     VaultDropZone(
-                        title: model.isBusy("vault-shred") ? "Suppression…" : String(localized: "Supprimer définitivement"),
+                        title: model.isBusy("vault-shred") ? String(localized: "Suppression…") : String(localized: "Supprimer définitivement"),
                         subtitle: String(localized: "Contenu réécrit puis supprimé, sans passer par la Corbeille. Confirmation demandée."),
                         symbol: "flame",
                         tint: .red
@@ -487,8 +488,8 @@ private struct ShredReportRow: View {
             return error
         }
         var parts: [String] = []
-        if report.files > 0 { parts.append("\(report.files) fichier(s)") }
-        if report.dirs > 0 { parts.append("\(report.dirs) dossier(s)") }
+        if report.files > 0 { parts.append(String(localized: "\(report.files) fichier(s)")) }
+        if report.dirs > 0 { parts.append(String(localized: "\(report.dirs) dossier(s)")) }
         parts.append(PBFormat.bytes(report.bytes))
         switch report.zone {
         case .vault: parts.append(String(localized: "dans le coffre : suppression simple"))
@@ -576,7 +577,7 @@ private struct ShredConfirmSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
-                .glassSurface(cornerRadius: 14, tint: filevault == .on ? .green : .orange)
+                .glassSurface(tint: filevault == .on ? .green : .orange)
                 Toggle(isOn: $purgeSnapshots) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Supprimer aussi les instantanés Time Machine locaux qui peuvent en garder une copie")
@@ -664,7 +665,7 @@ private struct VaultSettingsCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Picker("Verrouiller après", selection: $store.autoLockMinutes) {
                     ForEach(VaultStore.autoLockChoices, id: \.self) { minutes in
-                        Text(minutes == 0 ? "Jamais" : "\(minutes) min sans activité").tag(minutes)
+                        Text(minutes == 0 ? String(localized: "Jamais") : String(localized: "\(minutes) min sans activité")).tag(minutes)
                     }
                 }
                 .frame(maxWidth: 360)
@@ -753,7 +754,7 @@ private struct RecoveryKeySheet: View {
                 .textSelection(.enabled)
                 .padding(16)
                 .frame(maxWidth: .infinity)
-                .glassSurface(cornerRadius: 14, tint: Brand.indigo)
+                .glassSurface(tint: Brand.indigo)
             HStack {
                 Button {
                     store.copyRecoveryKey(key)
@@ -1010,7 +1011,7 @@ struct VaultDashboardTile: View {
             model.section = .vault
         } label: {
             StatTile(
-                value: store.exists ? (store.isOpen ? "Ouvert" : String(localized: "Verrouillé")) : "Aucun",
+                value: store.exists ? (store.isOpen ? String(localized: "Ouvert") : String(localized: "Verrouillé")) : String(localized: "Aucun"),
                 caption: String(localized: "Coffre chiffré"),
                 symbol: store.isOpen ? "lock.open.fill" : "lock.fill",
                 tint: store.exists ? (store.isOpen ? .orange : .green) : .gray

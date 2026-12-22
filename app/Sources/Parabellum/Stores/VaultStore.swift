@@ -316,7 +316,7 @@ final class VaultStore: ObservableObject {
         alert.messageText = String(localized: "Le coffre est encore utilisé")
         let names = Set(holders.map(\.command)).sorted().joined(separator: ", ")
         alert.informativeText = String(localized: "Des fichiers du coffre sont ouverts\(names.isEmpty ? "" : " par \(names)"). Forcer le verrouillage peut faire perdre les modifications non enregistrées dans ces apps.")
-        alert.addButton(withTitle: "Laisser ouvert")
+        alert.addButton(withTitle: String(localized: "Laisser ouvert"))
         alert.addButton(withTitle: String(localized: "Forcer le verrouillage"))
         NSApp.activate()
         if alert.runModal() == .alertSecondButtonReturn {
@@ -668,7 +668,7 @@ final class VaultStore: ObservableObject {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.prompt = "Choisir"
+        panel.prompt = String(localized: "Choisir")
         panel.message = String(localized: "Dossier du nouveau coffre, ou coffre existant (.sparsebundle). Évitez les dossiers synchronisés (iCloud Drive, Dropbox).")
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }

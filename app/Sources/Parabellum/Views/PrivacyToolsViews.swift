@@ -319,8 +319,8 @@ struct PrivacyToolsTab: View {
         }
         .frame(maxWidth: .infinity, minHeight: 130)
         .background(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+            RoundedRectangle(cornerRadius: Brand.Radius.card, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                 .foregroundStyle(dropTargeted ? Color.accentColor : Color.secondary.opacity(0.5))
         )
         .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
@@ -368,7 +368,7 @@ struct PrivacyToolsTab: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
-        panel.prompt = "Nettoyer"
+        panel.prompt = String(localized: "Nettoyer")
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
         clean(panel.urls)

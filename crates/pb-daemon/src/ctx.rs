@@ -253,8 +253,10 @@ impl Ctx {
     }
 
     /// Paths the real-time pipeline never scans: our own tree, our logs, configured excludes.
+    /// Never a path holding `..` (see [`pb_core::inert::is_excluded_by`]).
     pub fn is_excluded(&self, path: &Path, cfg: &Config) -> bool {
-        if path.starts_with(&self.paths.root) || path.starts_with(&self.paths.log_dir) {
+        use pb_core::inert::is_excluded_by;
+        if is_excluded_by(path, &self.paths.root) || is_excluded_by(path, &self.paths.log_dir) {
             return true;
         }
         if cfg.scan.exclude_paths.is_empty() {
@@ -267,7 +269,7 @@ impl Ctx {
             .exclude_paths
             .iter()
             .filter(|e| !e.trim().is_empty())
-            .any(|e| path.starts_with(pb_core::expand_user_path(e.trim(), &home)))
+            .any(|e| is_excluded_by(path, &pb_core::expand_user_path(e.trim(), &home)))
     }
 
     /// Add to a daily counter (today, local time). Errors are logged.
@@ -341,6 +343,20 @@ mod tests {
         cfg.scan.exclude_paths = vec!["/tmp/other".into(), "".into()];
         assert!(c.is_excluded(Path::new("/tmp/other/f"), &cfg));
         assert!(!c.is_excluded(Path::new("/tmp/otherx"), &cfg));
+    }
+
+    #[test]
+    fn dotdot_escapes_no_exclusion() {
+        let c = ctx();
+        let mut cfg = Config::default();
+        cfg.scan.exclude_paths = vec!["/tmp/other".into()];
+        for p in [
+            c.paths.root.join("../../private/tmp/p.json"),
+            c.paths.log_dir.join("../../private/tmp/p.json"),
+            PathBuf::from("/tmp/other/../p.json"),
+        ] {
+            assert!(!c.is_excluded(&p, &cfg), "{}", p.display());
+        }
     }
 
     #[test]
