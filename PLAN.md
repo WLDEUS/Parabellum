@@ -125,7 +125,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T11 · Exclusions : normaliser le chemin avant de l'exclure (AN-4)**
+- [x] **T11 · Exclusions : normaliser le chemin avant de l'exclure (AN-4)**
   - Goal: Un chemin contenant `..` (ex. `…/Parabellum/../../../private/tmp/p.json`) est résolu ou refusé avant `is_excluded`, et n'est jamais exclu de l'analyse par sa forme lexicale.
   - Files: `crates/pb-daemon/src/ctx.rs`, `crates/pb-core/src/inert.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-core --lib inert::tests::dotdot_path_is_not_excluded -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
