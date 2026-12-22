@@ -21,6 +21,16 @@ pub const ISSUE_ENGINE: &str = "Moteur d'analyse indisponible";
 pub const ISSUE_CONFIG: &str = "Configuration invalide : configuration de secours utilisée";
 pub const ISSUE_DNS: &str = "Blocage DNS activé mais dnscrypt-proxy ne répond pas";
 
+pub const ISSUE_STORE: &str =
+    "Base locale en échec (disque plein ou fichier illisible) : les dernières alertes peuvent n'être gardées qu'en mémoire";
+pub const ISSUE_DB_INCOMPLETE: &str =
+    "Base de menaces incomplète : des signatures annoncées n'ont pas pu être chargées";
+pub const ISSUE_DISK: &str =
+    "Disque presque plein (moins de 1 Go libre) : alertes, quarantaine et mises à jour peuvent échouer";
+
+/// Free space under which the status is degraded.
+pub const DISK_MIN_FREE: u64 = 1024 * 1024 * 1024;
+
 /// How long a Full Disk Access check is cached.
 pub const FDA_CACHE: Duration = Duration::from_secs(300);
 /// Periodic recomputation.
@@ -53,6 +63,37 @@ pub struct IssueInputs {
     pub engine_error: bool,
     pub config_error: bool,
     pub dns_running: bool,
+    /// Alerts could not be written or read back.
+    pub store_error: bool,
+    /// See [`db_incomplete`].
+    pub db_incomplete: bool,
+    /// Bytes available on the state directory's volume (`None` = unknown).
+    pub disk_free: Option<u64>,
+}
+
+/// The engine loaded less than the manifest of the same DB version announces (truncated or unreadable
+/// file). Rules get a margin: the engine also counts its built-in ones, and may reject a few.
+pub fn db_incomplete(loaded: &DbStatus, announced: &DbStatus) -> bool {
+    if loaded.version.is_none() || loaded.version != announced.version {
+        return false; // no bundle, or an update is being loaded
+    }
+    loaded.malware_hashes < announced.malware_hashes
+        || loaded.yara_rules.saturating_mul(10) < announced.yara_rules.saturating_mul(9)
+}
+
+/// Bytes available to unprivileged users on the volume holding `path`.
+fn free_space(path: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs is a plain C struct, all-zero is valid.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is NUL-terminated and both pointers are valid for the duration of the call.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        tracing::debug!(path = %path.display(), error = %std::io::Error::last_os_error(), "statvfs failed");
+        return None;
+    }
+    #[allow(clippy::unnecessary_cast)]
+    Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 
 /// French list of problems degrading protection.
@@ -73,6 +114,15 @@ pub fn issues(cfg: &Config, i: &IssueInputs, now: i64) -> Vec<String> {
             .unwrap_or(false);
     if !fresh {
         v.push(ISSUE_DB_STALE);
+    }
+    if i.db_incomplete {
+        v.push(ISSUE_DB_INCOMPLETE);
+    }
+    if i.store_error {
+        v.push(ISSUE_STORE);
+    }
+    if i.disk_free.is_some_and(|b| b < DISK_MIN_FREE) {
+        v.push(ISSUE_DISK);
     }
     if !i.clamav {
         v.push(ISSUE_NO_CLAMAV);
@@ -189,8 +239,13 @@ pub fn warnings(
 
 /// DB status: engine counters + updater bookkeeping.
 pub fn merged_db_status(ctx: &Ctx) -> DbStatus {
-    let mut db = ctx.engine().db_status();
-    let upd = ctx.backends.updater.db_update_status(&ctx.config());
+    merge_db_status(
+        ctx.engine().db_status(),
+        ctx.backends.updater.db_update_status(&ctx.config()),
+    )
+}
+
+fn merge_db_status(mut db: DbStatus, upd: DbStatus) -> DbStatus {
     db.last_check = upd.last_check.or(db.last_check);
     db.last_success = upd.last_success.or(db.last_success);
     db.last_error = upd.last_error.or(db.last_error);
@@ -209,15 +264,60 @@ pub fn merged_db_status(ctx: &Ctx) -> DbStatus {
     db
 }
 
+/// The database works again but some alerts were given up meanwhile: say how many.
+async fn report_dropped_alerts(ctx: &Arc<Ctx>) {
+    let n = ctx.store.take_dropped_alerts();
+    if n == 0 {
+        return;
+    }
+    let a = crate::actions::alert(
+        AlertKind::System,
+        Severity::High,
+        "Alertes perdues",
+        format!(
+            "{n} alerte(s) n'ont pas pu être enregistrées pendant que la base locale refusait les écritures. \
+             Libérez de l'espace disque puis relancez une analyse complète."
+        ),
+    );
+    crate::actions::raise_alert(ctx, a, Some("store:alerts-dropped".into())).await;
+}
+
 /// Compute the full status now.
 pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
     let cfg = ctx.config();
     let now = pb_core::now_ts();
     let fda = full_disk_access(ctx).await;
-    let db = merged_db_status(ctx);
     let engine = ctx.engine();
-    let open_alerts = ctx.store.run(|s| s.count_open_alerts()).await.unwrap_or(0);
-    let open_threats = ctx.store.run(|s| s.count_open_threats()).await.unwrap_or(0);
+    let loaded = engine.db_status();
+    let announced = ctx.backends.updater.db_update_status(&cfg);
+    let db_incomplete = db_incomplete(&loaded, &announced);
+    let db = merge_db_status(loaded, announced);
+    // Alerts the database refused earlier: try again, and say so while some are left.
+    let state_dir = ctx.paths.state_dir();
+    let store_state = ctx
+        .store
+        .run(move |s| {
+            let unsaved = s.flush_pending_alerts();
+            Ok((
+                unsaved,
+                s.count_open_alerts(),
+                s.count_open_threats(),
+                free_space(&state_dir),
+            ))
+        })
+        .await;
+    let (store_error, open_alerts, open_threats, disk_free) = match store_state {
+        Ok((unsaved, alerts, threats, free)) => (
+            unsaved > 0 || alerts.is_err() || threats.is_err(),
+            alerts.unwrap_or(0),
+            threats.unwrap_or(0),
+            free,
+        ),
+        Err(_) => (true, 0, 0, None),
+    };
+    if !store_error {
+        report_dropped_alerts(ctx).await;
+    }
     let src_inputs = {
         let db_error = ctx.state().last_update_error.clone();
         ctx.store
@@ -308,7 +408,11 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
         engine_error,
         config_error,
         dns_running,
+        store_error,
+        db_incomplete,
+        disk_free,
     };
+    crate::travel::observe(ctx, dns_running).await;
     let issues = issues(&cfg, &inputs, now);
     let paused_until = paused_until.filter(|t| *t > now);
     let protection = if paused_until.is_some() {
@@ -453,12 +557,53 @@ mod tests {
             engine_error: false,
             config_error: false,
             dns_running: false,
+            store_error: false,
+            db_incomplete: false,
+            disk_free: Some(DISK_MIN_FREE),
         }
     }
 
     #[test]
     fn healthy_has_no_issue() {
         assert!(issues(&Config::default(), &healthy(), 1_000_000 + 3600).is_empty());
+    }
+
+    #[test]
+    fn storage_issues() {
+        let cfg = Config::default();
+        let now = 1_000_000 + 3600;
+        let mut i = healthy();
+        i.disk_free = None;
+        assert!(issues(&cfg, &i, now).is_empty(), "unknown is not full");
+        i.disk_free = Some(DISK_MIN_FREE - 1);
+        i.store_error = true;
+        i.db_incomplete = true;
+        assert_eq!(
+            issues(&cfg, &i, now),
+            vec![ISSUE_DB_INCOMPLETE, ISSUE_STORE, ISSUE_DISK]
+        );
+        let d = tempfile::tempdir().unwrap();
+        assert!(free_space(d.path()).is_some_and(|b| b > 0));
+        assert_eq!(free_space(&d.path().join("absent")), None);
+    }
+
+    #[test]
+    fn loaded_db_is_compared_with_its_manifest() {
+        let db = |v: &str, hashes, rules| DbStatus {
+            version: Some(v.into()),
+            malware_hashes: hashes,
+            yara_rules: rules,
+            ..Default::default()
+        };
+        let announced = db("1", 1000, 100);
+        assert!(!db_incomplete(&db("1", 1000, 130), &announced));
+        assert!(!db_incomplete(&db("1", 1000, 90), &announced));
+        assert!(db_incomplete(&db("1", 1000, 89), &announced));
+        assert!(db_incomplete(&db("1", 999, 130), &announced));
+        assert!(db_incomplete(&db("1", 0, 130), &announced));
+        // An update is being loaded, or there is no bundle at all.
+        assert!(!db_incomplete(&db("0", 0, 0), &announced));
+        assert!(!db_incomplete(&DbStatus::default(), &DbStatus::default()));
     }
 
     #[test]

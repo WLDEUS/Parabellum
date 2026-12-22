@@ -6,6 +6,8 @@
 # Self-update: when the daemon itself launched this installation (as a separate launchd job), it
 # drops state/self-update.marker; the daemon is then NOT booted out here (postinstall restarts it
 # on the new binary with `kickstart -k` and removes the marker).
+# Way back: the installed version is copied to state/rollback (root only) before anything is replaced;
+# postinstall restores it if the new service does not answer, and deletes it once it does.
 # Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
 PATH="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -14,7 +16,13 @@ export PATH
 readonly DAEMON_LABEL="com.wldeus.parabellum.daemon"
 readonly UI_LABEL="com.wldeus.parabellum.ui"
 readonly SELF_UPDATE_MARKER="/Library/Application Support/Parabellum/state/self-update.marker"
+readonly ROOT="/Library/Application Support/Parabellum"
 readonly DAEMON_BIN="/Library/Application Support/Parabellum/bin/parabellumd"
+readonly APP="/Applications/Parabellum.app"
+readonly DAEMON_PLIST="/Library/LaunchDaemons/$DAEMON_LABEL.plist"
+readonly AGENT_PLIST="/Library/LaunchAgents/$UI_LABEL.plist"
+readonly ROLLBACK_DIR="$ROOT/state/rollback"
+readonly MAX_APP_KB=1048576
 
 log() { printf 'parabellum preinstall: %s\n' "$*"; }
 
@@ -50,12 +58,108 @@ stop_orphan_daemons() {
     return 0
 }
 
+# Does the service answer? The CLI has its own time limit; one that hangs is killed after 6 s (macOS has no
+# timeout(1)).
+service_answers() {
+    local cli="$ROOT/bin/parabellum" pid ticks=0
+    [[ -x "$cli" ]] || return 1
+    "$cli" --timeout 4 ping </dev/null >/dev/null 2>&1 &
+    pid=$!
+    while /bin/kill -0 "$pid" 2>/dev/null; do
+        if ((ticks >= 60)); then
+            /bin/kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            return 1
+        fi
+        /bin/sleep 0.1
+        ticks=$((ticks + 1))
+    done
+    wait "$pid" 2>/dev/null
+}
+
+# Is the copy of the app ($1/Parabellum.app) exactly what the kept version installed? /Applications is writable
+# by administrators, so what is there may be something else, and root must not put that back later. Checked on
+# the copy (root only), against its manifest.json (scripts/build-manifest.sh, one file per line): same files,
+# same contents, no link. Without a manifest nothing proves it.
+app_copy_is_ours() {
+    local dir="$1" expected actual
+    [[ -d "$dir/Parabellum.app" && ! -L "$dir/Parabellum.app" && -f "$dir/manifest.json" ]] || return 1
+    [[ -z "$(/usr/bin/find "$dir/Parabellum.app" ! -type f ! -type d)" ]] || return 1
+    expected="$(/usr/bin/sed -n 's#^ *{"path": "/Applications/\(Parabellum\.app/[^"]*\)", "sha256": "\([0-9a-f]\{64\}\)".*#\2  \1#p' \
+        "$dir/manifest.json" | LC_ALL=C /usr/bin/sort)" || return 1
+    actual="$(cd "$dir" && /usr/bin/find Parabellum.app -type f ! -name .DS_Store \
+        -exec /usr/bin/shasum -a 256 {} + | LC_ALL=C /usr/bin/sort)" || return 1
+    [[ -n "$expected" && "$expected" == "$actual" ]]
+}
+
+copy_app() {
+    local partial="$1" kb
+    [[ -d "$APP" && ! -L "$APP" ]] || return 1
+    kb="$(/usr/bin/du -sk "$APP" 2>/dev/null | /usr/bin/awk '{ print $1; exit }')" || return 1
+    [[ "$kb" =~ ^[0-9]+$ ]] && ((kb <= MAX_APP_KB)) || return 1
+    /usr/bin/ditto "$APP" "$partial/Parabellum.app" || return 1
+    # A locked file could not be deleted later.
+    /usr/bin/chflags -R nouchg "$partial/Parabellum.app" 2>/dev/null || true
+    app_copy_is_ours "$partial" || return 1
+    # Same contents, but maybe a copy that belongs to someone else: owner, modes and ACLs of an installation.
+    /bin/chmod -RN "$partial/Parabellum.app" 2>/dev/null || true
+    /usr/sbin/chown -R root:wheel "$partial/Parabellum.app" &&
+        /bin/chmod -R u=rwX,go=rX,ug-s "$partial/Parabellum.app"
+}
+
+# Copy the installed version to state/rollback. Built under another name and renamed when complete, so a
+# copy cut short is never taken for a usable one. Anything missing here was missing before the update.
+copy_installed_version() {
+    local partial="$ROLLBACK_DIR.partial" item
+    /bin/rm -rf "$partial" && /bin/mkdir -p "$ROOT/state" && /bin/chmod 0700 "$ROOT/state" &&
+        /bin/mkdir -m 0700 "$partial" || return 1
+    for item in "$ROOT/bin" "$ROOT/signatures" "$ROOT/manifest.json" "$DAEMON_PLIST" "$AGENT_PLIST"; do
+        # A link is not something our package installed: never followed, never put back.
+        [[ -e "$item" && ! -L "$item" ]] || continue
+        /usr/bin/ditto "$item" "$partial/${item##*/}" || return 1
+    done
+    if ! copy_app "$partial"; then
+        log "app installée absente ou différente de celle du paquet : non conservée"
+        /bin/rm -rf "$partial/Parabellum.app" || return 1
+    fi
+    [[ -x "$partial/bin/parabellumd" && -f "$partial/${DAEMON_PLIST##*/}" ]] || return 1
+    /bin/rm -rf "$ROLLBACK_DIR" && /bin/mv "$partial" "$ROLLBACK_DIR"
+}
+
+save_installed_version() {
+    if [[ ! -e "$DAEMON_BIN" && ! -e "$DAEMON_PLIST" ]]; then
+        log "aucune version installée à conserver"
+        /bin/rm -rf "$ROLLBACK_DIR" "$ROLLBACK_DIR.partial" || true
+        return 0
+    fi
+    # A copy still there means the last installation was never confirmed: if what is installed now does not
+    # work, that older copy is the version to go back to.
+    if [[ -d "$ROLLBACK_DIR" ]] && { [[ -e "$ROOT/state/safe-mode" ]] || ! service_answers; }; then
+        log "service installé en panne : version précédente déjà conservée, gardée"
+        return 0
+    fi
+    if [[ -e "$ROLLBACK_DIR/keep" ]]; then
+        log "retour précédent incomplet : copie déjà conservée, gardée"
+        return 0
+    fi
+    if copy_installed_version; then
+        log "version installée conservée ($ROLLBACK_DIR)"
+    else
+        log "ATTENTION : version installée non conservée, pas de retour arrière possible"
+        /bin/rm -rf "$ROLLBACK_DIR" "$ROLLBACK_DIR.partial" || true
+    fi
+    return 0
+}
+
 # Installer arguments: $1 package path, $2 install location, $3 target volume.
 target_volume="${3:-/}"
 if [[ "$target_volume" != "/" ]]; then
     log "volume cible « $target_volume » différent de /, rien à arrêter"
     exit 0
 fi
+
+# Before anything is stopped: the choice of the copy depends on whether the service answers.
+save_installed_version
 
 console_user="$(/usr/bin/stat -f %Su /dev/console 2>/dev/null || true)"
 case "$console_user" in
