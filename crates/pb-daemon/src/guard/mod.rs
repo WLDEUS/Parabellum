@@ -120,13 +120,20 @@ impl GuardState {
 // Event entry points (called by the real-time dispatcher; cheap, spawn the slow parts)
 // ---------------------------------------------------------------------------------------------
 
-/// `exec` seen by eslogger.
-/// The parent is one of our binaries, verified by content against the installer's manifest (a patched
-/// copy, or anything else at the same path, does not qualify).
-fn started_by_us(ctx: &Ctx, parent: Option<&EsProcessInfo>) -> bool {
-    parent.is_some_and(|p| ctx.own.is_own_image(std::path::Path::new(&p.path)))
+/// The daemon or the app, verified by content against the installer's manifest (a patched copy, or
+/// anything else at the same path, does not qualify). The CLI is deliberately not exempt: anyone can
+/// run it, and `vault encrypt-folder` would then copy credential stores unnoticed.
+fn is_exempt_image(ctx: &Ctx, path: &Path) -> bool {
+    (path == ctx.paths.root.join("bin/parabellumd") || path.starts_with(pb_core::paths::APP_PATH))
+        && ctx.own.is_own_image(path)
 }
 
+/// The parent is an exempt image ([`is_exempt_image`]).
+pub(crate) fn started_by_us(ctx: &Ctx, parent: Option<&EsProcessInfo>) -> bool {
+    parent.is_some_and(|p| is_exempt_image(ctx, Path::new(&p.path)))
+}
+
+/// `exec` seen by eslogger.
 pub fn on_exec(
     ctx: &Arc<Ctx>,
     target: &EsProcessInfo,
@@ -180,12 +187,11 @@ pub fn on_file(
     if ctx.is_paused(pb_core::now_ts()) {
         return;
     }
-    // Our own verified binaries (cleaning, vault, app) touch credential stores and decoys on purpose.
-    if process.is_some_and(|p| ctx.own.is_own_image(std::path::Path::new(&p.path))) {
-        return;
-    }
-    // Stealer staging: a credential store copied out of its folder.
-    if cfg.guard.stealer_detection && source != FileEventSource::FsEvents {
+    // Stealer staging: a credential store copied out of its folder (daemon and app exempt only).
+    if cfg.guard.stealer_detection
+        && source != FileEventSource::FsEvents
+        && !started_by_us(ctx, process)
+    {
         if let Some(kind) = rules::file_indicator(Path::new(path)) {
             let ev = IndicatorEvent {
                 kind,
@@ -199,7 +205,10 @@ pub fn on_file(
             tokio::spawn(async move { handle_indicator(&ctx2, ev).await });
         }
     }
-    if !cfg.guard.ransomware_detection {
+    // Our own verified binaries (cleaning, vault shredding) rewrite files and decoys on purpose.
+    if !cfg.guard.ransomware_detection
+        || process.is_some_and(|p| ctx.own.is_own_image(Path::new(&p.path)))
+    {
         return;
     }
     // Decoy touched (modified in place, renamed, renamed away).
@@ -1104,31 +1113,85 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let paths = crate::own::tests::write_manifest(
             d.path(),
-            &[("@root/bin/parabellum", b"cli")],
+            &[("@root/bin/parabellumd", b"daemon")],
             &["@root/bin"],
         );
-        let ctx = Ctx::new(
-            paths,
-            true,
-            crate::store::Store::open_in_memory().unwrap(),
-            crate::backends::Backends::unavailable(),
-            pb_core::config::Config::default(),
-        );
-        let proc_at = |path: &std::path::Path| EsProcessInfo {
-            pid: 10,
-            path: path.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
-        let cli = d.path().join("bin/parabellum");
-        assert!(started_by_us(&ctx, Some(&proc_at(&cli))));
+        let ctx = test_ctx(paths);
+        let daemon = d.path().join("bin/parabellumd");
+        assert!(started_by_us(&ctx, Some(&proc_at(&daemon))));
         assert!(!started_by_us(
             &ctx,
             Some(&proc_at(std::path::Path::new("/tmp/x")))
         ));
         assert!(!started_by_us(&ctx, None));
         // Patched in place: a stranger again.
-        std::fs::write(&cli, b"CLI").unwrap();
-        assert!(!started_by_us(&ctx, Some(&proc_at(&cli))));
+        std::fs::write(&daemon, b"DAEMON").unwrap();
+        assert!(!started_by_us(&ctx, Some(&proc_at(&daemon))));
+    }
+
+    fn test_ctx(paths: pb_core::paths::Paths) -> Arc<Ctx> {
+        Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            pb_core::config::Config::default(),
+        )
+        .into()
+    }
+
+    fn proc_at(path: &std::path::Path) -> EsProcessInfo {
+        EsProcessInfo {
+            pid: 10,
+            path: path.to_string_lossy().into_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn cli_children_are_not_exempt() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = crate::own::tests::write_manifest(
+            d.path(),
+            &[
+                ("@root/bin/parabellumd", b"daemon"),
+                ("@root/bin/parabellum", b"cli"),
+            ],
+            &["@root/bin"],
+        );
+        let ctx = test_ctx(paths);
+        let args: Vec<String> = ["ditto", "/Users/x/Library/Keychains", "/Volumes/v"]
+            .map(String::from)
+            .to_vec();
+        let ditto = EsProcessInfo {
+            pid: i32::MAX,
+            path: "/usr/bin/ditto".into(),
+            is_platform_binary: true,
+            ..Default::default()
+        };
+        let alerts = || ctx.store.list_alerts(10, true).unwrap();
+
+        // The daemon stays exempt: nothing is even spawned.
+        let daemon = proc_at(&d.path().join("bin/parabellumd"));
+        on_exec(&ctx, &ditto, &args, Some(&daemon));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(alerts().is_empty());
+
+        // `vault encrypt-folder ~/Library/Keychains`: the CLI starts ditto on the keychains.
+        let cli = proc_at(&d.path().join("bin/parabellum"));
+        assert!(!started_by_us(&ctx, Some(&cli)));
+        on_exec(&ctx, &ditto, &args, Some(&cli));
+        for _ in 0..250 {
+            if !alerts().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let found = alerts();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0]
+            .title
+            .contains(IndicatorKind::CredentialAccess.title()));
     }
 
     #[test]

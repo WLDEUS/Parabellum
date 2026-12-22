@@ -5,15 +5,19 @@
 #  2. owners/modes of binaries and launchd plists, quarantine xattr removed
 #  3. /usr/local/bin/parabellum -> "/Library/Application Support/Parabellum/bin/parabellum"
 #  4. LaunchDaemon bootstrapped and started (self-update, state/self-update.marker present: the
-#     running daemon is restarted on the new binary with `kickstart -k`, then the marker is removed);
-#     if it does not come up while DNS still points to the
-#     local resolver, DNS is handed back (restore-dns.sh) so the Mac never loses Internet access
+#     running daemon is restarted on the new binary with `kickstart -k`)
+#  4b. the new service has 60 s to answer `parabellum ping`; otherwise the version kept by preinstall
+#     (state/rollback) is restored and restarted, state/update-rolled-back is written (line 1 = failed
+#     version, line 2 = unix time) and the installation is reported as failed. state.db, config.toml and
+#     quarantine/ are never touched
+#  4c. if no version comes up while DNS still points to the local resolver, DNS is handed back
+#     (restore-dns.sh) so the Mac never loses Internet access
 #  5. menu bar app started in the console user's GUI session
 #
 # config.toml is NOT written here: the daemon creates it with defaults on first start.
 # Output goes to /var/log/install.log (Installer captures script stdout/stderr there).
-# Only a missing daemon binary (broken payload) fails the installation; every other step is
-# best effort and logged. Compatible with macOS /bin/bash 3.2.
+# Only a new version that does not work (missing binary, service that does not answer) fails the
+# installation; every other step is best effort and logged. Compatible with macOS /bin/bash 3.2.
 set -euo pipefail
 PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH
@@ -30,6 +34,16 @@ readonly AGENT_PLIST="/Library/LaunchAgents/$UI_LABEL.plist"
 readonly SELF_UPDATE_MARKER="$ROOT/state/self-update.marker"
 
 readonly DAEMON_BIN="$BIN/parabellumd"
+readonly STATE="$ROOT/state"
+readonly ROLLBACK_DIR="$STATE/rollback"
+# For the daemon, which raises the alert when it starts and deletes the note.
+readonly ROLLED_BACK_NOTE="$STATE/update-rolled-back"
+# Read by the self-update (pb-updater selfupdate.rs), so it does not install the same version every day.
+readonly FAILED_VERSION_FILE="$STATE/update-failed-version"
+# Time the service has to answer, and how long the same process must then keep answering.
+readonly HEALTH_TIMEOUT=60
+readonly HEALTH_STABLE=10
+readonly HEALTH_STEP_MAX=8
 
 log() { printf 'parabellum postinstall: %s\n' "$*"; }
 
@@ -81,9 +95,11 @@ if [[ "$target_volume" != "/" ]]; then
     exit 0
 fi
 
+payload_ok=1
 if [[ ! -x "$BIN/parabellumd" ]]; then
     log "ERREUR : $BIN/parabellumd absent, paquet incomplet"
-    exit 1
+    [[ -d "$ROLLBACK_DIR" ]] || exit 1
+    payload_ok=0
 fi
 
 # 1. Directory tree (root:wheel). quarantine/, state/ and tmp/ (untrusted DMG/PKG expansion) are 0700.
@@ -150,48 +166,209 @@ daemon_pid() {
         /usr/bin/awk '$1 == "pid" && $2 == "=" { print $3; exit }' || true
 }
 
-run /bin/launchctl enable "system/$DAEMON_LABEL"
-bootstrapped=0
-self_update=0
-if [[ -f "$SELF_UPDATE_MARKER" || -L "$SELF_UPDATE_MARKER" ]]; then
-    self_update=1
-    run /bin/rm -f "$SELF_UPDATE_MARKER"
-    log "mise à jour lancée par le daemon (marqueur supprimé)"
-fi
-# Orphans (not launchd's instance) hold the instance lock: the new daemon would exit and retry forever.
-stop_orphan_daemons "$(daemon_pid)"
-for attempt in 1 2 3; do
-    if ((self_update == 1)) && /bin/launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
-        break # still running the old binary: restarted below with kickstart -k
-    fi
-    if /bin/launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null; then
-        bootstrapped=1
-        break
-    fi
-    if /bin/launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
-        break # already loaded (preinstall could not unload it)
-    fi
-    log "bootstrap du daemon : tentative $attempt échouée, nouvel essai"
-    /bin/sleep 1
-done
-if ((bootstrapped == 1)); then
-    log "daemon chargé ($DAEMON_PLIST)"
-    run /bin/launchctl kickstart "system/$DAEMON_LABEL"
-else
-    log "daemon déjà chargé : redémarrage sur le nouveau binaire"
-    run /bin/launchctl kickstart -k "system/$DAEMON_LABEL"
-fi
+# Does the service answer? The CLI has its own time limit; one that hangs is killed after 6 s (macOS has no
+# timeout(1)).
+service_answers() {
+    local cli="$ROOT/bin/parabellum" pid ticks=0
+    [[ -x "$cli" ]] || return 1
+    "$cli" --timeout 4 ping </dev/null >/dev/null 2>&1 &
+    pid=$!
+    while /bin/kill -0 "$pid" 2>/dev/null; do
+        if ((ticks >= 60)); then
+            /bin/kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            return 1
+        fi
+        /bin/sleep 0.1
+        ticks=$((ticks + 1))
+    done
+    wait "$pid" 2>/dev/null
+}
 
-pid=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    pid="$(daemon_pid)"
-    [[ -z "$pid" ]] || break
-    /bin/sleep 1
-done
-if [[ -n "$pid" ]]; then
-    log "daemon démarré (pid $pid)"
-else
-    log "ATTENTION : le daemon ne tourne pas, voir $LOG_DIR et : sudo launchctl print system/$DAEMON_LABEL"
+# The service works: launchd's process is not the one from before the update ($1, may be empty), answers, and
+# is still the same process and still answering HEALTH_STABLE seconds later (a crash loop answers between two
+# crashes). In safe mode (state/safe-mode, written by a daemon that crashed too often) the service answers
+# too, but that version does not work. Time is counted step by step, HEALTH_STEP_MAX at most each: if the Mac
+# sleeps meanwhile, the service still gets its full delay. One or two missed answers from the same process are
+# not a failure (busy Mac, crowded socket).
+wait_healthy() {
+    local previous="${1:-}" last=$SECONDS elapsed=0 step candidate="" since=0 missed=0 answered pid
+    while :; do
+        step=$((SECONDS - last))
+        last=$SECONDS
+        ((step >= 0 && step <= HEALTH_STEP_MAX)) || step=$HEALTH_STEP_MAX
+        elapsed=$((elapsed + step))
+        if [[ -e "$STATE/safe-mode" ]]; then
+            log "le service est passé en mode sans échec"
+            return 1
+        fi
+        pid="$(daemon_pid)"
+        [[ "$pid" == "$candidate" ]] || candidate=""
+        answered=0
+        if [[ -n "$pid" && "$pid" != "$previous" ]] && service_answers; then
+            answered=1
+            missed=0
+        elif ((++missed >= 3)); then
+            candidate=""
+        fi
+        if ((answered == 1)) && [[ -z "$candidate" ]]; then
+            candidate="$pid"
+            since=$elapsed
+        elif ((answered == 1 && elapsed - since >= HEALTH_STABLE)) && [[ ! -e "$STATE/safe-mode" ]]; then
+            log "le service répond (pid $pid)"
+            return 0
+        fi
+        # A service that began to answer just before the limit still gets its stability check.
+        if ((elapsed >= HEALTH_TIMEOUT)) && [[ -z "$candidate" ]]; then
+            return 1
+        fi
+        ((elapsed < HEALTH_TIMEOUT + HEALTH_STABLE + 20)) || return 1
+        /bin/sleep 1
+    done
+}
+
+# Load and start the daemon from the installed plist, or restart it if launchd still has it.
+start_daemon() {
+    local attempt bootstrapped=0
+    # Left by the version that ran before: the one starting now is judged on its own.
+    run /bin/rm -f "$STATE/safe-mode" "$STATE/crash-streak"
+    run /bin/launchctl enable "system/$DAEMON_LABEL"
+    for attempt in 1 2 3; do
+        if /bin/launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1; then
+            break # still loaded (self-update, or preinstall could not unload it): kickstart -k below
+        fi
+        if /bin/launchctl bootstrap system "$DAEMON_PLIST" 2>/dev/null; then
+            bootstrapped=1
+            break
+        fi
+        log "bootstrap du daemon : tentative $attempt échouée, nouvel essai"
+        /bin/sleep 1
+    done
+    if ((bootstrapped == 1)); then
+        log "daemon chargé ($DAEMON_PLIST)"
+        run /bin/launchctl kickstart "system/$DAEMON_LABEL"
+    else
+        log "daemon déjà chargé : redémarrage sur le binaire installé"
+        run /bin/launchctl kickstart -k "system/$DAEMON_LABEL"
+    fi
+}
+
+installed_version() {
+    local v=""
+    v="$(/usr/bin/sed -n 's/^ *"version": "\([0-9A-Za-z.+-]\{1,64\}\)",*$/\1/p' "$ROOT/manifest.json" 2>/dev/null)" || true
+    [[ "$v" =~ ^[0-9A-Za-z.+-]+$ ]] || v="inconnue"
+    printf '%s' "$v"
+}
+
+# Put one item of the kept version back in the directory $2. The new one is moved aside first and both moves
+# are renames towards a directory root controls: nothing is written through a link planted meanwhile in
+# /Applications (writable by administrators). Without a kept item, the new one is only removed: it did not
+# exist before the update.
+restore_item() {
+    local name="$1" parent="$2" work="$ROLLBACK_DIR.work"
+    if [[ -e "$ROLLBACK_DIR/$name" ]]; then
+        # Copied, not moved: the kept version stays complete until the restored service answers.
+        /usr/bin/ditto "$ROLLBACK_DIR/$name" "$work/old/$name" || return 1
+    fi
+    if [[ "$name" == Parabellum.app && ! -e "$ROLLBACK_DIR/$name" ]]; then
+        log "pas de copie sûre de l'app : celle du paquet est laissée en place"
+        return 0
+    fi
+    if [[ -e "$parent/$name" || -L "$parent/$name" ]]; then
+        /bin/mv -f "$parent/$name" "$work/new/" || return 1
+    fi
+    [[ -e "$work/old/$name" ]] || return 0
+    if ! /bin/mv -f "$work/old/$name" "$parent/"; then
+        /bin/mv -f "$work/new/$name" "$parent/" 2>/dev/null || true
+        return 1
+    fi
+}
+
+# Two lines (version, unix time), written aside then renamed.
+# shellcheck disable=SC2317 # called through run
+write_note() {
+    printf '%s\n%s\n' "$2" "$(/bin/date +%s)" >"$1.tmp" && /bin/chmod 0600 "$1.tmp" && /bin/mv -f "$1.tmp" "$1"
+}
+
+# Delete the kept version. Renamed first: cut short, it never leaves half a copy that looks usable.
+drop_copy() {
+    run /bin/rm -rf "$ROLLBACK_DIR.partial" "$ROLLBACK_DIR.work"
+    [[ -d "$ROLLBACK_DIR" ]] || return 0
+    run /bin/mv "$ROLLBACK_DIR" "$ROLLBACK_DIR.partial"
+    run /bin/rm -rf "$ROLLBACK_DIR.partial"
+}
+
+# Restore the version kept by preinstall and restart it. Returns 1 if it does not answer either.
+roll_back() {
+    local failed work="$ROLLBACK_DIR.work" rc=0
+    failed="$(installed_version)"
+    log "la version $failed ne fonctionne pas : retour à la version précédente"
+    /bin/launchctl bootout "system/$DAEMON_LABEL" 2>/dev/null || true
+    stop_orphan_daemons ""
+    run /bin/rm -rf "$work"
+    run /bin/mkdir -p -m 0700 "$work" "$work/old" "$work/new"
+    # From here on the installed files may be a mix (an item not restored, a power cut): the next preinstall
+    # must not replace the good copy with them, even if the service answers. Goes away with the copy.
+    run /usr/bin/touch "$ROLLBACK_DIR/keep"
+    local item
+    for item in "bin|$ROOT" "signatures|$ROOT" "manifest.json|$ROOT" "Parabellum.app|${APP%/*}" \
+        "${DAEMON_PLIST##*/}|${DAEMON_PLIST%/*}" "${AGENT_PLIST##*/}|${AGENT_PLIST%/*}"; do
+        if ! restore_item "${item%%|*}" "${item#*|}"; then
+            log "ERREUR : ${item%%|*} non restauré"
+            rc=1
+        fi
+    done
+    run /bin/rm -rf "$work"
+    # Before the restart: the restored daemon reads the note when it starts, and must not find a marker that
+    # says the update went through.
+    run write_note "$ROLLED_BACK_NOTE" "$failed"
+    run write_note "$FAILED_VERSION_FILE" "$failed"
+    run /bin/rm -f "$SELF_UPDATE_MARKER"
+    start_daemon
+    if ! wait_healthy ""; then
+        log "ERREUR : la version précédente ne répond pas non plus (copie gardée dans $ROLLBACK_DIR)"
+        return 1
+    fi
+    if ((rc != 0)); then
+        log "ERREUR : retour incomplet (copie gardée dans $ROLLBACK_DIR)"
+        return 0
+    fi
+    drop_copy
+    log "version précédente rétablie, le service répond"
+}
+
+exit_code=0
+service_up=0
+if ((payload_ok == 1)); then
+    if [[ -f "$SELF_UPDATE_MARKER" || -L "$SELF_UPDATE_MARKER" ]]; then
+        # Left in place: the new daemon reads it when it starts, to report the end of the update.
+        log "mise à jour lancée par le daemon"
+    fi
+    run /bin/rm -f "$ROLLED_BACK_NOTE" # about an earlier attempt
+    old_pid="$(daemon_pid)"
+    # Orphans (not launchd's instance) hold the instance lock: the new daemon would exit and retry forever.
+    stop_orphan_daemons "$old_pid"
+    start_daemon
+    if wait_healthy "$old_pid"; then
+        service_up=1
+        drop_copy
+        run /bin/rm -f "$SELF_UPDATE_MARKER" "$FAILED_VERSION_FILE"
+    else
+        log "ATTENTION : le service ne répond pas, voir $LOG_DIR et : sudo launchctl print system/$DAEMON_LABEL"
+    fi
+fi
+if ((service_up == 0)); then
+    exit_code=1
+    if [[ -d "$ROLLBACK_DIR" ]]; then
+        if roll_back; then
+            service_up=1
+        fi
+    else
+        log "aucune version précédente à rétablir"
+        run /bin/rm -f "$SELF_UPDATE_MARKER"
+    fi
+fi
+if ((service_up == 0)); then
     # Fail-open: without the daemon (and its dnscrypt-proxy), DNS on 127.0.0.1 would cut Internet off.
     if ! /usr/bin/pgrep -x dnscrypt-proxy >/dev/null 2>&1 && [[ -f "$BIN/restore-dns.sh" ]]; then
         run /bin/bash "$BIN/restore-dns.sh" --saved "$ROOT/dns/saved-dns.json"
@@ -205,12 +382,12 @@ case "$console_user" in
 esac
 if [[ -z "$console_user" ]]; then
     log "aucune session graphique ouverte : l'app démarrera à la prochaine connexion"
-    exit 0
+    exit "$exit_code"
 fi
 console_uid="$(/usr/bin/id -u "$console_user" 2>/dev/null || true)"
 if [[ -z "$console_uid" ]]; then
     log "uid introuvable pour $console_user : l'app démarrera à la prochaine connexion"
-    exit 0
+    exit "$exit_code"
 fi
 
 # Finder menu (Finder › clic droit › Parabellum): register the new bundle and its extension for this
@@ -237,4 +414,4 @@ else
     run /bin/launchctl asuser "$console_uid" /usr/bin/sudo -u "$console_user" /usr/bin/open -a "$APP"
 fi
 
-exit 0
+exit "$exit_code"

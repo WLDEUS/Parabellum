@@ -111,7 +111,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
+- [x] **T9 · Garde : ne pas exempter les enfants de la CLI (GRD-1)**
   - Goal: Seuls le daemon et l'app sont exemptés de la garde d'accès aux identifiants ; un processus lancé par la CLI (`parabellum vault encrypt-folder ~/Library/Keychains`) garde `exec_indicator` et déclenche `CredentialAccess`.
   - Files: `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/intel.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib guard::tests::cli_children_are_not_exempt -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -139,7 +139,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T13 · Archives et copies root (AN-6, AN-8)**
+- [x] **T13 · Archives et copies root (AN-6, AN-8)**
   - Goal: Un membre « bombe » ou au CRC faux est sauté sans interrompre l'analyse du reste, et une archive interrompue donne Suspicious ; les copies cédées à `nobody` sont créées en `O_EXCL|O_NOFOLLOW` dans un dossier root 0700, `fchown` sur le descripteur, puis cédées.
   - Files: `crates/pb-engine/src/containers.rs`, `crates/pb-engine/src/proc.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-engine --lib containers::tests::bad_member_does_not_hide_the_rest -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -160,7 +160,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T16 · Sauvegardes iPhone : un FIFO ne fige pas le daemon (SYS-1)**
+- [x] **T16 · Sauvegardes iPhone : un FIFO ne fige pas le daemon (SYS-1)**
   - Goal: `Manifest.plist` est ouvert en `O_NONBLOCK` puis vérifié par `fstat` (fichier régulier) comme `open_user_output`, et les analyses de sauvegardes sont plafonnées par un sémaphore.
   - Files: `crates/pb-daemon/src/iphone.rs`, `crates/pb-daemon/src/spyware.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib iphone::tests::fifo_manifest_does_not_block -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
