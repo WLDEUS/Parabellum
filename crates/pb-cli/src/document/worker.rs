@@ -1,13 +1,16 @@
 //! Hostile side: reads the document on stdin and writes pixels on stdout. Assume that the document
 //! controls everything this process does after [`isolation::enter`].
 
-use super::{isolation, WorkerError, MAGIC, TAG_ERROR, TAG_ISOLATED, WALL_TIME};
+use super::supervisor::memory;
+use super::{isolation, WorkerError, MAGIC, MAX_MEMORY, TAG_ERROR, TAG_ISOLATED, WALL_TIME};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::os::fd::FromRawFd;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+/// Above the supervisor's limit, which reports it better; this one holds when the supervisor is suspended.
+const OWN_MEMORY: u64 = MAX_MEMORY + MAX_MEMORY / 4;
 /// Interval between two looks at the parent.
 const WATCH_POLL: Duration = Duration::from_millis(200);
 
@@ -31,8 +34,8 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// Ends this process soon after `supervisor` dies, or after `limit`: normally the supervisor kills the
-/// worker, but nothing else would if it is killed itself. Returns once the thread runs.
+/// Ends this process soon after `supervisor` dies, after `limit` or above [`OWN_MEMORY`]: normally the supervisor kills the
+/// worker, but nothing else would if it is killed or suspended itself. Returns once the thread runs.
 pub fn watch_supervisor(supervisor: libc::pid_t, limit: Duration) -> io::Result<()> {
     // Already dead: adopted by launchd.
     if supervisor <= 1 {
@@ -46,7 +49,10 @@ pub fn watch_supervisor(supervisor: libc::pid_t, limit: Duration) -> io::Result<
             let _ = tx.send(());
             // SAFETY: getppid and _exit have no preconditions; nothing needs cleaning up.
             unsafe {
-                while libc::getppid() == supervisor && start.elapsed() < limit {
+                while libc::getppid() == supervisor
+                    && start.elapsed() < limit
+                    && memory(std::process::id()).is_none_or(|m| m <= OWN_MEMORY)
+                {
                     std::thread::sleep(WATCH_POLL);
                 }
                 libc::_exit(1);

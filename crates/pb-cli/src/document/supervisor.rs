@@ -413,7 +413,7 @@ impl Drop for Worker {
 
 /// Memory used by process `pid`, in bytes.
 #[cfg(target_os = "macos")]
-fn memory(pid: u32) -> Option<u64> {
+pub(super) fn memory(pid: u32) -> Option<u64> {
     // SAFETY: rusage_info_v2 is a plain C struct of integers and arrays, all-zero is valid.
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
     // SAFETY: RUSAGE_INFO_V2 fills a `rusage_info_v2`; the C API takes it as `rusage_info_t *`.
@@ -429,7 +429,7 @@ fn memory(pid: u32) -> Option<u64> {
 
 /// Memory used by process `pid`, in bytes.
 #[cfg(not(target_os = "macos"))]
-fn memory(pid: u32) -> Option<u64> {
+pub(super) fn memory(pid: u32) -> Option<u64> {
     let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
     // SAFETY: sysconf has no preconditions.

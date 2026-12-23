@@ -66,8 +66,8 @@ sont refusés ; les tests lancés sous Linux ne prouvent rien sur le bac à sabl
 - Si la commande est interrompue (Ctrl-C, fermeture du terminal), elle arrête le convertisseur et supprime la
   copie inachevée. Si elle est tuée de force (`kill -9`), elle ne peut rien supprimer : une copie inachevée,
   faite seulement d'images, peut rester et doit être supprimée à la main. Le convertisseur, lui, s'arrête seul
-  en moins d'une seconde ; seul un convertisseur déjà piraté pourrait continuer, toujours dans son bac à sable
-  et au plus 150 s de processeur.
+  en moins d'une seconde. Seul un convertisseur déjà piraté pourrait continuer : toujours dans son bac à sable,
+  mais sans limite garantie de durée ni de mémoire.
 
 ## Word
 
