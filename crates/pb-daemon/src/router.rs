@@ -79,6 +79,14 @@ fn vpn_status_json(peer: &Peer, s: VpnStatus) -> Result<Value, IpcError> {
     }
 }
 
+fn leak_test_json(peer: &Peer, t: LeakTestResult) -> Result<Value, IpcError> {
+    if peer.sees_sensitive() {
+        json(&t)
+    } else {
+        json(&hide_leak_test(t))
+    }
+}
+
 fn json<T: Serialize>(v: &T) -> Result<Value, IpcError> {
     serde_json::to_value(v).map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))
 }
@@ -536,8 +544,9 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 .map_err(crate::vpn::err)?;
             Ok(Value::Null)
         }
-        Request::VpnLeakTest => json(
-            &crate::vpn::service(ctx)?
+        Request::VpnLeakTest => leak_test_json(
+            peer,
+            crate::vpn::service(ctx)?
                 .leak_test()
                 .await
                 .map_err(crate::vpn::err)?,
@@ -1457,6 +1466,41 @@ mod tests {
                 assert!(out.to_string().contains("/Users/secret/q.bin"), "{out}");
             }
         }
+    }
+
+    #[test]
+    fn leak_test_hides_addresses_from_untrusted_peers() {
+        let result = LeakTestResult {
+            ts: 1,
+            ok: true,
+            vpn_connected: true,
+            public_ipv4: Some("198.51.100.4".into()),
+            public_ipv6: None,
+            home_ipv4: Some("198.51.100.5".into()),
+            dns_servers: vec![],
+            checks: vec![LeakCheck {
+                id: "ipv4".into(),
+                ok: true,
+                detail: "Adresse publique 198.51.100.4".into(),
+            }],
+        };
+        let shown = |can_mutate, cli, admin| {
+            let peer = Peer {
+                uid: 501,
+                pid: None,
+                exe: None,
+                can_mutate,
+                admin,
+                cli,
+            };
+            leak_test_json(&peer, result.clone()).unwrap().to_string()
+        };
+        // Another local process, and the CLI without sudo.
+        assert!(!shown(false, false, false).contains("198.51.100"));
+        assert!(!shown(true, true, false).contains("198.51.100"));
+        // The app, and root / an approved request.
+        assert!(shown(true, false, false).contains("198.51.100.5"));
+        assert!(shown(true, true, true).contains("198.51.100.5"));
     }
 
     /// The database refused the final write of a job: its row says `running`, nothing runs any more.

@@ -470,17 +470,21 @@ fn assert_unprivileged(config: &Path) {
     if !is_root() {
         return;
     }
-    let ps = sshd_processes(config);
-    assert!(!ps.is_empty());
-    for l in ps {
-        let pid = l.split_whitespace().next().unwrap();
-        let out = Command::new("/bin/ps")
-            .args(["-p", pid, "-o", "uid=,ruid=,gid=,rgid="])
-            .output()
-            .unwrap();
-        let ids = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(ids.split_whitespace().all(|i| i != "0"), "{l}: {ids}");
-    }
+    // The oldest one: the others serve connections and may end meanwhile.
+    let pid = sshd_processes(config)
+        .iter()
+        .map(|l| l.split_whitespace().next().unwrap().parse::<u32>().unwrap())
+        .min()
+        .unwrap();
+    let out = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "uid=,ruid=,gid=,rgid="])
+        .output()
+        .unwrap();
+    let ids: Vec<u32> = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .map(|i| i.parse().unwrap())
+        .collect();
+    assert!(ids.len() == 4 && !ids.contains(&0), "{ids:?} {out:?}");
 }
 
 /// As root, `sshd` must have dropped its uid, its gid and every privileged group.

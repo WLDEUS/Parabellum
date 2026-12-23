@@ -700,15 +700,45 @@ pub fn hide_vpn_status(s: VpnStatus) -> VpnStatus {
         s.message = Some(HIDDEN.into());
     }
     // Always: the result outlives the exit it was measured through.
-    if let Some(t) = s.last_leak_test.as_mut() {
-        t.public_ipv4 = None;
-        t.public_ipv6 = None;
-        t.home_ipv4 = None;
-        for c in t.checks.iter_mut().filter(|c| c.id.starts_with("ipv")) {
-            c.detail = HIDDEN.into();
-        }
-    }
+    s.last_leak_test = s.last_leak_test.map(hide_leak_test);
     s
+}
+
+/// Leak test as shown to an untrusted peer: no public address, neither that of the exit nor that of
+/// the user's own network.
+pub fn hide_leak_test(t: LeakTestResult) -> LeakTestResult {
+    let LeakTestResult {
+        ts,
+        ok,
+        vpn_connected,
+        public_ipv4: _,
+        public_ipv6: _,
+        home_ipv4: _,
+        dns_servers,
+        checks,
+    } = t;
+    let checks = checks
+        .into_iter()
+        .map(|c| {
+            let LeakCheck { id, ok, detail } = c;
+            let detail = if id.starts_with("ipv") {
+                HIDDEN.into()
+            } else {
+                detail
+            };
+            LeakCheck { id, ok, detail }
+        })
+        .collect();
+    LeakTestResult {
+        ts,
+        ok,
+        vpn_connected,
+        public_ipv4: None,
+        public_ipv6: None,
+        home_ipv4: None,
+        dns_servers,
+        checks,
+    }
 }
 
 /// Quarantine entry as listed to an untrusted peer: no original path, hash or detection details.
