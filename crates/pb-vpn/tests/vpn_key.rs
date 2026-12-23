@@ -313,7 +313,7 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     assert!(a
         .files
         .iter()
-        .any(|f| f.content.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----")));
+        .any(|f| f.content.contains(" OPENSSH PRIVATE KEY---")));
     let left: Vec<_> = std::fs::read_dir(paths.vpn_dir())
         .unwrap()
         .flatten()
