@@ -216,7 +216,7 @@ n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T62 · Bouton panique dans l'app**
+- [x] **T62 · Bouton panique dans l'app**
   - Goal: Tenir ⌃⌥⌘P une seconde, ou le bouton du panneau de menus, lance en parallèle les trois verrouillages ; au retour l'app dit ce qui a réussi et propose de rétablir le réseau.
   - Files: `app/Sources/ParabellumKit/Panic.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/ParabellumKit/Vault.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/AppDelegate.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/GlobalHotKey.swift`, `app/Sources/Parabellum/ScreenLock.swift`, `app/Sources/Parabellum/Stores/PanicStore.swift`, `app/Sources/Parabellum/Views/PanicViews.swift`, `app/Sources/Parabellum/Views/MenuBarContentView.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/PanicTests.swift`, `app/Tests/ParabellumKitTests/Fixtures/requests.jsonl`, `app/Tests/ParabellumKitTests/Fixtures/requires_admin.jsonl`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
   - Done test: `cd app && swift test --filter PanicTests` (macOS, en CI)
