@@ -11,6 +11,7 @@
 //! no email ──> NeedsForm (web form, opt_out_url)
 //! ```
 
+use crate::agent::classify::{Need, RefusalGround};
 use pb_core::model::{BrokerInfo, RemovalRequest, RemovalStatus, RemovalSummary};
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +41,17 @@ pub struct StoredRequest {
     /// Where `opt_out_url` came from when the mail agent set it (see [`crate::forms::source_of`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form_source: Option<crate::forms::FormSource>,
+    /// What the last answer asks for, why it refuses, and the organisation's case number (kept from an
+    /// earlier answer when the last one gives none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_needs: Vec<Need>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_ground: Option<RefusalGround>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_ticket: Option<String>,
+    /// A reply was handed out to you: the organisation may quote it.
+    #[serde(default)]
+    pub reply_drafted: bool,
 }
 
 /// `requests.json`.
@@ -141,6 +153,10 @@ fn new_request(b: &BrokerInfo, now: i64) -> StoredRequest {
         next_attempt_at: None,
         escalated_at: None,
         form_source: None,
+        reply_needs: Vec::new(),
+        reply_ground: None,
+        reply_ticket: None,
+        reply_drafted: false,
     }
 }
 
@@ -168,6 +184,32 @@ pub fn mark_sent(r: &mut StoredRequest, now: i64, reminder_after_days: u32) {
     r.req.status = RemovalStatus::Sent;
     r.req.sent_at = Some(now);
     r.req.due_at = Some(now + i64::from(reminder_after_days) * DAY);
+    r.req.reminded_at = None;
+    r.req.closed_at = None;
+    r.req.last_error = None;
+    r.attempts = 0;
+    r.next_attempt_at = None;
+    r.escalated_at = None;
+}
+
+/// Days left to the organisation after your reply to its answer.
+const ANSWER_AGAIN_DAYS: i64 = 14;
+
+/// Marking this request sent means you replied to the organisation's answer, not that you wrote first.
+fn answered_back(r: &StoredRequest) -> bool {
+    matches!(
+        r.req.status,
+        RemovalStatus::NeedsYou | RemovalStatus::Refused
+    ) && r.req.sent_at.is_some()
+        && r.req.last_reply_at.is_some()
+}
+
+/// You replied: the request waits again. `sent_at` stays the date of the first letter, which the legal
+/// deadline, the next letters and a complaint refer to.
+fn mark_answered(r: &mut StoredRequest, now: i64) {
+    let again = now + ANSWER_AGAIN_DAYS * DAY;
+    r.req.status = RemovalStatus::Sent;
+    r.req.due_at = Some(r.req.due_at.map_or(again, |d| d.max(again)));
     r.req.reminded_at = None;
     r.req.closed_at = None;
     r.req.last_error = None;
@@ -256,6 +298,7 @@ pub fn apply_user_update(
         r.req.note = if n.trim().is_empty() { None } else { Some(n) };
     }
     match status {
+        RemovalStatus::Sent if answered_back(r) => mark_answered(r, now),
         RemovalStatus::Sent => mark_sent(r, now, reminder_after_days),
         RemovalStatus::Reminded => {
             if r.req.sent_at.is_none() {
@@ -409,6 +452,30 @@ mod tests {
         apply_user_update(&mut r, RemovalStatus::Queued, None, 6 * DAY, 30);
         assert_eq!(r.req.sent_at, None);
         assert_eq!(r.req.note.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn replying_keeps_the_date_of_the_request() {
+        for status in [RemovalStatus::NeedsYou, RemovalStatus::Refused] {
+            for (now, due) in [(5 * DAY, 30 * DAY), (28 * DAY, 42 * DAY)] {
+                let mut r = plan(&[], &[sample("a", "eu", Some("dpo@a.fr"))], None, 0).remove(0);
+                mark_sent(&mut r, 0, 30);
+                r.req.status = status;
+                r.req.closed_at = Some(now);
+                r.req.last_reply_at = Some(now);
+                apply_user_update(&mut r, RemovalStatus::Sent, None, now, 30);
+                assert_eq!((r.req.sent_at, r.req.due_at), (Some(0), Some(due)));
+                assert_eq!((r.req.status, r.req.closed_at), (RemovalStatus::Sent, None));
+                assert!(!is_overdue(&r, now));
+            }
+        }
+        // No answer to reply to: a first letter.
+        let mut r = plan(&[], &[sample("a", "eu", Some("dpo@a.fr"))], None, 0).remove(0);
+        apply_user_update(&mut r, RemovalStatus::Sent, None, 7 * DAY, 30);
+        assert_eq!(
+            (r.req.sent_at, r.req.due_at),
+            (Some(7 * DAY), Some(37 * DAY))
+        );
     }
 
     #[test]

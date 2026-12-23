@@ -1,7 +1,7 @@
 //! Minimal client of a local Ollama server (`/api/version`, `/api/tags`, `/api/pull`, `/api/chat`).
 //! The server is started by the daemon on a random loopback port only for the duration of a run.
 
-use super::classify::{self, Classification, Classifier, ClassifyInput};
+use super::classify::{self, Claim, Classification, Classifier, ClassifyInput};
 use crate::http::CappedJson;
 use async_trait::async_trait;
 use std::time::Duration;
@@ -91,6 +91,20 @@ impl Ollama {
         }))
     }
 
+    /// Delete another model from this server's own folder; nothing happens when it is absent.
+    pub async fn remove(&self, model: &str) {
+        let r = self
+            .http
+            .delete(format!("{}/api/delete", self.base))
+            .json(&serde_json::json!({ "model": model }))
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await;
+        if r.is_ok_and(|r| r.status().is_success()) {
+            tracing::info!(model, "unused local model removed");
+        }
+    }
+
     /// Download the model (Ollama checks every layer's SHA-256 against the registry manifest).
     pub async fn pull(&self) -> Result<(), String> {
         let r = self
@@ -139,11 +153,20 @@ impl Ollama {
                 { "role": "user", "content": user }
             ]
         });
+        self.post_chat(&body, Duration::from_secs(180)).await
+    }
+
+    /// `/api/chat`: the text of the answer. A reasoning comes in a separate `thinking` field, ignored.
+    async fn post_chat(
+        &self,
+        body: &serde_json::Value,
+        timeout: Duration,
+    ) -> Result<String, String> {
         let v: serde_json::Value = self
             .http
             .post(format!("{}/api/chat", self.base))
-            .json(&body)
-            .timeout(Duration::from_secs(180))
+            .json(body)
+            .timeout(timeout)
             .send()
             .await
             .map_err(|e| format!("modèle injoignable : {e}"))?
@@ -158,6 +181,54 @@ impl Ollama {
             .map(str::to_string)
             .ok_or_else(|| "réponse du modèle vide".to_string())
     }
+
+    /// One JSON answer constrained by the schema `format`.
+    async fn chat(
+        &self,
+        system: &str,
+        user: &str,
+        format: &serde_json::Value,
+        num_predict: u32,
+        think: bool,
+    ) -> Result<String, String> {
+        let body = serde_json::json!({
+            "model": self.model,
+            "stream": false,
+            "think": think,
+            "keep_alive": "5m",
+            "format": format,
+            "options": { "temperature": 0, "num_ctx": 8192, "num_predict": num_predict },
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user }
+            ]
+        });
+        let timeout = Duration::from_secs(if think { 300 } else { 180 });
+        self.post_chat(&body, timeout).await
+    }
+
+    /// [`Self::chat`] read by `parse`. An unreadable answer is asked again once with `think: true`: with
+    /// `think: false` some Ollama versions silently ignore `format`, and thinking-only models ignore
+    /// `think: false` and spend the short budget on their reasoning.
+    async fn ask<T: Send>(
+        &self,
+        system: &str,
+        user: &str,
+        format: serde_json::Value,
+        num_predict: u32,
+        parse: impl Fn(&str) -> Result<T, String> + Send + Sync,
+    ) -> Result<T, String> {
+        let first = self.chat(system, user, &format, num_predict, false).await?;
+        let error = match parse(&first) {
+            Ok(v) => return Ok(v),
+            Err(e) => e,
+        };
+        match self.chat(system, user, &format, 3000, true).await {
+            Ok(second) => parse(&second),
+            // Typically a 4xx: this model cannot think. The first error is the useful one.
+            Err(_) => Err(error),
+        }
+    }
 }
 
 fn nonce() -> String {
@@ -171,37 +242,20 @@ impl Classifier for Ollama {
     }
 
     async fn classify(&self, input: &ClassifyInput<'_>) -> Result<Classification, String> {
-        let n = nonce();
-        let body = serde_json::json!({
-            "model": self.model,
-            "stream": false,
-            "think": false,
-            "keep_alive": "5m",
-            "format": classify::output_schema(),
-            "options": { "temperature": 0, "num_ctx": 8192, "num_predict": 300 },
-            "messages": [
-                { "role": "system", "content": classify::SYSTEM_PROMPT },
-                { "role": "user", "content": classify::user_prompt(input, &n) }
-            ]
-        });
-        let v: serde_json::Value = self
-            .http
-            .post(format!("{}/api/chat", self.base))
-            .json(&body)
-            .timeout(Duration::from_secs(180))
-            .send()
-            .await
-            .map_err(|e| format!("modèle injoignable : {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("modèle : {e}"))?
-            .json_capped()
-            .await
-            .map_err(|e| format!("réponse du modèle illisible : {e}"))?;
-        let content = v
-            .get("message")
-            .and_then(|m| m.get("content"))
-            .and_then(|c| c.as_str())
-            .ok_or("réponse du modèle vide")?;
-        classify::parse_output(content, input)
+        let user = classify::user_prompt(input, &nonce());
+        let format = classify::output_schema();
+        self.ask(classify::SYSTEM_PROMPT, &user, format, 600, |raw| {
+            classify::parse_output(raw, input)
+        })
+        .await
+    }
+
+    async fn confirm(&self, input: &ClassifyInput<'_>, claim: Claim) -> Result<bool, String> {
+        let user = classify::confirm_user_prompt(input, claim, &nonce());
+        let format = classify::confirm_schema(claim);
+        self.ask(classify::CONFIRM_PROMPT, &user, format, 50, |raw| {
+            classify::parse_confirm(raw, claim)
+        })
+        .await
     }
 }
