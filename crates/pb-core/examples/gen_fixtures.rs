@@ -299,6 +299,24 @@ fn travel_status() -> TravelStatus {
     }
 }
 
+// ----- Mac identity traces -----
+fn identity_status() -> IdentityStatus {
+    IdentityStatus {
+        active: true,
+        since: Some(1_793_000_200),
+        computer_name: Some("Mac".into()),
+        local_host_name: Some("Mac-2".into()),
+        host_name: Some("Mac".into()),
+        names_neutral: true,
+        bonjour_quiet: Some(true),
+        restart_needed: true,
+        wifi: WifiAddressState::Private,
+        wired: vec!["USB 10/100/1000 LAN".into()],
+        warnings: vec!["Le nom d'hôte n'a pas pu être changé.".into()],
+        message: Some("Modifié entre-temps, conservé tel quel : nom de l'ordinateur.".into()),
+    }
+}
+
 fn network(current: bool) -> NetworkInfo {
     NetworkInfo {
         id: "gw:00:24:d4:a1:b2:c3".into(),
@@ -570,6 +588,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     w(
         "travel_status_default",
         serde_json::to_value(TravelStatus::default())?,
+    )?;
+    // ----- Mac identity traces -----
+    w("identity_status", serde_json::to_value(identity_status())?)?;
+    w(
+        "identity_status_default",
+        serde_json::to_value(IdentityStatus::default())?,
     )?;
     w("scan_report", serde_json::to_value(report())?)?;
     w("job_running", serde_json::to_value(job(JobState::Running))?)?;
@@ -1600,6 +1624,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             allowed: BTreeMap::new(),
         },
         Request::PrivacyFormsResume,
+        // ----- Mac identity traces -----
+        Request::IdentityStatus,
+        Request::IdentityMask {
+            quiet_bonjour: true,
+        },
+        Request::IdentityRestore,
     ];
     // Which commands need administrator approval (`auth` or root), same order/ids as requests.jsonl.
     let admin: Vec<String> = reqs

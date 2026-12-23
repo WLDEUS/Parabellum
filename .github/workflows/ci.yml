@@ -177,6 +177,27 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
         run: cargo test --locked --release --target aarch64-apple-darwin --workspace --lib 2>&1 | tee ci-logs/cargo-test-macos.log
+      # ----- Mac identity traces -----
+      # Real scutil / defaults, as root: gives the runner a personal name, masks it, puts it back. Runs the
+      # test binary built just above (same flags); nothing is compiled as root.
+      - name: Mac names, mask and restore (real macOS)
+        timeout-minutes: 30
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          cargo test --locked --release --target aarch64-apple-darwin --workspace --lib --no-run \
+            --message-format=json > "$RUNNER_TEMP/test-binaries.json"
+          bin="$(python3 -I -c '
+          import json, sys
+          for line in open(sys.argv[1]):
+              m = json.loads(line) if line.startswith("{") else {}
+              if m.get("executable") and m["target"]["name"] == "pb_daemon" and m["profile"]["test"]:
+                  print(m["executable"])
+          ' "$RUNNER_TEMP/test-binaries.json")"
+          test -x "$bin"
+          sudo env PB_REAL_IDENTITY_TEST=1 "$bin" identity::tests::real_macos_names_roundtrip \
+            --ignored --exact --nocapture 2>&1 | tee ci-logs/identity-macos.log
+          grep -q 'test result: ok. 1 passed' ci-logs/identity-macos.log
       - name: swift build
         working-directory: app
         run: swift build -c release --arch arm64 2>&1 | tee ../ci-logs/swift-build.log

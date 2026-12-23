@@ -1999,6 +1999,61 @@ pub struct TravelStatus {
     pub untrusted_network: bool,
 }
 
+// ----- Mac identity traces -----
+
+/// Hardware (MAC) address the Mac uses on the current Wi-Fi network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WifiAddressState {
+    /// Could not be read: never to be shown as protected.
+    #[default]
+    Unknown,
+    NotConnected,
+    /// Private address of macOS (locally administered).
+    Private,
+    /// Factory address: identifies this Mac.
+    Hardware,
+}
+
+/// What identifies this Mac on the local network (docs/IDENTITY.md). Holds the **current** names only:
+/// never the previous ones, a hardware address or a serial number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct IdentityStatus {
+    /// Previous values are saved, ready to be put back (or their record is unreadable: see `warnings`).
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer_name: Option<String>,
+    /// Bonjour name, without `.local`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_host_name: Option<String>,
+    /// `None` when not set (the usual case) or unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
+    /// Every name was read and is neutral ("Mac", or "Mac-2" when macOS found it taken).
+    #[serde(default)]
+    pub names_neutral: bool,
+    /// Bonjour announcements are switched off in the settings; `None` = unreadable. See `restart_needed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bonjour_quiet: Option<bool>,
+    /// The Bonjour setting changed since the Mac started: not in effect before a restart.
+    #[serde(default)]
+    pub restart_needed: bool,
+    #[serde(default)]
+    pub wifi: WifiAddressState,
+    /// Names of the active wired ports (their factory address is visible), e.g. `USB 10/100/1000 LAN`.
+    #[serde(default)]
+    pub wired: Vec<String>,
+    /// What could not be done or read, French.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    /// Outcome of the last change, French.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 // ---------------------------------------------------------------------------------------------
 // Activity report (week / month / custom range)
 // ---------------------------------------------------------------------------------------------

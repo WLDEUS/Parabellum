@@ -162,13 +162,14 @@ extension AppModel {
         case .settings:
             if due("config") { await loadConfig() }
             if due("vpn-services") { await loadExternalVpnServices() }
-        case .intelligence, .lan, .permissions, .cleaning, .vault:
+        case .intelligence, .lan, .permissions, .cleaning, .vault, .identity:
             if force { freshness.invalidate(prefix: section.rawValue) }
             switch section {
             case .intelligence: await intelligence.load()
             case .lan: await lan.load()
             case .permissions: await permissionsAudit.load()
             case .cleaning: await cleaning.load()
+            case .identity: await identity.load()
             default: await vault.load()
             }
         }
@@ -187,7 +188,7 @@ extension AppModel {
         [.devices, .network, .behavior],
         [.vpn, .privacy, .report],
         [.settings, .scan, .alerts, .components],
-        [.intelligence, .lan, .permissions, .cleaning, .vault],
+        [.intelligence, .lan, .permissions, .cleaning, .vault, .identity],
     ]
 
     /// After (re)connection: what every screen and the menu bar need (in parallel), then the visible

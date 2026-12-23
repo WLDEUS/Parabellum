@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
+Compteurs : action 229, ipc 93, screen 19, sheet 12, tab 18, view 149
 
 ## Écrans (ordre de la barre latérale)
 
@@ -24,6 +24,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `screen:permissions` | `view:PermissionsView` | app/Sources/Parabellum/Views/PermissionsView.swift:6 | 5 | — | — |
 | `screen:cleaning` | `view:CleaningView` | app/Sources/Parabellum/Views/CleaningView.swift:6 | 4 | — | setPersistenceStatus |
 | `screen:privacy` | `view:PrivacyView` | app/Sources/Parabellum/Views/PrivacyView.swift:6 | 7 | — | aliasCreate, breachCheckNow, mailAgentRun, mailAgentRunNow, mailAgentStatus, privacyComplaint, privacyGetProfile, privacySetProfile, privacyStartRemoval, privacySummary, privacyUpdateRequest, report … |
+| `screen:identity` | `view:IdentityView` | app/Sources/Parabellum/Views/IdentityView.swift:7 | 6 | — | identityMask, identityRestore, identityStatus |
 | `screen:vault` | `view:VaultView` | app/Sources/Parabellum/Views/VaultView.swift:7 | 15 | PasswordPromptSheet, ShredConfirmSheet, HoldersSheet, ChangePasswordSheet, DestroyVaultSheet | — |
 | `screen:components` | `view:ComponentsView` | app/Sources/Parabellum/Views/ComponentsView.swift:4 | 2 | — | installComponent, report, scan, setComponentAutoUpdate, updateNow |
 | `screen:report` | `view:ReportView` | app/Sources/Parabellum/Views/ReportView.swift:5 | 10 | — | — |
@@ -65,7 +66,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:DetectionList` | app/Sources/Parabellum/Views/CommonViews.swift:68 | `view:FindingRow` | — |
 | `view:DeviceRow` | app/Sources/Parabellum/Views/DevicesView.swift:79 | `view:DevicesView` | Pill, InfoRow |
 | `view:DevicesView` | app/Sources/Parabellum/Views/DevicesView.swift:4 | `screen:devices` | DeviceRow, RefreshButton |
-| `view:DisconnectedBar` | app/Sources/Parabellum/Views/MainWindowView.swift:126 | `view:MainWindowView` | — |
+| `view:DisconnectedBar` | app/Sources/Parabellum/Views/MainWindowView.swift:127 | `view:MainWindowView` | — |
 | `view:DnsBlockedChart` | app/Sources/Parabellum/Views/ReportCharts.swift:89 | `view:ReportView` | — |
 | `view:DomainTestCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:312 | `view:IntelligenceView` | Card, Pill |
 | `view:EncryptFolderView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:26 | `view:FinderActionsRoot` | — |
@@ -81,8 +82,16 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:GuardStatusCard` | app/Sources/Parabellum/Views/GuardView.swift:39 | `view:GuardView` | Card, InfoRow |
 | `view:GuardView` | app/Sources/Parabellum/Views/GuardView.swift:5 | `screen:behavior` | GuardStatusCard, SuspendedCard, SnapshotsCard, RefreshButton |
 | `view:HoldersSheet` | app/Sources/Parabellum/Views/VaultView.swift:840 | `view:VaultView` | — |
+| `view:IdentityBullet` | app/Sources/Parabellum/Views/IdentityView.swift:325 | `view:IdentityLimitsCard` | — |
 | `view:IdentityCard` | app/Sources/Parabellum/Views/PrivacyView.swift:272 | `view:RemovalTab` | Card, InfoRow, IdentityEditor |
 | `view:IdentityEditor` | app/Sources/Parabellum/Views/PrivacyView.swift:339 | `view:IdentityCard` | StringListEditor |
+| `view:IdentityLimitsCard` | app/Sources/Parabellum/Views/IdentityView.swift:293 | `view:IdentityView` | Card, IdentityBullet |
+| `view:IdentityNameCard` | app/Sources/Parabellum/Views/IdentityView.swift:58 | `view:IdentityView` | Card, Pill, IdentityText, IdentityNote |
+| `view:IdentityNetworkCard` | app/Sources/Parabellum/Views/IdentityView.swift:195 | `view:IdentityView` | Card, IdentityText, IdentityNote, Pill |
+| `view:IdentityNote` | app/Sources/Parabellum/Views/IdentityView.swift:341 | `view:IdentityNameCard` | — |
+| `view:IdentityText` | app/Sources/Parabellum/Views/IdentityView.swift:312 | `view:IdentityNameCard` | — |
+| `view:IdentityView` | app/Sources/Parabellum/Views/IdentityView.swift:7 | `screen:identity` | IdentityNote, IdentityNameCard, IdentityNetworkCard, IdentityWebCard, IdentityLimitsCard, RefreshButton |
+| `view:IdentityWebCard` | app/Sources/Parabellum/Views/IdentityView.swift:262 | `view:IdentityView` | Card, IdentityText, IdentityBullet, IdentityNote |
 | `view:InfoRow` | app/Sources/Parabellum/Views/CommonViews.swift:43 | `view:AlertDetailView` | — |
 | `view:IntelHero` | app/Sources/Parabellum/Views/IntelligenceView.swift:72 | `view:IntelligenceView` | StatusRing, Pill |
 | `view:IntelStats` | app/Sources/Parabellum/Views/IntelligenceView.swift:146 | `view:IntelligenceView` | StatTile |
@@ -97,7 +106,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:LanguageSettingsSection` | app/Sources/Parabellum/Views/LanguageSettingsSection.swift:6 | `view:SettingsView` | — |
 | `view:LeakTestCard` | app/Sources/Parabellum/Views/VpnView.swift:276 | `view:VpnView` | Card, InfoRow |
 | `view:MailAgentCard` | app/Sources/Parabellum/Views/PrivacyView.swift:597 | `view:RemovalTab` | Card, Pill |
-| `view:MainWindowView` | app/Sources/Parabellum/Views/MainWindowView.swift:6 | `view:ParabellumApp` | BrandWordmark, SidebarRow, BannerView, OnboardingView, DisconnectedBar, UnreachableView, DashboardView, ScanView, AlertsView, QuarantineView, PersistenceView, DevicesView, NetworkView, VpnView, GuardView, PrivacyView, ComponentsView, ReportView, SettingsView, IntelligenceView, LanView, PermissionsView, CleaningView, VaultView |
+| `view:MainWindowView` | app/Sources/Parabellum/Views/MainWindowView.swift:6 | `view:ParabellumApp` | BrandWordmark, SidebarRow, BannerView, OnboardingView, DisconnectedBar, UnreachableView, DashboardView, ScanView, AlertsView, QuarantineView, PersistenceView, DevicesView, NetworkView, VpnView, GuardView, PrivacyView, ComponentsView, ReportView, SettingsView, IntelligenceView, LanView, PermissionsView, CleaningView, VaultView, IdentityView |
 | `view:MenuActionButton` | app/Sources/Parabellum/Views/MenuBarContentView.swift:293 | `view:MenuBarContentView` | — |
 | `view:MenuBanner` | app/Sources/Parabellum/Views/MenuBarContentView.swift:327 | `view:MenuBarContentView` | — |
 | `view:MenuBarContentView` | app/Sources/Parabellum/Views/MenuBarContentView.swift:6 | `view:ParabellumApp` | MenuBanner, UnreachableView, TravelMenuCard, StatusRing, BrandMark, MenuActionButton, VaultMenuRow |
@@ -147,7 +156,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:ShredCard` | app/Sources/Parabellum/Views/VaultView.swift:434 | `view:VaultView` | Card, VaultDropZone, ShredReportRow |
 | `view:ShredConfirmSheet` | app/Sources/Parabellum/Views/VaultView.swift:520 | `view:VaultView` | ShredReportRow |
 | `view:ShredReportRow` | app/Sources/Parabellum/Views/VaultView.swift:476 | `view:ShredCard` | — |
-| `view:SidebarRow` | app/Sources/Parabellum/Views/MainWindowView.swift:240 | `view:MainWindowView` | — |
+| `view:SidebarRow` | app/Sources/Parabellum/Views/MainWindowView.swift:241 | `view:MainWindowView` | — |
 | `view:SnapshotRow` | app/Sources/Parabellum/Views/GuardView.swift:221 | `view:SnapshotsCard` | Pill |
 | `view:SnapshotsCard` | app/Sources/Parabellum/Views/GuardView.swift:170 | `view:GuardView` | Card, InfoRow, SnapshotRow |
 | `view:StatTile` | app/Sources/Parabellum/Design.swift:216 | `view:CleaningView` | — |
@@ -161,7 +170,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:TravelMenuCard` | app/Sources/Parabellum/Views/TravelViews.swift:8 | `view:MenuBarContentView` | — |
 | `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:163 | `view:SettingsView` | — |
 | `view:UnlockCoffreView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:131 | `view:FinderActionsRoot` | — |
-| `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:172 | `view:MainWindowView` | StatusRing |
+| `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:173 | `view:MainWindowView` | StatusRing |
 | `view:VaultDashboardTile` | app/Sources/Parabellum/Views/VaultView.swift:1006 | `view:DashboardView` | StatTile |
 | `view:VaultDropZone` | app/Sources/Parabellum/Views/VaultView.swift:319 | `view:AddToVaultCard` | — |
 | `view:VaultHero` | app/Sources/Parabellum/Views/VaultView.swift:134 | `view:VaultView` | StatusRing |
@@ -196,6 +205,9 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `getDns` | Request.swift:52 | — |
 | `getJob` | Request.swift:20 | AppModel.loadJobDetail |
 | `guardStatus` | Request.swift:123 | AppModel.loadGuardStatus |
+| `identityMask` | Request.swift:218 | IdentityStore.mask |
+| `identityRestore` | Request.swift:220 | IdentityStore.restore |
+| `identityStatus` | Request.swift:215 | IdentityStore.refresh |
 | `installComponent` | Request.swift:48 | AppModel.installComponent |
 | `intelAllowDomain` | Request.swift:184 | IntelligenceStore.allow |
 | `intelMarkNormal` | Request.swift:186 | IntelligenceStore.markNormal |
@@ -240,7 +252,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `privacyUpdateRequest` | Request.swift:147 | AppModel.updateRequest |
 | `purgeSnapshots` | Request.swift:94 | VaultStore.purgeLocalSnapshots |
 | `quarantinePath` | Request.swift:28 | AppModel.quarantineFile |
-| `report` | Request.swift:216 | AppModel.refresh, AppModel.openSectionLink |
+| `report` | Request.swift:225 | AppModel.refresh, AppModel.openSectionLink |
 | `reportFalsePositive` | Request.swift:34 | AppModel.reportFalsePositive |
 | `resolveAlert` | Request.swift:24 | AppModel.resolve, AppModel.resolveMany, BulkAlertsView, AlertDetailView |
 | `restore` | Request.swift:30 | AppModel.restore |

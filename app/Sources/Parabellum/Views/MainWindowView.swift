@@ -118,6 +118,7 @@ struct MainWindowView: View {
         case .permissions: PermissionsView(store: model.permissionsAudit)
         case .cleaning: CleaningView(store: model.cleaning)
         case .vault: VaultView(store: model.vault)
+        case .identity: IdentityView(store: model.identity)
         }
     }
 }
@@ -229,7 +230,7 @@ private extension SidebarSection {
         case .behavior: return .pink
         case .intelligence: return .purple
         case .network, .lan: return .teal
-        case .privacy, .vault: return .indigo
+        case .privacy, .vault, .identity: return .indigo
         case .cleaning, .report: return .green
         case .persistence, .devices, .components, .settings: return .gray
         }
