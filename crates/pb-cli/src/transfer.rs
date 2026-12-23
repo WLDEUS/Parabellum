@@ -1333,8 +1333,11 @@ mod tests {
 
         /// Same, but stdin is closed when `event` comes out.
         fn run_until(&self, args: &[&str], stdin: &str, event: &str) -> (i32, Vec<Value>) {
-            let (mut ours, theirs) = UnixStream::pair().unwrap();
-            ours.write_all(stdin.as_bytes()).unwrap();
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            // From a thread: macOS buffers 8 KiB, a longer line waits for the reader. The command may also stop
+            // before reading everything.
+            let (mut writer, text) = (ours.try_clone().unwrap(), stdin.to_owned());
+            thread::spawn(move || writer.write_all(text.as_bytes()));
             let mut app = App {
                 stdin: Some(ours),
                 close_at: format!("{{\"event\":\"{event}\""),
