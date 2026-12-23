@@ -170,6 +170,13 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
           RUST_LOG: info,pb_engine=debug
         run: cargo test --locked --release --target aarch64-apple-darwin -p pb-daemon --test scan_worker_sandbox --test scan_worker 2>&1 | tee ci-logs/scan-worker.log
+      # `parabellum document convert` for real on macOS: PDF rendered by CoreGraphics inside the document
+      # worker's Seatbelt profile, and the profile really refuses files, network and processes.
+      - name: Document worker in its Seatbelt profile
+        timeout-minutes: 15
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: cargo test --locked --release --target aarch64-apple-darwin -p pb-cli --test document_sandbox 2>&1 | tee ci-logs/document-sandbox.log
       # Tests unitaires Rust de tout le workspace sur macOS : le job Linux ne voit pas les chemins,
       # outils et appels système propres à macOS (ex. /bin/true absent).
       - name: cargo test --workspace --lib (macOS)

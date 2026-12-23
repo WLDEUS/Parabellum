@@ -6,12 +6,14 @@
 //! - [`format`]: human-readable tables,
 //! - [`protect`]: `vpn`, `guard` and `privacy` commands,
 //! - [`vault`]: encrypted vault and secure delete (local, as the user),
-//! - [`clean`]: Mac cleaning (local, as the user).
+//! - [`clean`]: Mac cleaning (local, as the user),
+//! - [`document`]: suspicious document to image-only PDF (local, as the user, isolated worker).
 
 pub mod clean;
 pub mod cli;
 pub mod client;
 pub mod commands;
+pub mod document;
 pub mod format;
 pub mod protect;
 pub mod vault;

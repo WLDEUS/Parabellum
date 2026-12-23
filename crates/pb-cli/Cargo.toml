@@ -34,6 +34,8 @@ walkdir = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 zip = { workspace = true }
+# Safe documents: image streams of the output PDF.
+flate2 = { workspace = true }
 
 # Permissions audit: LaunchServices lookup of bundle ids.
 [target.'cfg(target_os = "macos")'.dependencies]
