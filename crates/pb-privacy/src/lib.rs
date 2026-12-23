@@ -399,25 +399,22 @@ enum LetterKind {
     Reminder,
 }
 
-/// Check again the form URLs that did not come from the signed broker list (see
-/// [`agent::classify::check_form_url`]); one that no longer passes is removed. `true` when something
-/// changed.
+/// Check again the stored form URLs that are not the broker's current URL in the signed list (see
+/// [`agent::classify::check_form_url`]); one that no longer passes is replaced by the listed URL, or
+/// removed. `true` when something changed.
 fn check_stored_form_urls(file: &mut RequestsFile, paths: &Paths) -> bool {
     let brokers = brokers::load(&paths.db_current()).unwrap_or_default();
     let mut changed = false;
     for r in &mut file.requests {
-        // Without a source and without any answer read, the URL was copied from the list.
-        let from_list = match r.form_source {
-            Some(s) => s == pb_core::model::FormSource::SignedList,
-            None => r.req.last_reply_at.is_none(),
-        };
         let Some(url) = r.req.opt_out_url.as_deref() else {
             continue;
         };
-        let listed = brokers
+        // Only the current signed list vouches for a URL: a stored source is not proof of origin.
+        let current = brokers
             .iter()
-            .any(|b| b.id == r.req.broker_id && b.opt_out_url.as_deref() == Some(url));
-        if from_list || listed {
+            .find(|b| b.id == r.req.broker_id)
+            .and_then(|b| b.opt_out_url.clone());
+        if current.as_deref() == Some(url) {
             continue;
         }
         let domain = r
@@ -430,10 +427,14 @@ fn check_stored_form_urls(file: &mut RequestsFile, paths: &Paths) -> bool {
         if checked.as_deref() == Some(url) {
             continue;
         }
-        if checked.is_none() {
-            tracing::warn!(request = %r.req.id, broker = %r.req.broker_id, "stored form URL removed: it does not pass the current checks");
-            r.form_source = None;
-        }
+        let checked = match checked {
+            Some(u) => Some(u),
+            None => {
+                tracing::warn!(request = %r.req.id, broker = %r.req.broker_id, "stored form URL replaced: it does not pass the current checks");
+                r.form_source = None;
+                current
+            }
+        };
         r.req.opt_out_url = checked;
         changed = true;
     }
@@ -1798,7 +1799,7 @@ mod stored_url_tests {
         assert_eq!(urls["a"], None);
         assert_eq!(urls["b"], None);
         assert_eq!(urls["c"].as_deref(), Some("https://www.acme.example/f"));
-        assert_eq!(urls["d"].as_deref(), Some("https://forms.other.example/f"));
+        assert_eq!(urls["d"], None);
         let saved = std::fs::read_to_string(path).unwrap();
         assert!(!saved.contains("evil.example"));
     }
