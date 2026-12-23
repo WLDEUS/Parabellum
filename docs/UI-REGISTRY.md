@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
+Compteurs : action 236, ipc 93, screen 18, sheet 12, tab 18, view 145
 
 ## Écrans (ordre de la barre latérale)
 
@@ -27,7 +27,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `screen:vault` | `view:VaultView` | app/Sources/Parabellum/Views/VaultView.swift:7 | 15 | PasswordPromptSheet, ShredConfirmSheet, HoldersSheet, ChangePasswordSheet, DestroyVaultSheet | — |
 | `screen:components` | `view:ComponentsView` | app/Sources/Parabellum/Views/ComponentsView.swift:4 | 2 | — | installComponent, report, scan, setComponentAutoUpdate, updateNow |
 | `screen:report` | `view:ReportView` | app/Sources/Parabellum/Views/ReportView.swift:5 | 10 | — | — |
-| `screen:settings` | `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | 5 | — | getConfig, report, scan, setConfig |
+| `screen:settings` | `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | 6 | — | getConfig, panicRestoreNetwork, report, scan, setConfig |
 
 ## Vues
 
@@ -72,7 +72,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:ExtensionRow` | app/Sources/Parabellum/Views/PermissionsView.swift:328 | `view:PermissionsView` | SeverityBadge, Pill |
 | `view:FileVaultCard` | app/Sources/Parabellum/Views/VaultView.swift:623 | `view:VaultView` | Card |
 | `view:FinderActionsRoot` | app/Sources/Parabellum/Views/FinderActionsViews.swift:6 | `—` | EncryptFolderView, UnlockCoffreView |
-| `view:FinderExtensionStatusView` | app/Sources/Parabellum/Views/SettingsView.swift:871 | `view:SettingsView` | — |
+| `view:FinderExtensionStatusView` | app/Sources/Parabellum/Views/SettingsView.swift:872 | `view:SettingsView` | — |
 | `view:FindingRow` | app/Sources/Parabellum/Views/ScanView.swift:333 | `view:FindingsList` | VerdictBadge, DetectionList |
 | `view:FindingsList` | app/Sources/Parabellum/Views/ScanView.swift:297 | `view:ScanView` | FindingRow |
 | `view:FlaggedDomainsCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:243 | `view:IntelligenceView` | Card, Pill |
@@ -98,9 +98,9 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:LeakTestCard` | app/Sources/Parabellum/Views/VpnView.swift:276 | `view:VpnView` | Card, InfoRow |
 | `view:MailAgentCard` | app/Sources/Parabellum/Views/PrivacyView.swift:597 | `view:RemovalTab` | Card, Pill |
 | `view:MainWindowView` | app/Sources/Parabellum/Views/MainWindowView.swift:6 | `view:ParabellumApp` | BrandWordmark, SidebarRow, BannerView, OnboardingView, DisconnectedBar, UnreachableView, DashboardView, ScanView, AlertsView, QuarantineView, PersistenceView, DevicesView, NetworkView, VpnView, GuardView, PrivacyView, ComponentsView, ReportView, SettingsView, IntelligenceView, LanView, PermissionsView, CleaningView, VaultView |
-| `view:MenuActionButton` | app/Sources/Parabellum/Views/MenuBarContentView.swift:293 | `view:MenuBarContentView` | — |
-| `view:MenuBanner` | app/Sources/Parabellum/Views/MenuBarContentView.swift:327 | `view:MenuBarContentView` | — |
-| `view:MenuBarContentView` | app/Sources/Parabellum/Views/MenuBarContentView.swift:6 | `view:ParabellumApp` | MenuBanner, UnreachableView, TravelMenuCard, StatusRing, BrandMark, MenuActionButton, VaultMenuRow |
+| `view:MenuActionButton` | app/Sources/Parabellum/Views/MenuBarContentView.swift:294 | `view:MenuBarContentView` | — |
+| `view:MenuBanner` | app/Sources/Parabellum/Views/MenuBarContentView.swift:328 | `view:MenuBarContentView` | — |
+| `view:MenuBarContentView` | app/Sources/Parabellum/Views/MenuBarContentView.swift:6 | `view:ParabellumApp` | MenuBanner, UnreachableView, TravelMenuCard, PanicMenuRow, StatusRing, BrandMark, MenuActionButton, VaultMenuRow |
 | `view:MenuBarLabel` | app/Sources/Parabellum/ParabellumApp.swift:48 | `view:ParabellumApp` | — |
 | `view:ModelsCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:380 | `view:IntelligenceView` | Card, Pill |
 | `view:NetworkRow` | app/Sources/Parabellum/Views/VpnView.swift:352 | `view:NetworksCard` | Pill |
@@ -108,6 +108,10 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:NetworkView` | app/Sources/Parabellum/Views/NetworkView.swift:4 | `screen:network` | Card, RefreshButton, InfoRow |
 | `view:NetworksCard` | app/Sources/Parabellum/Views/VpnView.swift:327 | `view:VpnView` | Card, NetworkRow |
 | `view:OnboardingView` | app/Sources/Parabellum/Views/OnboardingView.swift:6 | `view:MainWindowView` | — |
+| `view:PanicHoldButton` | app/Sources/Parabellum/Views/PanicViews.swift:32 | `view:PanicMenuRow` | — |
+| `view:PanicMenuRow` | app/Sources/Parabellum/Views/PanicViews.swift:8 | `view:MenuBarContentView` | PanicResultCard, PanicHoldButton |
+| `view:PanicResultCard` | app/Sources/Parabellum/Views/PanicViews.swift:125 | `view:PanicMenuRow` | — |
+| `view:PanicSettingsSection` | app/Sources/Parabellum/Views/PanicViews.swift:183 | `view:SettingsView` | PanicResultCard |
 | `view:ParabellumActionsWidget` | app/Widget/ParabellumWidget.swift:437 | `—` | ActionsWidgetView |
 | `view:ParabellumApp` | app/Sources/Parabellum/ParabellumApp.swift:6 | `—` | MenuBarContentView, MenuBarLabel, MainWindowView |
 | `view:ParabellumScansWidget` | app/Widget/ParabellumWidget.swift:338 | `—` | ScansWidgetView |
@@ -139,7 +143,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:RouterAdminButton` | app/Sources/Parabellum/Views/LanView.swift:132 | `view:LanHeaderCard` | — |
 | `view:ScanView` | app/Sources/Parabellum/Views/ScanView.swift:5 | `screen:scan` | RefreshButton, JobRow, FindingsList |
 | `view:ScansWidgetView` | app/Widget/ParabellumWidget.swift:245 | `view:ParabellumScansWidget` | — |
-| `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | `screen:settings` | LanguageSettingsSection, TravelSettingsSection, ShortcutsSettingsSection, StringListEditor, FinderExtensionStatusView |
+| `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | `screen:settings` | LanguageSettingsSection, TravelSettingsSection, ShortcutsSettingsSection, PanicSettingsSection, StringListEditor, FinderExtensionStatusView |
 | `view:SeverityBadge` | app/Sources/Parabellum/Views/CommonViews.swift:34 | `view:AlertDetailView` | Pill |
 | `view:SeverityChip` | app/Sources/Parabellum/Views/AlertsView.swift:292 | `view:AlertsView` | — |
 | `view:SeverityHeader` | app/Sources/Parabellum/Views/AlertsView.swift:279 | `view:AlertsView` | — |
@@ -221,6 +225,9 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `mailAgentRun` | Request.swift:166 | AppModel.runMailAgentNow |
 | `mailAgentRunNow` | Request.swift:168 | AppModel.runMailAgentImmediately |
 | `mailAgentStatus` | Request.swift:164 | AppModel.loadPrivacy, AppModel.runMailAgentImmediately |
+| `panicCutNetwork` | Request.swift:217 | PanicStore.cutNetwork |
+| `panicRestoreNetwork` | Request.swift:219 | PanicStore.restore |
+| `panicStatus` | Request.swift:215 | PanicStore.refresh |
 | `permissionsAudit` | Request.swift:203 | PermissionsStore.refreshAudit |
 | `ping` | Request.swift:10 | — |
 | `posture` | Request.swift:96 | AppModel.loadPosture |
@@ -240,7 +247,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `privacyUpdateRequest` | Request.swift:147 | AppModel.updateRequest |
 | `purgeSnapshots` | Request.swift:94 | VaultStore.purgeLocalSnapshots |
 | `quarantinePath` | Request.swift:28 | AppModel.quarantineFile |
-| `report` | Request.swift:216 | AppModel.refresh, AppModel.openSectionLink |
+| `report` | Request.swift:224 | AppModel.refresh, AppModel.openSectionLink |
 | `reportFalsePositive` | Request.swift:34 | AppModel.reportFalsePositive |
 | `resolveAlert` | Request.swift:24 | AppModel.resolve, AppModel.resolveMany, BulkAlertsView, AlertDetailView |
 | `restore` | Request.swift:30 | AppModel.restore |

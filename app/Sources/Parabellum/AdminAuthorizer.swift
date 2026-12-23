@@ -183,6 +183,8 @@ extension Request {
         case .scan: return String(localized: "analyser un dossier système, protégé ou d'un autre utilisateur")
         // Travel mode
         case .travelDisable: return String(localized: "désactiver le mode Voyage et rétablir les réglages d'avant")
+        // Panic button
+        case .panicRestoreNetwork: return String(localized: "rétablir le réseau coupé par le bouton panique")
         default: return String(localized: "réduire la protection")
         }
     }

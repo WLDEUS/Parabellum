@@ -216,6 +216,26 @@ if [[ -f "$ks_state" ]]; then
     esac
 fi
 
+# Panic button: the network cut outlives the daemon, on purpose. Same treatment, in its own anchor.
+readonly PF_PANIC_ANCHOR="com.apple/000.ParabellumPanic"
+if [[ -n "$(/sbin/pfctl -a "$PF_PANIC_ANCHOR" -sr 2>/dev/null || true)" ]]; then
+    if /sbin/pfctl -a "$PF_PANIC_ANCHOR" -F rules >/dev/null 2>&1; then
+        note "coupure du bouton panique levée : réseau rétabli"
+    else
+        warn "le bouton panique a coupé le réseau : redémarrez le Mac pour le rétablir"
+    fi
+fi
+panic_state="$ROOT/state/vpn/netcut.json"
+if [[ -f "$panic_state" ]]; then
+    token="$(/usr/bin/plutil -extract token raw -o - "$panic_state" 2>/dev/null || true)"
+    case "$token" in
+        '' | *[!0-9]*) ;;
+        *) /sbin/pfctl -X "$token" >/dev/null 2>&1 || true ;;
+    esac
+    # state/ is kept without --purge: a reinstallation before the next restart would cut the network again.
+    /bin/rm -f "$panic_state"
+fi
+
 # 3c. Ransomware decoy files (only ours: same name and Parabellum header).
 if [[ -n "$console_user" ]]; then
     uhome="$(/usr/bin/dscl . -read "/Users/$console_user" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{ print $2; exit }' || true)"

@@ -533,6 +533,8 @@ fn spawn_core(tasks: &mut Tasks, ctx: &Arc<Ctx>) {
         jobs::run_jobs(ctx.clone()),
     );
     tasks.spawn_loop("état du service", silent, status::run(ctx.clone()));
+    let panic = crate::panic::watch_loop(ctx.clone());
+    tasks.spawn("coupure du réseau", Lifetime::Forever, panic);
 }
 
 /// Prepare DNS blocking files if enabled. Never applies the system DNS itself: the supervisor does, once its

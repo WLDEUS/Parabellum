@@ -21,6 +21,8 @@ pub mod intel;
 pub mod audit;
 // ----- Travel mode -----
 pub mod travel;
+// ----- Panic button -----
+pub mod panic;
 
 pub use cli::Cli;
 pub use commands::{run, Output};

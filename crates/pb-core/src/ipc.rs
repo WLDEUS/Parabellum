@@ -417,6 +417,15 @@ pub enum Request {
     /// admin. -> [`TravelStatus`]
     TravelDisable,
 
+    // ----- Panic button -----
+    /// -> [`PanicStatus`]
+    PanicStatus,
+    /// Block all network traffic but loopback until restored or the Mac restarts. No password (it is an
+    /// emergency), except from the CLI. An error means the network is not cut. -> [`PanicStatus`]
+    PanicCutNetwork,
+    /// Give the network back: admin. -> [`PanicStatus`]
+    PanicRestoreNetwork,
+
     // ----- Activity report (week / month / custom) -----
     /// `week` / `month`: `offset` 0 = current one, 1 = previous… `custom`: `from` → `to` (`YYYY-MM-DD`,
     /// inclusive, at most 400 days). -> [`ActivityReport`]
@@ -480,6 +489,7 @@ impl Request {
             Request::LanSetDevice { trusted, .. } => *trusted == Some(true),
             // ----- Travel mode -----
             Request::TravelDisable => true,
+            Request::PanicRestoreNetwork => true,
             Request::PrivacyGetProfile { reveal } => *reveal,
             Request::SetDns { enabled } => !enabled,
             Request::DnsPause { minutes } => *minutes > 0,
@@ -507,8 +517,8 @@ impl Request {
     /// What the installed CLI may only do as root (`sudo`) or with administrator approval, while the app
     /// may do it directly. Any program of the user (malware included) can start the CLI, so the CLI alone
     /// must not hide alerts, stop scans, read personal data the daemon gathered with root rights
-    /// (TCC database, mail-agent summaries, LAN and browsing history, findings paths), or make the daemon
-    /// install / run third-party software (audit IPC-1).
+    /// (TCC database, mail-agent summaries, LAN and browsing history, findings paths), make the daemon
+    /// install / run third-party software (audit IPC-1), or cut the network.
     pub fn cli_needs_admin(&self) -> bool {
         matches!(
             self,
@@ -533,6 +543,7 @@ impl Request {
                 | Request::BreachList
                 | Request::AliasList
                 | Request::InstallComponent { .. }
+                | Request::PanicCutNetwork
         )
     }
 
@@ -569,6 +580,7 @@ impl Request {
                 | Request::IntelScoreDomain { .. }
                 // ----- Travel mode -----
                 | Request::TravelStatus
+                | Request::PanicStatus
         )
     }
 }
@@ -1141,6 +1153,39 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&AlertAction::EnableTravelMode).unwrap(),
             "\"enable_travel_mode\""
+        );
+    }
+
+    #[test]
+    fn panic_requests() {
+        let parse = |cmd: &str| -> Request {
+            let line = format!(r#"{{"id":1,"cmd":"{cmd}"}}"#);
+            serde_json::from_str::<RequestEnvelope>(&line)
+                .unwrap()
+                .request
+        };
+        let class = |r: &Request| (r.is_mutating(), r.requires_admin(), r.cli_needs_admin());
+        let status = parse("panic_status");
+        assert_eq!(status, Request::PanicStatus);
+        assert_eq!(class(&status), (false, false, false));
+        // No password from the app, but any program can start the CLI.
+        let cut = parse("panic_cut_network");
+        assert_eq!(cut, Request::PanicCutNetwork);
+        assert_eq!(class(&cut), (true, false, true));
+        let restore = parse("panic_restore_network");
+        assert_eq!(restore, Request::PanicRestoreNetwork);
+        assert!(restore.is_mutating() && restore.requires_admin());
+
+        let json = |s: &PanicStatus| serde_json::to_string(s).unwrap();
+        assert_eq!(json(&PanicStatus::default()), r#"{"network_cut":false}"#);
+        let on = PanicStatus {
+            network_cut: true,
+            since: Some(1_800_000_000),
+        };
+        assert_eq!(json(&on), r#"{"network_cut":true,"since":1800000000}"#);
+        assert_eq!(
+            serde_json::from_str::<PanicStatus>("{}").unwrap(),
+            PanicStatus::default()
         );
     }
 

@@ -32,6 +32,7 @@ struct MenuBarContentView: View {
                 Divider()
                 actions
             }
+            PanicMenuRow(store: model.panic)
             Divider()
             footer
         }

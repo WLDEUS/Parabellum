@@ -16,12 +16,14 @@ pub mod shred;
 pub mod tools;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 use tools::{Attached, FileVaultState, Holder, Runner, FDESETUP, HDIUTIL, LSOF};
 
 /// Default volume name (also the Finder name: /Volumes/Coffre).
@@ -49,6 +51,14 @@ const T_COMPACT: Duration = Duration::from_secs(1800);
 const T_CHPASS: Duration = Duration::from_secs(120);
 const T_LSOF: Duration = Duration::from_secs(15);
 const T_FDESETUP: Duration = Duration::from_secs(10);
+/// `lock-all`: detach passes before giving up, and the pause between two of them.
+const LOCK_ALL_PASSES: usize = 3;
+const LOCK_ALL_PAUSE: Duration = Duration::from_millis(500);
+/// The app ends `lock-all` after 90 s: it answers before, with what it knows.
+const LOCK_ALL_BUDGET: Duration = Duration::from_secs(75);
+/// Time given to each image; they are detached together.
+const T_LOCK_ALL_DETACH: Duration = Duration::from_secs(20);
+const T_RESOLVE: Duration = Duration::from_secs(2);
 
 /// Errors, with a stable `code` for the app.
 #[derive(Debug, thiserror::Error)]
@@ -766,6 +776,139 @@ pub fn detach(
     }
     cleanup_mountpoint(p);
     status(r, p, home, 0)
+}
+
+/// An image that `lock-all` could not confirm as locked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockFailure {
+    pub path: String,
+    pub message: String,
+}
+
+/// `parabellum vault lock-all --json`: image paths.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockAll {
+    pub locked: Vec<String>,
+    pub failed: Vec<LockFailure>,
+}
+
+/// The image of an encrypted folder: `<nom>.coffre/Contenu.sparsebundle`. Judged on the path alone, as
+/// the package may have been moved or deleted while open.
+fn is_folder_image(image: &Path) -> bool {
+    image
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case(folder::IMAGE_NAME))
+        && image.parent().is_some_and(folder::is_package)
+}
+
+/// The vault's path as given, and resolved (`/var` → `/private/var`) if the disk answers in time.
+fn bundle_names(bundle: &Path) -> Vec<PathBuf> {
+    let mut names = vec![bundle.to_path_buf()];
+    let (tx, rx) = mpsc::channel();
+    let given = bundle.to_path_buf();
+    std::thread::spawn(move || tx.send(canonical_lenient(&given)));
+    names.extend(rx.recv_timeout(T_RESOLVE));
+    names
+}
+
+/// Attached images that Parabellum encrypts: the vault and the open `.coffre` packages. Any other disk
+/// image of the user is left out. Paths are compared as text: an image may be on a share that no longer
+/// answers.
+fn attached_ours(r: &dyn Runner, vault: &[PathBuf]) -> Result<Vec<Attached>, VaultError> {
+    let out = r.run(HDIUTIL, &args(&["info", "-plist"]), None, T_INFO)?;
+    if !out.ok() {
+        return Err(tool_error("hdiutil info", &out));
+    }
+    Ok(tools::parse_info(&out.stdout)?
+        .into_iter()
+        .filter(|a| {
+            let image = Path::new(&a.image_path);
+            vault.iter().any(|v| v == image) || is_folder_image(image)
+        })
+        .collect())
+}
+
+/// Can one more pass (pause, detach, read) end within the budget, at the worst?
+fn lock_all_pass_fits(elapsed: Duration) -> bool {
+    let grace = tools::KILL_GRACE;
+    elapsed + LOCK_ALL_PAUSE + T_LOCK_ALL_DETACH + grace + T_INFO + grace <= LOCK_ALL_BUDGET
+}
+
+/// Lock the vault and every open encrypted folder. One image resisting does not stop the others. The
+/// verdict comes from the last `hdiutil info`, not from the exit codes: the app may be locking at the
+/// same time, and an image already gone is a success. Nothing is deleted.
+pub fn lock_all(r: &dyn Runner, p: &VaultPaths, force: bool) -> Result<LockAll, VaultError> {
+    let start = Instant::now();
+    let vault = bundle_names(&p.bundle);
+    // Last known state of what is open; `fresh` when it comes from the latest read.
+    let mut open = attached_ours(r, &vault)?;
+    let mut fresh = true;
+    let mut seen: Vec<String> = open.iter().map(|a| a.image_path.clone()).collect();
+    let mut errors: HashMap<String, String> = HashMap::new();
+    let mut read_error = None;
+    for pass in 0..LOCK_ALL_PASSES {
+        if (open.is_empty() && fresh) || !lock_all_pass_fits(start.elapsed()) {
+            break;
+        }
+        if pass > 0 {
+            std::thread::sleep(LOCK_ALL_PAUSE);
+        }
+        // Never detach from a stale list: macOS may have given the disk number to another image.
+        if fresh {
+            let detach = |att: &Attached| {
+                let mut a = vec!["detach".to_string(), att.device.clone()];
+                if force {
+                    a.push("-force".into());
+                }
+                a
+            };
+            let calls: Vec<_> = open.iter().map(detach).collect();
+            let results = r.run_all(HDIUTIL, &calls, T_LOCK_ALL_DETACH);
+            for (att, result) in open.iter().zip(results) {
+                let error = match result {
+                    Ok(out) if out.ok() => continue,
+                    Ok(out) if tools::is_busy(&out) && !force => busy_message(&[]),
+                    Ok(out) => tool_error("hdiutil detach", &out).to_string(),
+                    Err(e) => format!("hdiutil detach : {e}"),
+                };
+                errors.insert(att.image_path.clone(), error);
+            }
+        }
+        match attached_ours(r, &vault) {
+            Ok(now) => {
+                for a in &now {
+                    if !seen.contains(&a.image_path) {
+                        seen.push(a.image_path.clone());
+                    }
+                }
+                open = now;
+                fresh = true;
+                read_error = None;
+            }
+            Err(e) => {
+                fresh = false;
+                read_error = Some(e.to_string());
+            }
+        }
+    }
+    let mut report = LockAll::default();
+    for path in seen {
+        if !open.iter().any(|a| a.image_path == path) {
+            if vault.iter().any(|v| v == Path::new(&path)) {
+                cleanup_mountpoint(p);
+            }
+            report.locked.push(path);
+            continue;
+        }
+        let message = match &read_error {
+            Some(e) => format!("verrouillage non confirmé : {e}"),
+            None => errors
+                .remove(&path)
+                .unwrap_or_else(|| "l'image est encore ouverte".into()),
+        };
+        report.failed.push(LockFailure { path, message });
+    }
+    Ok(report)
 }
 
 fn require_detached(r: &dyn Runner, p: &VaultPaths) -> Result<(), VaultError> {

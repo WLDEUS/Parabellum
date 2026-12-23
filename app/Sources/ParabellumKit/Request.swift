@@ -210,6 +210,14 @@ public enum Request: Sendable, Equatable {
     /// Restore what travel mode changed. Admin. → `TravelStatus`
     case travelDisable
 
+    // Panic button
+    /// → `PanicStatus`
+    case panicStatus
+    /// Cuts every network connection (loopback excepted) until restored or the Mac restarts. → `PanicStatus`
+    case panicCutNetwork
+    /// Admin. → `PanicStatus`
+    case panicRestoreNetwork
+
     // Activity report
     /// `week` / `month`: `offset` 0 = current one. `custom`: `from` → `to` (`YYYY-MM-DD`, inclusive).
     /// → `ActivityReport`
@@ -308,6 +316,10 @@ public enum Request: Sendable, Equatable {
         case .travelStatus: return "travel_status"
         case .travelEnable: return "travel_enable"
         case .travelDisable: return "travel_disable"
+        // Panic button
+        case .panicStatus: return "panic_status"
+        case .panicCutNetwork: return "panic_cut_network"
+        case .panicRestoreNetwork: return "panic_restore_network"
         // Activity report
         case .report: return "report"
         }
@@ -330,6 +342,9 @@ public enum Request: Sendable, Equatable {
             return false
         // Travel mode
         case .travelStatus:
+            return false
+        // Panic button
+        case .panicStatus:
             return false
         case let .privacyGetProfile(reveal):
             return reveal
@@ -355,6 +370,9 @@ public enum Request: Sendable, Equatable {
             return true
         // Travel mode
         case .travelDisable:
+            return true
+        // Panic button
+        case .panicRestoreNetwork:
             return true
         case let .setNetworkTrust(_, trusted):
             return trusted
@@ -408,6 +426,9 @@ public enum Request: Sendable, Equatable {
             break
         // Travel mode
         case .travelStatus, .travelEnable, .travelDisable:
+            break
+        // Panic button
+        case .panicStatus, .panicCutNetwork, .panicRestoreNetwork:
             break
         case let .vpnImportProfile(profile):
             o["profile"] = .string(profile)

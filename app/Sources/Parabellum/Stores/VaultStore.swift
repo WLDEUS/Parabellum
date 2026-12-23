@@ -278,7 +278,8 @@ final class VaultStore: ObservableObject {
     }
 
     private func lockForSystemEvent() async {
-        guard isOpen else { return }
+        // The panic button locks the screen and forces everything shut itself.
+        guard isOpen, !model.panic.isRunning else { return }
         if await lock(force: forceLockOnSleep, quietBusy: true) {
             return
         }
@@ -508,6 +509,9 @@ final class VaultStore: ObservableObject {
     nonisolated static func copy(_ urls: [URL], into mount: String) throws -> [URL] {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: mount, isDirectory: true)
+        // Locked meanwhile (panic button), a mount point in the home folder is a plain folder: what is copied
+        // there is not encrypted, and the originals may be deleted afterwards on the strength of this copy.
+        guard let volume = mountedVolume(mount) else { throw CopyError.vaultLocked }
         var done: [URL] = []
         for url in urls {
             let source = url.resolvingSymlinksInPath().path
@@ -523,10 +527,30 @@ final class VaultStore: ObservableObject {
                 dest = root.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
                 n += 1
             }
+            guard mountedVolume(mount) == volume else { throw CopyError.vaultLocked }
             try fm.copyItem(at: url, to: dest)
             done.append(url)
         }
+        guard mountedVolume(mount) == volume else { throw CopyError.vaultLocked }
         return done
+    }
+
+    enum CopyError: LocalizedError {
+        case vaultLocked
+
+        var errorDescription: String? {
+            String(localized: "Le coffre s'est verrouillé pendant la copie : vérifiez son contenu. Les originaux sont intacts.")
+        }
+    }
+
+    /// Device number of the volume mounted at `mount`; nil when it is an ordinary folder.
+    private nonisolated static func mountedVolume(_ mount: String) -> Int? {
+        func device(_ path: String) -> Int? {
+            let value = try? FileManager.default.attributesOfFileSystem(forPath: path)[.systemNumber]
+            return (value as? NSNumber)?.intValue
+        }
+        guard let own = device(mount), own != device((mount as NSString).deletingLastPathComponent) else { return nil }
+        return own
     }
 
     // MARK: - Secure delete
