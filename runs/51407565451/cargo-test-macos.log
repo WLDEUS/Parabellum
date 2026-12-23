@@ -1,0 +1,400 @@
+test router::tests::set_config_with_base_merges_only_changed_fields ... ok
+test router::tests::untrusted_peer_lists_without_sensitive_paths ... ok
+test router::tests::update_config_edits_the_current_config_and_set_config_base_keeps_it ... ok
+test scanworker::client::tests::attach_only_what_is_being_scanned ... ok
+test scanworker::client::tests::attach_refuses_non_normal_paths ... ok
+test scanworker::client::tests::bounded_fs_calls_give_up_and_are_capped ... ok
+test scanworker::client::tests::clean_claim_refused_through_a_planted_link ... ok
+test scanworker::client::tests::clean_claim_refused_under_an_untraversable_folder ... ok
+test scanworker::client::tests::eacces_only_for_mode_refusals ... ok
+test scanworker::client::tests::fallback_hash_gives_up_after_its_budget ... ok
+test scanworker::client::tests::fallback_hash_is_bounded_for_huge_files ... ok
+test scanworker::client::tests::fallback_hash_refuses_a_changed_file ... ok
+test scanworker::client::tests::false_refusal_is_not_scanned_as_root ... ok
+test scanworker::client::tests::hard_linked_root_file_is_neither_verified_nor_false_refusal ... ok
+test scanworker::client::tests::inproc_engine_unloads_when_idle ... ok
+test scanworker::client::tests::inproc_fallback_known_hash_is_malicious_with_sha256 ... ok
+test scanworker::client::tests::inproc_fallback_unknown_hash_is_not_a_threat_nor_silent ... ok
+test scanworker::client::tests::inproc_load_failure_sets_status_and_waits_before_retrying ... ok
+test scanworker::client::tests::inproc_slot_kept_while_a_clone_is_alive ... ok
+test scanworker::client::tests::permission_errors ... ok
+test scanworker::client::tests::refused_path_outside_the_request_is_not_read ... ok
+test scanworker::client::tests::refused_root_dir_is_not_walked ... ok
+test scanworker::client::tests::refused_symlink_is_never_opened ... ok
+test scanworker::client::tests::report_paths_must_belong_to_the_request ... ok
+test scanworker::client::tests::root_file_really_unreadable_is_accepted ... ok
+test scanworker::client::tests::root_file_under_writable_parent_is_not_scanned_as_root ... ok
+test scanworker::client::tests::sticky_world_writable_dir_is_never_locked ... ok
+test scanworker::client::tests::user_mounted_volumes_are_not_trusted ... ok
+test scanworker::client::tests::work_dir_must_be_the_workers_own ... ok
+test scanworker::client::tests::worker_cannot_persist_clean_for_foreign_key ... ok
+test scanworker::client::tests::worker_config_has_no_secrets ... ok
+test scanworker::client::tests::worker_crash_purges_its_unsettled_clean_verdicts ... ok
+test scanworker::client::tests::worker_scores_must_be_finite_and_bounded ... ok
+test scanworker::client::tests::writable_root_file_is_hash_only ... ok
+test scanworker::sandbox::tests::drop_is_noop_when_not_root ... ok
+test scanworker::sandbox::tests::profile_quotes_paths_and_denies_network ... ok
+test scanworker::server::tests::args ... ok
+test scanworker::server::tests::work_dir_hand_over_never_follows_a_link ... ok
+test scanworker::tests::framing_round_trip_and_limits ... ok
+test scheduler::tests::daily_schedule ... ok
+test scheduler::tests::db_recheck_every_six_hours ... ok
+test scheduler::tests::jitter_range ... ok
+test scheduler::tests::overdue_db_update ... ok
+test scheduler::tests::row_hashes_are_stable_and_distinct ... ok
+test setup::tests::config_defaults_backup_and_fallback ... ok
+test setup::tests::crash_note_is_bounded ... ok
+test setup::tests::crash_streak_counts_and_resets ... ok
+test setup::tests::dirs_and_permissions ... ok
+test setup::tests::hostile_rollback_notes_give_no_version ... ok
+test setup::tests::lock_is_exclusive ... ok
+test setup::tests::retry_delay_grows_then_stops ... ok
+test spyware::tests::component_and_prepare ... ok
+test spyware::tests::fingerprint_from_manifest ... ok
+test spyware::tests::many_findings_are_capped ... ok
+test spyware::tests::outcomes_and_alerts ... ok
+test spyware::tests::parses_findings_and_gaps ... ok
+test spyware::tests::prepare_ownership_and_modes ... ok
+test spyware::tests::stderr_tail_reads_kept_descriptor ... ok
+test spyware::tests::user_output_open_is_safe ... ok
+test spyware::tests::weekly_schedule ... ok
+test status::tests::each_issue ... ok
+test status::tests::healthy_has_no_issue ... ok
+test status::tests::loaded_db_is_compared_with_its_manifest ... ok
+test status::tests::storage_issues ... ok
+test status::tests::update_sources_go_late_after_three_days ... ok
+test store::tests::alert_lookup_by_key ... ok
+test store::tests::alerts_between_filters_by_time_and_status ... ok
+test store::tests::alerts_keyset_pages_cover_everything_once ... ok
+test store::tests::alerts_roundtrip_dedupe_and_counts ... ok
+test store::tests::corrupt_database_is_moved_aside ... ok
+test store::tests::daily_stats_accumulate ... ok
+test store::tests::damaged_index_is_rebuilt ... ok
+test store::tests::damaged_table_is_salvaged_at_open ... ok
+test store::tests::devices_and_persistence ... ok
+test store::tests::enum_helpers ... ok
+test store::tests::file_history_and_prune ... ok
+test store::tests::half_written_alert_leaves_no_row ... ok
+test store::tests::hash_lists_and_fps ... ok
+test store::tests::healthy_database_checks_ok ... ok
+test store::tests::jobs_findings_and_interrupted ... ok
+test store::tests::migrations_are_idempotent_on_disk ... ok
+test store::tests::pages_mix_stored_and_unsaved_alerts ... ok
+test store::tests::refused_alerts_stay_readable_then_are_stored_under_the_same_id ... ok
+test store::tests::run_on_blocking_thread ... ok
+test store::tests::unreadable_table_does_not_hide_unsaved_alerts ... ok
+test store::tests::unsaved_alerts_are_bounded_and_the_severe_ones_stay ... ok
+test store::tests::update_log_and_osquery ... ok
+test store::tests::verdict_cache_roundtrip_and_prune ... ok
+test system::tests::commands_and_timeouts ... ok
+test system::tests::identity_helpers ... ok
+test system::tests::kill_guards ... ok
+test system::tests::local_dates ... ok
+test system::tests::pmset_parsing ... ok
+test system::tests::qos_guard_is_harmless ... ok
+test system::tests::same_process_guard_checks_start_time ... ok
+test lan::tests::trusted_network_active_scan_then_new_device_alert ... ok
+test system::tests::unix_socket_peer_credentials ... ok
+test system::tests::wall_clock_steps ... ok
+test travel::tests::automatic_enable_defers_blocking_until_online ... ok
+test travel::tests::corrupt_snapshot_means_off ... ok
+test travel::tests::enable_then_disable_restores_exactly ... ok
+test travel::tests::failed_step_is_not_restored_and_snapshot_survives_restart ... ok
+test travel::tests::firewall_outputs ... ok
+test travel::tests::manual_change_is_kept_and_reported ... ok
+test travel::tests::network_changes_are_detected_once ... ok
+test travel::tests::network_decisions ... ok
+test travel::tests::observation_older_than_a_change_is_dropped ... ok
+test travel::tests::plan_enable_with_and_without_vpn ... ok
+test travel::tests::plan_restore_keeps_manual_changes ... ok
+test travel::tests::status_drops_what_is_no_longer_in_force ... ok
+test virustotal::tests::bucket_allows_burst_then_waits ... ok
+test virustotal::tests::parses_reports ... ok
+test virustotal::tests::rejects_bad_input_without_network ... ok
+test virustotal::tests::talks_to_a_local_server ... ok
+test system::tests::sync_commands_time_out ... ok
+test daemon::watchdog::tests::one_frozen_worker_does_not_stop_the_timers ... ok
+
+test result: ok. 312 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 13.97s
+
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-dns/f416ee04d8f7bd5e/out/pb_dns-f416ee04d8f7bd5e)
+
+running 28 tests
+test lists::tests::merges_with_allowlist_precedence_and_parent_dedupe ... ok
+test lists::tests::normalizes_formats ... ok
+test lists::tests::reads_files_bounded ... ok
+test manager::hardlink_tests::hard_links_and_symlinks_are_never_handed_over ... ok
+test manager::tests::recovery_and_corrupt_state ... ok
+test manager::tests::enable_only_prepares_and_refuses_non_loopback ... ok
+test manager::tests::rebuilds_lists_from_bundle_and_custom ... ok
+test manager::tests::restore_survives_listing_failure_and_disabled_services ... ok
+test manager::tests::saved_dns_state_machine ... ok
+test packet::tests::probes_a_udp_server ... ok
+test packet::tests::round_trip ... ok
+test manager::tests::status_probe_cache_is_per_listen_address ... ok
+test proxy_config::tests::rejects_bad_inputs ... ok
+test proxy_config::tests::snapshot_and_valid_toml ... ok
+test querylog::tests::counts_recent_lines_across_rotations ... ok
+test querylog::tests::parses_query_log_lines ... ok
+test manager::tests::status_caches_blocked_count_and_healthy_probe ... ok
+test querylog::tests::refuses_links_and_fifos ... ok
+test querylog::tests::top_blocked_names ... ok
+test supervisor::tests::last_log_line_refuses_links ... ok
+test supervisor::tests::query_log_is_drained_and_forwarded_lossily ... ok
+test process::tests::runs_with_timeout ... ok
+test supervisor::tests::spawns_applies_and_restores_on_shutdown ... ok
+test system::tests::parses_networksetup_fixtures ... ok
+test system::tests::saved_file_format_and_corruption ... ok
+test trust::tests::user_owned_or_writable_is_untrusted ... ok
+test supervisor::tests::disabled_config_restores_leftovers_and_exits_on_shutdown ... ok
+test supervisor::tests::refuses_non_loopback_listen_without_spawning ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-engine/ba572aa47603099a/out/pb_engine-ba572aa47603099a)
+
+running 88 tests
+test apple::tests::only_the_two_apple_files ... ok
+test cache::tests::bounded_and_promotes ... ok
+test clamav::tests::args_and_batchable_paths ... ok
+test apple::tests::ordinary_files_are_not_apple_rules ... ok
+test apple::tests::the_real_files_are_recognised ... ok
+test clamav::tests::parses_found_lines ... ok
+test clamav::tests::root_never_runs_clamscan_as_root ... ok
+test clamav::tests::unreadable_files_are_not_scanned ... ok
+test clamav::tests::fake_clamscan_end_to_end ... ok
+test clamd::tests::falls_back_to_the_stream ... ok
+test clamd::tests::files_go_through_a_descriptor ... ok
+test clamd::tests::huge_files_are_never_passed ... ok
+test clamav_cache_tests::failed_clamav_batch_is_never_cached ... ok
+test clamd::tests::missing_socket ... ok
+test clamd::tests::replies ... ok
+test clamd::tests::streams_and_truncates ... ok
+test clamd::tests::long_files_and_rar_are_streamed ... ok
+test containers::tar_type_tests::contiguous_sparse_and_unknown_entries_are_scanned ... ok
+test containers::tests::bad_member_does_not_hide_the_rest ... ok
+test containers::tests::declared_entry_limit_is_suspicious ... ok
+test containers::tests::bomb_member_head_is_analysed_and_archive_is_suspicious ... ok
+test containers::tests::encrypted_member_is_suspicious ... ok
+test containers::tests::hdiutil_plist ... ok
+test containers::tests::entry_limit_is_suspicious ... ok
+test containers::tests::member_reader_limits ... ok
+test clamav_cache_tests::cancelled_clamav_batch_is_never_cached ... ok
+test containers::tests::partial_fingerprint_is_detected ... ok
+test containers::tests::size_limit_is_suspicious ... ok
+test containers::tests::unreadable_disk_tree_entry_is_suspicious ... ok
+test diskimage::tests::detach_order ... ok
+test filetype::tests::bundles_and_risky ... ok
+test filetype::tests::inert_text ... ok
+test filetype::tests::magic_detection ... ok
+test hashdb::tests::digest_set_binary_search ... ok
+test hashdb::tests::names_sorted_and_unsorted ... ok
+test proc::tests::captures_output_and_status ... ok
+test proc::tests::copy_source_is_checked_and_bounded ... ok
+test proc::tests::feeds_stdin_and_honours_cancel ... ok
+test proc::tests::helper_runs_as_nobody ... ok
+test proc::tests::planted_link_in_workspace_is_never_followed ... ok
+test containers::tests::large_dmg_member_is_typed_by_its_trailer ... ok
+test quarantine::tests::default_policy_shape ... ok
+test quarantine::tests::directory_round_trip ... ok
+test quarantine::tests::file_round_trip_with_expected_hash ... ok
+test quarantine::tests::hash_mismatch_aborts_and_keeps_original ... ok
+test quarantine::tests::policy_outside_and_denied ... ok
+test quarantine::tests::rejects_bad_ids_and_deletes ... ok
+test quarantine::tests::restore_recreates_missing_parent_and_uses_suffix ... ok
+test quarantine::tests::restore_refuses_swapped_parent ... ok
+test quarantine::tests::symlinks_in_path_are_refused ... ok
+test safefs::tests::chain_rejects_symlinks_and_creates ... ok
+test scoring::tests::table ... ok
+test signing::tests::parses_cdhashes ... ok
+test signing::tests::parses_codesign ... ok
+test signing::tests::parses_spctl ... ok
+test tests::apple_rules_file_is_not_flagged ... ok
+test tests::big_files_are_hashed_and_their_head_still_scanned ... ok
+test tests::clamav_results_are_merged_before_delivery ... ok
+test tests::dmg_and_pkg_are_raw_scanned_off_macos ... ok
+test tests::dotdot_root_is_not_excluded ... ok
+test tests::engine_is_send_sync ... ok
+test tests::engine_survives_mutated_containers_and_binaries ... ok
+test tests::hash_db_allowlists_and_bundle_rules ... ok
+test tests::hash_db_file_with_bad_length_degrades ... ok
+test tests::heavy_files_and_worker_counts ... ok
+test containers::tests::nested_archive_larger_than_memory_is_suspicious ... ok
+test tests::loads_without_bundle_and_detects_eicar ... ok
+test tests::ml_flags_suspicious_only ... ok
+test tests::ml_script_model_flags_scripts_suspicious_only ... ok
+test tests::huge_sparse_file_gets_a_partial_fingerprint_fast ... ok
+test tests::overlapping_roots_are_walked_once ... ok
+test tests::pattern_rules_skip_inert_text_but_not_scripts ... ok
+test tests::persistent_verdicts_require_the_clamav_answer ... ok
+test tests::persistent_verdicts_survive_restarts_but_not_rule_changes ... ok
+test tests::pinned_files_must_match_the_checked_identity ... ok
+test tests::parallel_scan_matches_serial_scan ... ok
+test tests::real_xprotect_rules_are_clean_only_in_place ... ok
+test tests::realtime_latency_10mb ... ok
+test tests::tar_gz_members ... ok
+test tests::walk_excludes_cache_risky_types_and_cancel ... ok
+test tests::zip_bomb_guard ... ok
+test tests::zip_members_nested_and_rollup ... ok
+test yara::tests::broken_file_is_skipped_and_cache_is_used ... ok
+test yara::tests::builtin_rules_compile_and_detect ... ok
+test yara::tests::missing_builtin_falls_back_to_bundle_rules ... ok
+test yara::tests::numeric_severity_and_threat_name ... ok
+test tests::repository_is_clean_under_its_own_rules ... ok
+test proc::tests::times_out_and_bounds_output ... ok
+
+test result: ok. 88 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.88s
+
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-intel/1a7094d092514fc9/out/pb_intel-1a7094d092514fc9)
+
+running 23 tests
+test behavior::identity::tests::interpreters_and_categories ... ok
+test behavior::identity::tests::path_normalization ... ok
+test behavior::identity::tests::identities ... ok
+test behavior::sketch::tests::hashing_is_stable_and_separated ... ok
+test behavior::sketch::tests::counts_never_under_estimate ... ok
+test behavior::tests::decay_keeps_seen_pairs ... ok
+test behavior::tests::learning_period_is_silent_then_novelty_scores ... ok
+test behavior::tests::unknown_processes_and_launchers_score_low ... ok
+test behavior::tests::unusual_hour_alone_stays_below_alert_level ... ok
+test domain::brands::tests::brand_evidence ... ok
+test domain::brands::tests::edit_distance ... ok
+test domain::brands::tests::parses_builtin_list ... ok
+test domain::brands::tests::punycode_and_skeleton ... ok
+test domain::model::tests::heuristic_fallback ... ok
+test behavior::tests::mark_normal_suppresses_and_persists ... ok
+test domain::model::tests::model_scoring_and_thresholds ... ok
+test domain::suffix::tests::splits_common_shapes ... ok
+test domain::tests::helpers ... ok
+test domain::tests::layout_is_consistent ... ok
+test domain::tests::normalization_and_special_names ... ok
+test domain::tests::phishing_shapes_light_up ... ok
+test domain::model::tests::loads_from_bundle_and_rejects_mismatches ... ok
+test behavior::tests::bounded_actor_table ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-ml/ad6f293127abb9d3/out/pb_ml-ad6f293127abb9d3)
+
+running 42 tests
+test codesig::tests::parses_adhoc_signature_with_entitlements ... ok
+test codesig::tests::unsigned_binary ... ok
+test codesig::tests::cdhash_only_when_every_page_matches_the_scanned_bytes ... ok
+test codesig::tests::verified_cdhashes_cover_every_slice_of_a_universal_binary ... ok
+test codesig::tests::verified_cdhashes_need_every_slice_verified ... ok
+test codesig::tests::verified_cdhashes_refuse_several_code_signature_commands ... ok
+test codesig::tests::verified_cdhashes_refuse_overlaps_and_bound_the_work ... ok
+test features::tests::fat_prefers_arm64_slice ... ok
+test features::tests::huge_counts_in_header_are_rejected_quickly ... ok
+test features::tests::layout_is_consistent ... ok
+test features::tests::deterministic ... ok
+test features::tests::fat_falls_back_to_first_parsable_slice ... ok
+test features::tests::thin_arm64_features ... ok
+test features::tests::url_and_ipv4_helpers ... ok
+test features::tests::v2_load_commands_sections_and_fat ... ok
+test features::tests::v2_signature_and_entitlement_features ... ok
+test features::tests::v2_structural_strings ... ok
+test gbdt::tests::evaluates_with_lightgbm_missing_semantics ... ok
+test gbdt::tests::rejects_feature_mismatch ... ok
+test gbdt::tests::rejects_unsupported_models ... ok
+test gbdt::tests::sigmoid_parameter_and_average_output ... ok
+test macho::tests::bind_names_do_not_expand_repeat_opcodes ... ok
+test gbdt::tests::deep_tree_is_rejected_not_overflowing ... ok
+test macho::tests::fat_header_limits ... ok
+test macho::tests::trie_with_cycle_terminates ... ok
+test macho::tests::uleb ... ok
+test model::tests::calibration_parsing_and_application ... ok
+test model::tests::loads_and_scores ... ok
+test features::tests::rejects_garbage_without_panicking ... ok
+test model::tests::absent_model_is_none ... ok
+test script::tests::base64_decoder ... ok
+test script::tests::benign_installer_features ... ok
+test model::tests::version_falls_back_to_digest_and_rejects_layout_mismatch ... ok
+test script::tests::compiled_applescript_strings_are_seen ... ok
+test script::tests::decodes_base64_layer ... ok
+test script::tests::data_file_patterns_are_lowercase ... ok
+test script::tests::detects_kinds ... ok
+test script::tests::escapes_and_utf16 ... ok
+test script::tests::layout_is_consistent ... ok
+test script::tests::suspicious_prompt_features ... ok
+test model::tests::script_model_loads_scores_and_is_independent ... ok
+test script::tests::deterministic_robust_and_bounded ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-monitor/c4431bd7e39aa117/out/pb_monitor-c4431bd7e39aa117)
+
+running 57 tests
+test devices::parse::tests::volumes ... ok
+test devices::parse::tests::ioreg_usb_hid_thunderbolt ... ok
+test devices::parse::tests::bluetooth_sources ... ok
+test devices::sys::tests::formats_macs ... ok
+test devices::parse::tests::wifi_and_network ... ok
+test devices::sys::tests::enumerations_do_not_fail ... ok
+test devices::tests::bluetooth_merge_and_fs_classification ... ok
+test devices::tests::diff_reports_connections_and_disconnections ... ok
+test devices::tests::net_snapshot_prefers_hardware_mac_and_ignores_virtual ... ok
+test devices::tests::ref_tracker_counts_interfaces ... ok
+test eslogger::tests::args_and_stderr_classification ... ok
+test eslogger::cwd_tests::exec_working_directory_is_parsed ... ok
+test eslogger::tests::dispatch_guard_relevant_events ... ok
+test eslogger::tests::dispatch_platform_interpreter_running_inert_text ... ok
+test eslogger::tests::file_budget_counts_accepted_events_only ... ok
+test eslogger::tests::dispatch_routes_events ... ok
+test eslogger::tests::filter_keeps_interesting_locations_only ... ok
+test eslogger::tests::line_reader_bounds_lines ... ok
+test eslogger::tests::parses_fixture_events ... ok
+test eslogger::tests::rate_limiter_drops_excess ... ok
+test eslogger::tests::priority_lines_are_recognised_without_parsing ... ok
+test fs_watcher::tests::candidate_paths_by_kind ... ok
+test fs_watcher::tests::coalescer_leading_and_trailing ... ok
+test fs_watcher::tests::ignores_download_artefacts ... ok
+test fs_watcher::tests::system_links_are_rewritten_by_component ... ok
+test fs_watcher::tests::user_symlink_in_exclusion_is_not_followed ... ok
+test osquery::tests::builds_command_lines ... ok
+test osquery::tests::bundle_pack_runs_without_network_tables ... ok
+test osquery::tests::default_pack_is_valid ... ok
+test osquery::tests::enabled_tables_cover_the_shipped_packs_only ... ok
+test osquery::tests::parses_output ... ok
+test osquery::tests::run_pack_uses_a_private_home ... ok
+test osquery::tests::run_pack_with_fake_shell ... ok
+test persistence::parsers::tests::launchd_xml_and_binary ... ok
+test persistence::parsers::tests::pluginkit_output ... ok
+test persistence::parsers::tests::profiles_output ... ok
+test persistence::parsers::tests::sfltool_output ... ok
+test persistence::parsers::tests::small_parsers ... ok
+test persistence::parsers::tests::systemextensions_output ... ok
+test persistence::sources::tests::launchd_dir_detection ... ok
+test persistence::sources::tests::scans_a_fake_home ... ok
+test persistence::tests::diff_detects_changes ... ok
+test persistence::tests::failed_sources_are_carried_over ... ok
+test persistence::tests::ids_are_stable_and_documented ... ok
+test devices::tests::watcher_reports_startup_devices_then_health_and_stops ... ok
+test sensitive::tests::exec_prefilter ... ok
+test sensitive::tests::repo_heuristics_file_loads_and_covers_groups ... ok
+test sensitive::tests::store_locations ... ok
+test sensitive::tests::uploads ... ok
+test user::temp_tests::finds_owned_temp_dir ... ok
+test user::tests::resolves_current_user ... ok
+test util::tests::backoff_doubles_and_caps ... ok
+test util::tests::bounded_reads_and_hashes ... ok
+test util::tests::expands_and_matches_prefixes ... ok
+test util::tests::runs_commands_with_limits ... ok
+test fs_watcher::tests::reports_new_files_and_stops ... FAILED
+test persistence::tests::watcher_reports_startup_diff_and_stops ... ok
+
+failures:
+
+---- fs_watcher::tests::reports_new_files_and_stops stdout ----
+
+thread 'fs_watcher::tests::reports_new_files_and_stops' (94240) panicked at crates/pb-monitor/src/fs_watcher.rs:566:14:
+called `Result::unwrap()` on an `Err` value: Elapsed(())
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fs_watcher::tests::reports_new_files_and_stops
+
+test result: FAILED. 56 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.21s
+
+error: test failed, to rerun pass `-p pb-monitor --lib`
