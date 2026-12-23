@@ -502,8 +502,10 @@ struct Conn {
     cfg_sent: Mutex<String>,
     /// From the worker's `Ready`: disk images may only be mounted under `<work_dir>/mnt`.
     work_dir: Mutex<Option<PathBuf>>,
-    /// Detach targets of the images attached for this worker (detached if it dies).
-    attached: Mutex<Vec<Vec<String>>>,
+    /// Images attached for this worker (detached if it dies), with the private copy `hdiutil` got.
+    attached: Mutex<Vec<Attachment>>,
+    /// Folder and bounds of the private copies of the images attached for the worker.
+    copies: CopyArea,
     /// Roots of the scan requests in flight: the only images the worker may ask to attach, besides
     /// images inside its own `mnt/` (audit 2026-12, SBX-1).
     scan_roots: Mutex<HashMap<u64, Vec<PathBuf>>>,
@@ -512,6 +514,23 @@ struct Conn {
     /// Vers le fil qui vérifie les empreintes avant écriture des `Clean` du worker (audit AN-9 ; le
     /// [`CleanCache`] est tenu par ce fil et par le lecteur, qui le purge à l'arrêt du worker).
     verify_tx: mpsc::SyncSender<CleanClaim>,
+}
+
+/// An image attached for the worker: its detach targets, and the copy removed once it is detached.
+struct Attachment {
+    targets: Vec<String>,
+    copy: PrivateCopy,
+}
+
+impl Attachment {
+    fn detach(self, run_as: Option<(u32, u32)>) {
+        for t in &self.targets {
+            if pb_engine::diskimage::hdiutil_detach(t, run_as) {
+                break;
+            }
+        }
+        self.copy.remove();
+    }
 }
 
 /// Concurrent `hdiutil attach` asked by one worker (it attaches one image at a time; a flood means a
@@ -852,6 +871,586 @@ pub fn attach_allowed(image: &Path, roots: &[PathBuf], mount_root: &Path) -> boo
         && (image.starts_with(mount_root) || roots.iter().any(|r| image.starts_with(r)))
 }
 
+/// Bounds of the private copies made for one worker (an APFS clone shares the blocks of the source
+/// and is not counted).
+#[derive(Debug, Clone, Copy)]
+pub struct CopyLimits {
+    /// Largest image copied: beyond it the attach is refused, an image is never truncated.
+    pub max_file: u64,
+    /// Total size of the copies held at once for one worker.
+    pub max_total: u64,
+    /// Free space that must remain on the destination volume once the copy is made.
+    pub free_margin: u64,
+    /// Try an APFS clone first (free and unbounded); `false` always makes a bounded copy.
+    pub clone: bool,
+}
+
+/// Production bounds: 8 GiB per image, 16 GiB at once, 2 GiB left free on the volume.
+pub const COPY_LIMITS: CopyLimits = CopyLimits {
+    max_file: 8 << 30,
+    max_total: 16 << 30,
+    free_margin: 2 << 30,
+    clone: true,
+};
+
+/// Images attached at once for one worker, attaches in progress included.
+const MAX_ATTACHED: usize = 8;
+
+/// Refuses a new attach when `attached` images plus `in_flight` attaches (the new one included)
+/// exceed [`MAX_ATTACHED`].
+fn attach_slots_ok(attached: usize, in_flight: usize) -> Result<(), String> {
+    if attached.saturating_add(in_flight) > MAX_ATTACHED {
+        return Err(format!(
+            "trop d'images montées pour l'analyse en cours (limite {MAX_ATTACHED})"
+        ));
+    }
+    Ok(())
+}
+
+/// `CLONE_NOOWNERCOPY` (`<sys/clonefile.h>`): the clone belongs to the daemon, not to the source's owner.
+#[cfg(target_os = "macos")]
+const CLONE_NOOWNERCOPY: u32 = 0x0002;
+
+#[cfg(target_os = "macos")]
+mod darwin {
+    use libc::{c_int, c_void, gid_t, uid_t};
+    /// `KAUTH_UID_NONE` / `KAUTH_GID_NONE` (`<sys/kauth.h>`): back to the process credentials.
+    pub const KAUTH_UID_NONE: uid_t = !0 - 100;
+    pub const KAUTH_GID_NONE: gid_t = !0 - 100;
+    extern "C" {
+        pub fn pthread_setugid_np(uid: uid_t, gid: gid_t) -> c_int;
+        pub fn acl_init(count: c_int) -> *mut c_void;
+        pub fn acl_set_fd(fd: c_int, acl: *mut c_void) -> c_int;
+        pub fn acl_free(obj: *mut c_void) -> c_int;
+    }
+}
+
+/// Root-owned folder (0711) holding the private copies of the images attached for the worker. Under
+/// the daemon's root, outside the worker's work folder, on the volume of the user's files when the
+/// layout allows it (so the copy is an APFS clone).
+pub fn attach_copies_dir(paths: &Paths) -> PathBuf {
+    paths.root.join("attach")
+}
+
+/// Bytes of the (non-cloned) copies of one worker: held until removed, and not yet written (the
+/// volume's free space does not show them yet).
+#[derive(Debug, Default)]
+struct CopyBudget {
+    held: u64,
+    pending: u64,
+}
+
+/// Reserves `len` bytes on `b` for a copy, given `free` bytes free now on the destination volume:
+/// the copies not yet written count against that space, every copy held against `max_total`.
+fn reserve_copy(
+    b: &mut CopyBudget,
+    limits: &CopyLimits,
+    len: u64,
+    free: u64,
+) -> Result<(), String> {
+    let needed = b
+        .pending
+        .saturating_add(len)
+        .saturating_add(limits.free_margin);
+    if free < needed {
+        return Err(format!(
+            "espace libre insuffisant pour copier l'image ({len} octets, {free} libres, {} en cours, marge {})",
+            b.pending, limits.free_margin
+        ));
+    }
+    match b.held.checked_add(len) {
+        Some(t) if t <= limits.max_total => {}
+        _ => {
+            return Err(format!(
+                "trop de copies d'images en cours ({} octets, limite {})",
+                b.held, limits.max_total
+            ))
+        }
+    }
+    b.held += len;
+    b.pending += len;
+    Ok(())
+}
+
+/// Where the copies of one worker go, their bounds, and the bytes they hold now.
+#[derive(Debug)]
+pub struct CopyArea {
+    pub base: PathBuf,
+    pub limits: CopyLimits,
+    budget: Arc<Mutex<CopyBudget>>,
+}
+
+impl CopyArea {
+    pub fn new(base: PathBuf, limits: CopyLimits) -> Self {
+        Self {
+            base,
+            limits,
+            budget: Arc::new(Mutex::new(CopyBudget::default())),
+        }
+    }
+
+    /// Bytes of the (non-cloned) copies held now.
+    pub fn used(&self) -> u64 {
+        self.budget.lock().unwrap_or_else(|e| e.into_inner()).held
+    }
+}
+
+/// Bytes reserved for a copy being written: given back to `pending` once written or abandoned.
+struct PendingWrite<'a> {
+    budget: &'a Mutex<CopyBudget>,
+    len: u64,
+}
+
+impl Drop for PendingWrite<'_> {
+    fn drop(&mut self) {
+        let mut b = self.budget.lock().unwrap_or_else(|e| e.into_inner());
+        b.pending = b.pending.saturating_sub(self.len);
+    }
+}
+
+/// Clears the BSD flags of `path` (not followed) so that it can be removed; nothing to do elsewhere.
+fn clear_flags(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            // SAFETY: `c` is a NUL-terminated path.
+            unsafe { libc::lchflags(c.as_ptr(), 0) };
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+}
+
+/// Removes the copies left by a previous run (daemon stopped while an image was attached).
+fn purge_private_copies(base: &Path) {
+    let Ok(rd) = std::fs::read_dir(base) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let r = match e.file_type() {
+            Ok(t) if t.is_dir() => {
+                if let Ok(inner) = std::fs::read_dir(&p) {
+                    for f in inner.flatten() {
+                        clear_flags(&f.path());
+                    }
+                }
+                clear_flags(&p);
+                std::fs::remove_dir_all(&p)
+            }
+            _ => {
+                clear_flags(&p);
+                std::fs::remove_file(&p)
+            }
+        };
+        if let Err(err) = r {
+            tracing::warn!(path = %p.display(), error = %err, "stale attach copy not removed");
+        }
+    }
+}
+
+/// Copy of an image made by the daemon for `hdiutil`, in its own root-owned folder: removed with its
+/// folder when dropped (detach, failed attach, worker stopped), its bytes given back to the area.
+#[derive(Debug)]
+pub struct PrivateCopy {
+    dir: PathBuf,
+    file: PathBuf,
+    reserved: u64,
+    budget: Arc<Mutex<CopyBudget>>,
+}
+
+impl PrivateCopy {
+    /// Path handed to `hdiutil` (never the one the worker sent).
+    pub fn path(&self) -> &Path {
+        &self.file
+    }
+
+    /// Removes the copy and its folder.
+    pub fn remove(self) {}
+}
+
+impl Drop for PrivateCopy {
+    fn drop(&mut self) {
+        clear_flags(&self.file);
+        match std::fs::remove_file(&self.file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                tracing::warn!(path = %self.file.display(), error = %e, "attach copy not removed")
+            }
+        }
+        if let Err(e) = std::fs::remove_dir(&self.dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(path = %self.dir.display(), error = %e, "attach copy folder not removed");
+            }
+        }
+        if self.reserved > 0 {
+            let mut b = self.budget.lock().unwrap_or_else(|e| e.into_inner());
+            b.held = b.held.saturating_sub(self.reserved);
+        }
+    }
+}
+
+/// Opens the image read-only, final component not followed, never as a terminal nor blocking.
+/// With `as_user` and a root daemon, the open is made on a dedicated thread carrying the worker's
+/// uid / gid: the daemon reads nothing the worker could not open itself.
+fn open_source(image: &Path, as_user: Option<(u32, u32)>) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let open = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+            .open(image)
+    };
+    let Some((uid, gid)) = as_user else {
+        return open();
+    };
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        return open();
+    }
+    std::thread::scope(|s| {
+        // This thread only opens the file, then ends with the identity it took.
+        s.spawn(|| {
+            become_on_this_thread(uid, gid)?;
+            let r = open();
+            restore_on_this_thread();
+            r
+        })
+        .join()
+        .unwrap_or_else(|_| Err(std::io::Error::other("ouverture de l'image interrompue")))
+    })
+}
+
+/// Gives the calling thread (and only it) the file-access identity `uid` / `gid`.
+fn become_on_this_thread(uid: u32, gid: u32) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: per-thread credentials; the thread is dedicated to one open and restored after.
+        if unsafe { darwin::pthread_setugid_np(uid, gid) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: the raw setgroups syscall, setfsgid and setfsuid only change the calling thread
+        // (the glibc setgroups wrapper would change the whole process); passing an invalid id
+        // (`u32::MAX`) to setfsgid / setfsuid changes nothing and returns the current one.
+        let ok = unsafe {
+            if libc::syscall(libc::SYS_setgroups, 0, std::ptr::null::<libc::gid_t>()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::setfsgid(gid);
+            libc::setfsuid(uid);
+            libc::setfsgid(u32::MAX) as u32 == gid && libc::setfsuid(u32::MAX) as u32 == uid
+        };
+        if !ok {
+            return Err(std::io::Error::other("identité de lecture refusée"));
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (uid, gid);
+        Err(std::io::Error::other(
+            "identité de lecture indisponible sur ce système",
+        ))
+    }
+}
+
+/// Back to the process credentials on the calling thread (macOS). Elsewhere nothing: the dedicated
+/// thread ends with the identity it took and serves nothing else.
+fn restore_on_this_thread() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: KAUTH_UID_NONE / KAUTH_GID_NONE drop the per-thread credentials.
+    unsafe {
+        darwin::pthread_setugid_np(darwin::KAUTH_UID_NONE, darwin::KAUTH_GID_NONE);
+    }
+}
+
+/// Path of an open file as the kernel resolved it.
+fn open_file_path(f: &std::fs::File) -> Result<PathBuf, String> {
+    use std::os::fd::AsRawFd;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
+        // SAFETY: F_GETPATH writes at most PATH_MAX bytes (NUL included) into `buf`, which is larger.
+        let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+        if r == -1 {
+            return Err(format!(
+                "chemin de l'image introuvable : {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..n])))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/self/fd/{}", f.as_raw_fd()))
+            .map_err(|e| format!("chemin de l'image introuvable : {e}"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = f.as_raw_fd();
+        Err("chemin de l'image introuvable sur ce système".into())
+    }
+}
+
+/// [`attach_allowed`] for the path the kernel gave for the opened image. The roots and the mount
+/// root are also compared resolved (`/tmp` is `/private/tmp` once resolved on macOS).
+fn real_path_allowed(real: &Path, roots: &[PathBuf], mount_root: &Path) -> bool {
+    let all = resolved_roots(roots);
+    resolved_mounts(mount_root)
+        .iter()
+        .any(|m| attach_allowed(real, &all, m))
+}
+
+/// The scan roots as given and as resolved (`/tmp` → `/private/tmp`).
+fn resolved_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = roots.to_vec();
+    all.extend(roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()));
+    all
+}
+
+/// `mount_root` as given and with only its grand-parent resolved: the work folder and its `mnt`
+/// belong to the worker, so they are compared as written, never followed.
+fn resolved_mounts(mount_root: &Path) -> Vec<PathBuf> {
+    let mut mounts = vec![mount_root.to_path_buf()];
+    let resolved = (|| {
+        let mnt = mount_root.file_name()?;
+        let work = mount_root.parent()?;
+        let base = std::fs::canonicalize(work.parent()?).ok()?;
+        Some(base.join(work.file_name()?).join(mnt))
+    })();
+    mounts.extend(resolved);
+    mounts
+}
+
+/// Creates (or checks) the folder of the private copies: a real folder of the daemon's user, 0711.
+fn ensure_copies_dir(base: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o711).create(base) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("dossier des copies d'images : {e}")),
+    }
+    let m = std::fs::symlink_metadata(base)
+        .map_err(|e| format!("dossier des copies d'images : {e}"))?;
+    // SAFETY: geteuid has no preconditions.
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
+        return Err("dossier des copies d'images refusé".into());
+    }
+    std::fs::set_permissions(base, std::fs::Permissions::from_mode(0o711))
+        .map_err(|e| format!("dossier des copies d'images : {e}"))
+}
+
+/// Extension kept on the copy (`hdiutil` reads some formats by their name), ASCII and short only.
+fn copy_name(image: &Path) -> String {
+    match image.extension().and_then(|e| e.to_str()) {
+        Some(e)
+            if !e.is_empty() && e.len() <= 16 && e.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            format!("image.{e}")
+        }
+        _ => "image".into(),
+    }
+}
+
+/// Places the content of the open image `src` at `copy.file`: an APFS clone made from the descriptor
+/// on macOS, otherwise (other volume, other file system, other system) a copy from the same
+/// descriptor, within the bounds of `area` (size, total held, free space), its bytes reserved on
+/// `copy` until it is dropped.
+fn place_copy(
+    src: &std::fs::File,
+    src_len: u64,
+    copy: &mut PrivateCopy,
+    area: &CopyArea,
+) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dirf = std::fs::File::open(&copy.dir).map_err(|e| format!("dossier de la copie : {e}"))?;
+    #[cfg(target_os = "macos")]
+    if area.limits.clone {
+        use std::os::unix::ffi::OsStrExt;
+        let name = copy.file.file_name().unwrap_or_default();
+        let cname = std::ffi::CString::new(name.as_bytes()).map_err(|_| "nom de copie invalide")?;
+        // SAFETY: both descriptors are open for the duration of the call; `cname` is NUL-terminated.
+        let r = unsafe {
+            libc::fclonefileat(
+                src.as_raw_fd(),
+                dirf.as_raw_fd(),
+                cname.as_ptr(),
+                CLONE_NOOWNERCOPY,
+            )
+        };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(libc::EXDEV) | Some(libc::ENOTSUP)) {
+            return Err(format!("clone de l'image : {e}"));
+        }
+    }
+    let lim = area.limits;
+    if src_len > lim.max_file {
+        return Err(format!(
+            "image trop grande pour être copiée ({src_len} octets, limite {})",
+            lim.max_file
+        ));
+    }
+    // Free space and reservation under the same lock: concurrent copies see each other's bytes.
+    let pending = {
+        let mut b = area.budget.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: an all-zero statvfs is a valid out-parameter.
+        let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `dirf` is open and `vfs` is a valid statvfs to fill.
+        if unsafe { libc::fstatvfs(dirf.as_raw_fd(), &mut vfs) } != 0 {
+            return Err(format!(
+                "espace libre inconnu pour la copie : {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        #[allow(clippy::unnecessary_cast)]
+        let free = (vfs.f_bavail as u64).saturating_mul(vfs.f_frsize as u64);
+        reserve_copy(&mut b, &lim, src_len, free)?;
+        copy.reserved = src_len;
+        PendingWrite {
+            budget: &area.budget,
+            len: src_len,
+        }
+    };
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&copy.file)
+        .map_err(|e| format!("copie de l'image : {e}"))?;
+    let mut reader = src.take(src_len.saturating_add(1));
+    let n = std::io::copy(&mut reader, &mut out).map_err(|e| format!("copie de l'image : {e}"))?;
+    if n != src_len {
+        return Err("l'image a changé pendant la copie".into());
+    }
+    // Written to the volume: its free space now shows the copy.
+    out.sync_all()
+        .map_err(|e| format!("copie de l'image : {e}"))?;
+    drop(pending);
+    Ok(())
+}
+
+/// Resets what a clone may carry over from its source (BSD flags, ACL) on the placed file.
+fn reset_placed(placed: &std::fs::File) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        let fd = placed.as_raw_fd();
+        // SAFETY: `fd` is open for the duration of the calls; the ACL is freed after use.
+        unsafe {
+            if libc::fchflags(fd, 0) != 0 {
+                return Err(format!(
+                    "copie de l'image : {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let acl = darwin::acl_init(0);
+            if acl.is_null() {
+                return Err("copie de l'image : ACL vide indisponible".into());
+            }
+            let r = darwin::acl_set_fd(fd, acl);
+            let e = std::io::Error::last_os_error();
+            darwin::acl_free(acl);
+            if r != 0
+                && !matches!(
+                    e.raw_os_error(),
+                    Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP)
+                )
+            {
+                return Err(format!("copie de l'image : {e}"));
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = placed;
+    Ok(())
+}
+
+/// Opens `image` with the worker's identity `as_user` (final component not followed), checks the
+/// opened file (regular file, kernel path inside `roots` or `mount_root`, a single name when it lies
+/// in the work folder), then copies it from the same descriptor into a fresh root-owned 0711 folder
+/// of `area` (file 0400, owned by `as_user` when the daemon is root). The returned copy is what
+/// `hdiutil` gets: what the worker does to `image` afterwards changes nothing.
+pub fn private_copy(
+    image: &Path,
+    roots: &[PathBuf],
+    mount_root: &Path,
+    area: &CopyArea,
+    as_user: Option<(u32, u32)>,
+) -> Result<PrivateCopy, String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+    let src = open_source(image, as_user).map_err(|e| format!("image illisible : {e}"))?;
+    let meta = src
+        .metadata()
+        .map_err(|e| format!("image illisible : {e}"))?;
+    if !meta.file_type().is_file() {
+        return Err("l'image n'est pas un fichier ordinaire".into());
+    }
+    let real = open_file_path(&src)?;
+    if !real_path_allowed(&real, roots, mount_root) {
+        return Err("image hors de l'analyse en cours".into());
+    }
+    // Un fichier du dossier de travail (images montées comprises) n'a qu'un seul nom.
+    if resolved_mounts(mount_root)
+        .iter()
+        .any(|m| real.starts_with(m))
+        && meta.nlink() != 1
+    {
+        return Err("image hors de l'analyse en cours".into());
+    }
+    ensure_copies_dir(&area.base)?;
+    let dir = area.base.join(uuid::Uuid::new_v4().simple().to_string());
+    std::fs::DirBuilder::new()
+        .mode(0o711)
+        .create(&dir)
+        .map_err(|e| format!("dossier de la copie : {e}"))?;
+    let mut copy = PrivateCopy {
+        file: dir.join(copy_name(&real)),
+        dir,
+        reserved: 0,
+        budget: area.budget.clone(),
+    };
+    std::fs::set_permissions(&copy.dir, std::fs::Permissions::from_mode(0o711))
+        .map_err(|e| format!("dossier de la copie : {e}"))?;
+    place_copy(&src, meta.len(), &mut copy, area)?;
+    let placed = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NOCTTY | libc::O_CLOEXEC)
+        .open(&copy.file)
+        .map_err(|e| format!("copie de l'image : {e}"))?;
+    if !placed
+        .metadata()
+        .map_err(|e| format!("copie de l'image : {e}"))?
+        .file_type()
+        .is_file()
+    {
+        return Err("copie de l'image invalide".into());
+    }
+    reset_placed(&placed)?;
+    // SAFETY: geteuid has no preconditions.
+    if let (Some((uid, gid)), 0) = (as_user, unsafe { libc::geteuid() }) {
+        std::os::unix::fs::fchown(&placed, Some(uid), Some(gid))
+            .map_err(|e| format!("copie de l'image : {e}"))?;
+    }
+    placed
+        .set_permissions(std::fs::Permissions::from_mode(0o400))
+        .map_err(|e| format!("copie de l'image : {e}"))?;
+    Ok(copy)
+}
+
 impl Conn {
     /// uid / groupes de ce worker tels que le noyau les voit : `sandbox::drop_privileges` ne lui
     /// laisse que son gid principal.
@@ -900,52 +1499,56 @@ impl Conn {
         if !attach_allowed(image, &roots, mount_root) {
             return Err("image hors de l'analyse en cours".into());
         }
+        // `hdiutil` gets a copy the daemon made from the file it opened and checked itself, never the
+        // worker's path (dropped, hence removed, on every error below).
+        let held = self
+            .attached
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        attach_slots_ok(held, self.attaching.load(Ordering::SeqCst))?;
+        let copy = private_copy(image, &roots, mount_root, &self.copies, self.run_as())?;
         let m = pb_engine::diskimage::hdiutil_attach(
-            image,
+            copy.path(),
             mount_root,
             self.run_as(),
             self.home.as_deref(),
             None,
         )?;
         if m.mounts.iter().any(|p| !p.starts_with(mount_root)) {
-            for t in m.detach_targets() {
-                if pb_engine::diskimage::hdiutil_detach(&t, self.run_as()) {
-                    break;
-                }
+            Attachment {
+                targets: m.detach_targets(),
+                copy,
             }
+            .detach(self.run_as());
             return Err("point de montage inattendu".into());
         }
         self.attached
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(m.detach_targets());
+            .push(Attachment {
+                targets: m.detach_targets(),
+                copy,
+            });
         Ok(m)
     }
 
-    /// Detach an image this worker had attached (any of its targets names it).
+    /// Detach an image this worker had attached (any of its targets names it), then remove its copy.
     fn detach_for_worker(&self, target: &str) {
-        let set = {
+        let att = {
             let mut a = self.attached.lock().unwrap_or_else(|e| e.into_inner());
-            match a.iter().position(|s| s.iter().any(|t| t == target)) {
+            match a.iter().position(|s| s.targets.iter().any(|t| t == target)) {
                 Some(i) => a.remove(i),
                 None => return,
             }
         };
-        for t in set {
-            if pb_engine::diskimage::hdiutil_detach(&t, self.run_as()) {
-                break;
-            }
-        }
+        att.detach(self.run_as());
     }
 
     fn detach_all(&self) {
-        let sets = std::mem::take(&mut *self.attached.lock().unwrap_or_else(|e| e.into_inner()));
-        for set in sets {
-            for t in set {
-                if pb_engine::diskimage::hdiutil_detach(&t, self.run_as()) {
-                    break;
-                }
-            }
+        let all = std::mem::take(&mut *self.attached.lock().unwrap_or_else(|e| e.into_inner()));
+        for att in all {
+            att.detach(self.run_as());
         }
     }
 }
@@ -1212,6 +1815,7 @@ impl WorkerEngine {
             s.message = None;
         });
         spawn_inproc_reaper(Arc::downgrade(&w.inproc));
+        purge_private_copies(&attach_copies_dir(paths));
         let c = w.spawn(cfg).map_err(BackendError::Failed)?;
         *w.conn.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
         Ok(w)
@@ -1291,6 +1895,7 @@ impl WorkerEngine {
             cfg_sent: Mutex::new(String::new()),
             work_dir: Mutex::new(None),
             attached: Mutex::new(Vec::new()),
+            copies: CopyArea::new(attach_copies_dir(&self.paths), COPY_LIMITS),
             scan_roots: Mutex::new(HashMap::new()),
             attaching: std::sync::atomic::AtomicUsize::new(0),
             verify_tx,
@@ -2973,11 +3578,255 @@ mod tests {
         ));
     }
 
+    /// Copy area of a test, with bounds that can be made small.
+    fn test_area(base: PathBuf, max_file: u64, max_total: u64, free_margin: u64) -> CopyArea {
+        CopyArea::new(
+            base,
+            CopyLimits {
+                max_file,
+                max_total,
+                free_margin,
+                clone: false,
+            },
+        )
+    }
+
+    /// An identity other than root when the tests run as root, the current one otherwise.
+    fn test_identity() -> (u32, u32) {
+        // SAFETY: geteuid / getuid / getgid have no preconditions.
+        unsafe {
+            if libc::geteuid() == 0 {
+                (65534, 65534)
+            } else {
+                (libc::getuid(), libc::getgid())
+            }
+        }
+    }
+
+    /// Makes `p` readable (and traversable) by everyone, for the identity of [`test_identity`].
+    fn open_up(p: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn attach_uses_a_private_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        open_up(d.path(), 0o755);
+        let root = d.path().join("Downloads");
+        std::fs::create_dir(&root).unwrap();
+        open_up(&root, 0o755);
+        let image = root.join("a.dmg");
+        std::fs::write(&image, b"koly image bytes").unwrap();
+        open_up(&image, 0o644);
+        let mnt = d.path().join("work/mnt");
+        let base = d.path().join("state/attach");
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        let area = CopyArea::new(base.clone(), COPY_LIMITS);
+        let (uid, gid) = test_identity();
+        let copy = private_copy(
+            &image,
+            std::slice::from_ref(&root),
+            &mnt,
+            &area,
+            Some((uid, gid)),
+        )
+        .unwrap();
+        let path = copy.path().to_path_buf();
+        let dir = path.parent().unwrap().to_path_buf();
+        assert_ne!(path, image);
+        assert!(path.starts_with(&base));
+        assert_eq!(std::fs::read(&path).unwrap(), b"koly image bytes");
+        let meta = |p: &Path| std::fs::symlink_metadata(p).unwrap();
+        let mode = |p: &Path| meta(p).permissions().mode() & 0o7777;
+        assert_eq!(mode(&path), 0o400);
+        assert_eq!((meta(&path).uid(), meta(&path).gid()), (uid, gid));
+        assert_eq!(mode(&dir), 0o711);
+        assert_eq!(mode(&base), 0o711);
+        // SAFETY: geteuid has no preconditions.
+        let me = unsafe { libc::geteuid() };
+        assert_eq!(meta(&dir).uid(), me);
+        // The original is untouched.
+        assert_eq!(std::fs::read(&image).unwrap(), b"koly image bytes");
+        copy.remove();
+        assert!(!path.exists());
+        assert!(!dir.exists());
+        assert!(base.exists());
+        assert_eq!(area.used(), 0);
+    }
+
+    #[test]
+    fn copy_source_is_read_with_the_given_identity() {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            return; // Only root can take another identity.
+        }
+        let d = tempfile::tempdir().unwrap();
+        open_up(d.path(), 0o755);
+        let root = d.path().join("scan");
+        std::fs::create_dir(&root).unwrap();
+        open_up(&root, 0o755);
+        let image = root.join("p.dmg");
+        std::fs::write(&image, b"z").unwrap();
+        open_up(&image, 0o600);
+        let mnt = d.path().join("work/mnt");
+        let area = CopyArea::new(d.path().join("attach"), COPY_LIMITS);
+        let roots = std::slice::from_ref(&root);
+        let e = private_copy(&image, roots, &mnt, &area, Some(test_identity())).unwrap_err();
+        assert!(e.contains("illisible"), "{e}");
+        // Once readable by that identity, the same file is copied.
+        open_up(&image, 0o644);
+        let c = private_copy(&image, roots, &mnt, &area, Some(test_identity())).unwrap();
+        assert_eq!(std::fs::read(c.path()).unwrap(), b"z");
+        // The daemon's own identity is left as it was on this thread.
+        let e = std::fs::File::create(d.path().join("still-root"));
+        assert!(e.is_ok());
+    }
+
+    #[test]
+    fn attach_copy_refuses_what_is_not_a_bounded_regular_file() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("scan");
+        std::fs::create_dir(&root).unwrap();
+        let mnt = d.path().join("work/mnt");
+        let base = d.path().join("attach");
+        let roots = std::slice::from_ref(&root);
+        let big = test_area(base.clone(), 1 << 20, 1 << 20, 0);
+        // A folder.
+        std::fs::create_dir(root.join("b.dmg")).unwrap();
+        assert!(private_copy(&root.join("b.dmg"), roots, &mnt, &big, None).is_err());
+        // A FIFO (opened without blocking, then refused).
+        let fifo = root.join("c.dmg");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c` is a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(private_copy(&fifo, roots, &mnt, &big, None).is_err());
+        // Outside the roots.
+        let other = d.path().join("elsewhere.dmg");
+        std::fs::write(&other, b"x").unwrap();
+        assert!(private_copy(&other, roots, &mnt, &big, None).is_err());
+        // Size limit: at the limit it is copied, one byte more is refused and nothing is left.
+        let img = root.join("d.dmg");
+        std::fs::write(&img, vec![7u8; 64]).unwrap();
+        let ok =
+            private_copy(&img, roots, &mnt, &test_area(base.clone(), 64, 64, 0), None).unwrap();
+        assert_eq!(std::fs::read(ok.path()).unwrap().len(), 64);
+        ok.remove();
+        let e =
+            private_copy(&img, roots, &mnt, &test_area(base.clone(), 63, 64, 0), None).unwrap_err();
+        assert!(e.contains("trop grande"), "{e}");
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
+        // A file inside the mount root is allowed too.
+        std::fs::create_dir_all(mnt.join("img-1")).unwrap();
+        std::fs::write(mnt.join("img-1/inner.dmg"), b"y").unwrap();
+        let inner = private_copy(&mnt.join("img-1/inner.dmg"), &[], &mnt, &big, None).unwrap();
+        assert_eq!(std::fs::read(inner.path()).unwrap(), b"y");
+        // Dropping the copy removes it as well.
+        drop(inner);
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
+        assert_eq!(big.used(), 0);
+    }
+
+    #[test]
+    fn copies_held_at_once_are_bounded() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("scan");
+        std::fs::create_dir(&root).unwrap();
+        let mnt = d.path().join("work/mnt");
+        let roots = std::slice::from_ref(&root);
+        let (a, b) = (root.join("a.dmg"), root.join("b.dmg"));
+        std::fs::write(&a, vec![1u8; 60]).unwrap();
+        std::fs::write(&b, vec![2u8; 60]).unwrap();
+        let area = test_area(d.path().join("attach"), 100, 100, 0);
+        let first = private_copy(&a, roots, &mnt, &area, None).unwrap();
+        assert_eq!(area.used(), 60);
+        let e = private_copy(&b, roots, &mnt, &area, None).unwrap_err();
+        assert!(e.contains("trop de copies"), "{e}");
+        assert_eq!(area.used(), 60);
+        // Once the first one is gone, the second fits.
+        drop(first);
+        assert_eq!(area.used(), 0);
+        let second = private_copy(&b, roots, &mnt, &area, None).unwrap();
+        assert_eq!(std::fs::read(second.path()).unwrap(), vec![2u8; 60]);
+        drop(second);
+        // Not enough room left on the volume after the copy: refused, nothing reserved.
+        let tight = test_area(d.path().join("attach"), 100, 100, u64::MAX / 2);
+        let e = private_copy(&a, roots, &mnt, &tight, None).unwrap_err();
+        assert!(e.contains("espace libre"), "{e}");
+        assert_eq!(tight.used(), 0);
+        assert_eq!(
+            std::fs::read_dir(d.path().join("attach")).unwrap().count(),
+            0
+        );
+    }
+
+    #[test]
+    fn concurrent_copies_share_the_free_space() {
+        let lim = CopyLimits {
+            max_file: 1000,
+            max_total: 1000,
+            free_margin: 10,
+            clone: false,
+        };
+        let mut b = CopyBudget::default();
+        // Two copies of 60 bytes started at once, 120 bytes free: the second one would not fit.
+        reserve_copy(&mut b, &lim, 60, 120).unwrap();
+        let e = reserve_copy(&mut b, &lim, 60, 120).unwrap_err();
+        assert!(e.contains("espace libre"), "{e}");
+        assert_eq!((b.held, b.pending), (60, 60));
+        // Once the first one is written, the volume shows it and the second one is judged on that.
+        let m = Mutex::new(b);
+        drop(PendingWrite {
+            budget: &m,
+            len: 60,
+        });
+        let mut b = m.into_inner().unwrap();
+        assert_eq!((b.held, b.pending), (60, 0));
+        reserve_copy(&mut b, &lim, 60, 70).unwrap();
+        assert_eq!((b.held, b.pending), (120, 60));
+        // The total held stays bounded whatever the free space.
+        let small = CopyLimits {
+            max_total: 150,
+            ..lim
+        };
+        let e = reserve_copy(&mut b, &small, 60, u64::MAX).unwrap_err();
+        assert!(e.contains("trop de copies"), "{e}");
+    }
+
+    #[test]
+    fn attached_images_per_worker_are_bounded() {
+        assert!(attach_slots_ok(0, 1).is_ok());
+        assert!(attach_slots_ok(MAX_ATTACHED - 1, 1).is_ok());
+        assert!(attach_slots_ok(MAX_ATTACHED - 2, 2).is_ok());
+        let e = attach_slots_ok(MAX_ATTACHED, 1).unwrap_err();
+        assert!(e.contains("trop d'images"), "{e}");
+        assert!(attach_slots_ok(MAX_ATTACHED - 1, 2).is_err());
+        assert!(attach_slots_ok(usize::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn stale_attach_copies_are_purged() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join("attach");
+        std::fs::create_dir_all(base.join("0123abcd")).unwrap();
+        std::fs::write(base.join("0123abcd/image.dmg"), b"x").unwrap();
+        purge_private_copies(&base);
+        assert!(base.exists());
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0);
+    }
+
     #[test]
     fn attach_refuses_non_normal_paths() {
         let mnt = Path::new("/private/tmp/parabellum-scan-501-ab/mnt");
         let roots = vec![PathBuf::from("/Users/q/Downloads")];
         assert!(!attach_allowed(&mnt.join("../x.dmg"), &roots, mnt));
+        // Un dossier voisin dont le nom prolonge celui de la racine n'est pas dans la racine.
+        assert!(!attach_allowed(
+            Path::new("/Users/q/Downloads!/x.dmg"),
+            &roots,
+            mnt
+        ));
         assert!(!attach_allowed(&mnt.join("img-1/../../x.dmg"), &roots, mnt));
         assert!(!attach_allowed(
             Path::new("/Users/q/Downloads/../x.dmg"),

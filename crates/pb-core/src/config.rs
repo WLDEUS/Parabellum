@@ -585,6 +585,11 @@ pub struct DnsConfig {
     pub listen: String,
     /// dnscrypt-proxy `server_names` (public resolvers list names).
     pub upstream_servers: Vec<String>,
+    /// Send the encrypted queries through a relay run by another operator than the resolver (Anonymized
+    /// DNSCrypt): the resolver no longer sees our IP address, the relay sees it but not the names. Only
+    /// used while `enabled`; replaces `upstream_servers` by pinned servers. Falls back to direct
+    /// encrypted DNS when the relays fail ([`crate::model::DnsStatus::relay_active`] tells which).
+    pub private_relay: bool,
     pub block_malware: bool,
     pub block_ads: bool,
     pub block_trackers: bool,
@@ -602,6 +607,7 @@ impl Default for DnsConfig {
                 "cloudflare".into(),
                 "quad9-doh-ip4-port443-filter-pri".into(),
             ],
+            private_relay: false,
             block_malware: true,
             block_ads: true,
             block_trackers: true,
