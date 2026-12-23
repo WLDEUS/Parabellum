@@ -9,6 +9,7 @@ build = "build.rs"
 
 [dependencies]
 pb-core = { workspace = true }
+pb-identity = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 minisign-verify = { workspace = true }

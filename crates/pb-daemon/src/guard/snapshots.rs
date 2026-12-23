@@ -448,9 +448,8 @@ async fn stage_and_hand_over(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .uid(user.uid)
-        .gid(gid);
+        .kill_on_drop(true);
+    pb_identity::run_as(cmd.as_std_mut(), user.uid, gid);
     match tokio::time::timeout(Duration::from_secs(1800), cmd.output()).await {
         Ok(Ok(o)) if o.status.success() => Ok(dest.to_string_lossy().to_string()),
         Ok(Ok(o)) => Err(internal(format!(
