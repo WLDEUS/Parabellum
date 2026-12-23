@@ -264,6 +264,13 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(reencoded["privacy"]?["virustotal_api_key"], .null)
     }
 
+    /// Set by hand in the daemon's configuration: saving from the app must not erase it.
+    func testMailAgentAuthservIdSurvivesARoundTrip() throws {
+        let json = Data(#"{"mail_agent":{"authserv_id":"mx.example.org"}}"#.utf8)
+        let config = try JSONDecoder().decode(Config.self, from: json)
+        XCTAssertEqual(try JSONValue(encoding: config)["mail_agent"]?["authserv_id"], .string("mx.example.org"))
+    }
+
     func testPartialConfigUsesDefaults() throws {
         let partial = try JSONDecoder().decode(Config.self, from: Data(#"{"dns":{"enabled":true}}"#.utf8))
         XCTAssertTrue(partial.dns.enabled)

@@ -439,6 +439,17 @@ public struct RemovalRequest: Codable, Sendable, Hashable, Identifiable {
         brokerEmail != nil && !status.isClosed && status != .needsForm && status != .needsYou && status != .unknown
     }
 
+    /// A fixed-text reply can be produced: they ask for an identity document or information, or refuse
+    /// (same rule as the daemon, `replies.rs`).
+    public var canReply: Bool {
+        guard brokerEmail != nil else { return false }
+        switch status {
+        case .needsYou: return lastReplyKind == .identityRequested || lastReplyKind == .infoRequested
+        case .refused: return lastReplyKind == .refused
+        default: return false
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case brokerId = "broker_id"

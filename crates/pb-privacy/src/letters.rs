@@ -121,7 +121,7 @@ pub fn format_date(ts: i64, lang: Lang) -> String {
     }
 }
 
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     s.trim()
         .chars()
         .filter(|c| !c.is_control() || *c == '\n')
@@ -204,7 +204,7 @@ fn is_french_resident(p: &IdentityProfile) -> bool {
     p.country.trim().is_empty() || p.country.trim().eq_ignore_ascii_case("FR")
 }
 
-fn authority_phrase(p: &IdentityProfile, lang: Lang) -> &'static str {
+pub(crate) fn authority_phrase(p: &IdentityProfile, lang: Lang) -> &'static str {
     match (lang, is_french_resident(p)) {
         (Lang::Fr, true) => "la Commission nationale de l'informatique et des libertés (CNIL)",
         (Lang::Fr, false) => "l'autorité de contrôle compétente",
