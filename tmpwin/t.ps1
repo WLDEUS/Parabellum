@@ -3,7 +3,7 @@ $src = "$PWD\tmpwin"; $W = "C:\pbt"; mkdir $W | Out-Null; Get-Command sshd -Erro
 & python -m pip install -q asyncssh 2>&1 | Select-Object -Last 1
 $git = "C:\Program Files\Git\usr\bin"
 & ssh.exe -V
-& "$git\ssh-keygen.exe" -q -t ed25519 -N '""' -f /c/pbt/hk; & "$git\ssh-keygen.exe" -q -t ed25519 -N '""' -f /c/pbt/k
+& "$git\ssh-keygen.exe" -q -t ed25519 -N '' -f /c/pbt/hk; & "$git\ssh-keygen.exe" -q -t ed25519 -N '' -f /c/pbt/k
 $usr = $env:USERNAME
 $pub = (Get-Content $W\k.pub -Raw).Trim(); $hpub = (Get-Content $W\hk.pub -Raw).Trim()
 [IO.File]::WriteAllText("$W\ak", "restrict,port-forwarding,command=`"/usr/bin/false`" $pub`n")

@@ -55,6 +55,8 @@ copy /y "%~f0" "%WORK%\lanceur.cmd" >nul || goto stop
 "%WORK%\lanceur.cmd" --suite
 
 :run
+if not defined TOKEN exit /b 1
+if not defined WORK exit /b 1
 cd /d "%WORK%" || exit /b 1
 echo   Le code de la cle est demande a chaque essai. / The passphrase is asked at each attempt.
 
@@ -106,6 +108,8 @@ exit /b 0
 
 rem Processus a part : le tunnel. / Separate process: the tunnel.
 :tunnel
+if not defined TOKEN exit /b 1
+if not defined WORK exit /b 1
 "%SSH%" -N -T -F none -i "%WORK%\cle" -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o UserKnownHostsFile=hote -o GlobalKnownHostsFile=hote -o HostKeyAlias=parabellum -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UpdateHostKeys=no -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -E ssh.log -o LogLevel=VERBOSE -L 127.0.0.1:%PORT%:127.0.0.1:@PORT_INVITE@ -p %3 -l @COMPTE@ %2
 echo 1 >fini
 exit
@@ -113,6 +117,8 @@ exit
 rem Processus a part : le navigateur, toujours avec un profil neuf, jamais le profil habituel.
 rem Separate process: the browser, always with a new profile, never the usual one.
 :browser
+if not defined TOKEN exit /b 1
+if not defined WORK exit /b 1
 set "PROFILE=%WORK%\profil"
 mkdir "%PROFILE%" || goto manual
 set "CHROMIUM="
