@@ -268,6 +268,8 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
     /// Secret (app password); redacted over IPC.
     public var imapPassword: String?
     public var mailbox: String = "INBOX"
+    /// `authserv-id` of the mail provider, set by hand in the configuration: kept when the app saves.
+    public var authservId: String?
     /// Ollama library model (`name:tag`).
     public var model: String = "qwen3:4b-instruct"
     public var idleMinutes: Int = 10
@@ -276,8 +278,6 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
     /// Obsidian notes folder (`~/…`, empty = no notes).
     public var notesDir: String = "~/Documents/Parabellum RGPD"
     public var maxMessagesPerRun: Int = 50
-    /// Exact `authserv-id` of the mail provider. Not shown in the app; set in the daemon's config file.
-    public var authservId: String?
 
     public init() {}
 
@@ -288,12 +288,12 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         case imapUsername = "imap_username"
         case imapPassword = "imap_password"
         case mailbox, model
+        case authservId = "authserv_id"
         case idleMinutes = "idle_minutes"
         case requireAcPower = "require_ac_power"
         case intervalHours = "interval_hours"
         case notesDir = "notes_dir"
         case maxMessagesPerRun = "max_messages_per_run"
-        case authservId = "authserv_id"
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,13 +305,13 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         imapUsername = try c.decodeOr(.imapUsername, imapUsername)
         imapPassword = try c.decodeIfPresent(String.self, forKey: .imapPassword)
         mailbox = try c.decodeOr(.mailbox, mailbox)
+        authservId = try c.decodeIfPresent(String.self, forKey: .authservId)
         model = try c.decodeOr(.model, model)
         idleMinutes = try c.decodeOr(.idleMinutes, idleMinutes)
         requireAcPower = try c.decodeOr(.requireAcPower, requireAcPower)
         intervalHours = try c.decodeOr(.intervalHours, intervalHours)
         notesDir = try c.decodeOr(.notesDir, notesDir)
         maxMessagesPerRun = try c.decodeOr(.maxMessagesPerRun, maxMessagesPerRun)
-        authservId = try c.decodeIfPresent(String.self, forKey: .authservId)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -326,17 +326,17 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
             try c.encodeNil(forKey: .imapPassword)
         }
         try c.encode(mailbox, forKey: .mailbox)
+        if let authservId {
+            try c.encode(authservId, forKey: .authservId)
+        } else {
+            try c.encodeNil(forKey: .authservId)
+        }
         try c.encode(model, forKey: .model)
         try c.encode(idleMinutes, forKey: .idleMinutes)
         try c.encode(requireAcPower, forKey: .requireAcPower)
         try c.encode(intervalHours, forKey: .intervalHours)
         try c.encode(notesDir, forKey: .notesDir)
         try c.encode(maxMessagesPerRun, forKey: .maxMessagesPerRun)
-        if let authservId {
-            try c.encode(authservId, forKey: .authservId)
-        } else {
-            try c.encodeNil(forKey: .authservId)
-        }
     }
 
     /// Same rules as `MailAgentConfig::validate` in Rust (messages in French).
