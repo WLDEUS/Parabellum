@@ -1,0 +1,7 @@
+Authentication-Results: mx1.free.fr; dmarc=pass header.from=acme.example
+From: dpo@acme.example
+To: me@free.fr
+Subject: Re: demande
+
+Fait.
+..
