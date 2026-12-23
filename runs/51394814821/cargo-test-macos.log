@@ -1,0 +1,243 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:84:1
+   |
+84 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:81:1
+   |
+81 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:82:1
+   |
+82 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:51:1
+   |
+51 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling digest v0.10.7
+   Compiling tokio v1.54.1
+   Compiling salsa20 v0.10.2
+   Compiling sha2 v0.10.9
+   Compiling signature v2.2.0
+   Compiling hmac v0.12.1
+   Compiling rsa v0.9.10
+   Compiling ssh-encoding-fork-arti v0.2.0
+   Compiling tor-llcrypto v0.49.0
+   Compiling tor-bytes v0.49.0
+   Compiling tor-checkable v0.49.0
+   Compiling ssh-cipher-fork-arti v0.2.0
+   Compiling ssh-key-fork-arti v0.6.7
+   Compiling tor-cert v0.49.0
+   Compiling tor-protover v0.49.0
+   Compiling tor-key-forge v0.49.0
+   Compiling tokio-util v0.7.20
+   Compiling async_executors v0.7.0
+   Compiling tor-rtcompat v0.49.0
+   Compiling async-compression v0.4.51
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper v1.12.0
+   Compiling tor-async-utils v0.49.0
+   Compiling tor-log-ratelim v0.49.0
+   Compiling tor-config v0.49.0
+   Compiling tor-socksproto v0.49.0
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling tower-http v0.6.11
+   Compiling tor-memquota v0.49.0
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling tor-units v0.49.0
+   Compiling tor-hscrypto v0.49.0
+   Compiling tor-linkspec v0.49.0
+   Compiling tor-keymgr v0.49.0
+   Compiling tor-cell v0.49.0
+   Compiling tor-netdoc v0.49.0
+   Compiling tor-proto v0.49.0
+   Compiling cranelift-codegen v0.135.12
+   Compiling tor-netdir v0.49.0
+   Compiling tor-relay-selection v0.49.0
+   Compiling tor-dircommon v0.49.0
+   Compiling tor-guardmgr v0.49.0
+   Compiling tor-chanmgr v0.49.0
+   Compiling tor-circmgr v0.49.0
+   Compiling tor-consdiff v0.49.0
+   Compiling wasmtime-environ v48.0.12
+   Compiling tor-dirclient v0.49.0
+   Compiling tor-dirmgr v0.49.0
+   Compiling wasmtime-internal-unwinder v48.0.12
+   Compiling tor-hsservice v0.49.0
+   Compiling tor-hsclient v0.49.0
+   Compiling cranelift-frontend v0.135.12
+   Compiling cranelift-native v0.135.12
+   Compiling wasmtime-internal-cranelift v48.0.12
+   Compiling arti-client v0.49.0
+   Compiling lettre v0.11.26
+   Compiling async-imap v0.12.0
+   Compiling pb-ml v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-ml)
+   Compiling wasmtime v48.0.12
+   Compiling pb-privacy v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-privacy)
+   Compiling pb-transfer v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-transfer)
+   Compiling yara-x v1.22.0
+   Compiling pbkdf2 v0.12.2
+   Compiling rtoolbox v0.0.6
+   Compiling rpassword v7.5.4
+   Compiling scrypt v0.11.0
+   Compiling ct-codecs v1.1.8
+   Compiling minisign v0.7.9
+   Compiling pb-updater v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-updater)
+   Compiling pb-cli v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-cli)
+   Compiling pb-intel v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-intel)
+   Compiling pb-vpn v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-vpn)
+   Compiling pb-engine v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-engine)
+   Compiling pb-dns v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-dns)
+   Compiling pb-monitor v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-monitor)
+   Compiling pb-daemon v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-daemon)
+   Compiling pb-core v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-core)
+    Finished `release` profile [optimized] target(s) in 13m 46s
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-cli/dfe040a4b1656272/out/pb_cli-dfe040a4b1656272)
+
+running 115 tests
+test audit::apps::tests::codesign_parsing ... ok
+test audit::extensions::tests::firefox_addons ... ok
+test audit::extensions::tests::host_patterns ... ok
+test audit::extensions::tests::pluginkit_output ... ok
+test audit::extensions::tests::chromium_settings ... ok
+test audit::tests::lan_table ... ok
+test audit::tests::classification ... ok
+test clean::tests::apply_moves_to_trash_with_unique_names ... ok
+test clean::tests::apply_permanent_and_dry_run ... ok
+test clean::tests::apply_refusals ... ok
+test clean::tests::bundle_id_rules ... ok
+test clean::tests::browser_profiles_and_cookies ... ok
+test clean::tests::deny_list ... ok
+test clean::tests::caches_skip_apple_and_claimed_entries ... ok
+test clean::tests::developer_caches_never_touch_projects ... ok
+test clean::tests::in_use_items_are_skipped ... ok
+test clean::tests::downloads_old_installers_only ... ok
+test clean::tests::large_old_files_outside_library ... ok
+test clean::tests::logs_only_old_files ... ok
+test clean::tests::plan_from_selection_and_wire_format ... ok
+test clean::tests::tool_output_parsers ... ok
+test clean::tests::trash_is_emptied_not_removed ... ok
+test cli::tests::definition_is_valid ... ok
+test cli::tests::global_flags_anywhere ... ok
+test cli::tests::nested_commands ... ok
+test clean::tests::leftovers_conservative_matching ... ok
+test cli::tests::resolve_accepts_negative_ids ... ok
+test cli::tests::wire_enums ... ok
+test cli::tests::scan_args ... ok
+test client::tests::connect_error_mentions_path ... ok
+test client::tests::only_root_answers_on_the_default_socket ... ok
+test client::tests::request_response_and_events ... ok
+test commands::tests::admin_commands_need_sudo ... ok
+test commands::tests::exit_codes ... ok
+test commands::tests::relative_paths_become_absolute ... ok
+test commands::tests::config_files ... ok
+test commands::tests::scan_without_sudo_ends_with_the_counters ... ok
+test commands::tests::unreachable_daemon_is_exit_2 ... ok
+test format::tests::alerts_and_jobs ... ok
+test format::tests::events_are_single_lines ... ok
+test format::tests::posture_table ... ok
+test format::tests::status_text ... ok
+test format::tests::tables_align ... ok
+test format::tests::units ... ok
+test identity::tests::arguments_and_admin ... ok
+test identity::tests::incomplete_restore_is_an_error ... ok
+test identity::tests::texts ... ok
+test intel::tests::renders_status_and_verdict ... ok
+test protect::tests::admin_classification ... ok
+test protect::tests::draft_files_never_follow_links ... ok
+test protect::tests::eml_is_valid_and_utf8 ... ok
+test protect::tests::eml_recipient_cannot_inject_headers ... ok
+test protect::tests::formats ... ok
+test audit::apps::tests::resolution_and_reset_validation ... ok
+test transfer::tests::encrypted_file_must_be_an_ordinary_one ... ok
+test transfer::tests::events_are_those_the_app_decodes ... ok
+test transfer::tests::events_of_a_direct_transfer ... ok
+test transfer::tests::forget_deletes_the_state_of_tor ... ok
+test transfer::tests::interrupted_extraction_and_encryption_leave_nothing ... ok
+test transfer::tests::link_of_a_direct_transfer_is_refused ... ok
+test transfer::tests::closed_stdin_stops_a_reception_without_leftovers ... ok
+test transfer::tests::metadata_is_removed_from_the_copies_only ... ok
+test transfer::tests::no_argument_holds_a_secret ... ok
+test transfer::tests::office_documents_are_cleaned_inside_or_announced ... ok
+test transfer::tests::old_staging_folders_are_removed ... ok
+test transfer::tests::output_inside_a_source_is_refused ... ok
+test transfer::tests::pack_then_receive_round_trip ... ok
+test commands::tests::scan_with_sudo_ends_even_if_the_result_is_not_stored ... ok
+test transfer::tests::root_is_refused ... ok
+test transfer::tests::stdin_lines_leave_nothing_in_the_buffer ... ok
+test transfer::tests::text_output ... ok
+test transfer::tests::tor_folder_is_private ... ok
+test travel::tests::text_and_admin ... ok
+test vault::shred::tests::directories_links_and_hard_links ... ok
+test vault::shred::tests::overwrite_replaces_every_byte ... ok
+test vault::shred::tests::overwrites_then_deletes_file ... ok
+test vault::shred::tests::refusals_touch_nothing ... ok
+test vault::shred::tests::rng_is_deterministic_per_seed_and_fills_tails ... ok
+test vault::shred::tests::rules_home ... ok
+test vault::shred::tests::rules_vault_and_volumes ... ok
+test vault::shred::tests::sparse_files_keep_holes ... ok
+test vault::shred::tests::symlinked_parent_is_resolved_then_checked ... ok
+test vault::shred::tests::top_level_symlink_removes_only_the_link ... ok
+test vault::shred::tests::trash_listing ... ok
+test vault::shred::tests::vault_zone_deletes_without_overwrite ... ok
+test vault::tests::a_plain_image_is_never_mounted_as_a_vault ... ok
+test vault::tests::attach_and_detach ... ok
+test vault::tests::cli_parsing ... ok
+test vault::tests::create_passes_password_on_stdin_only ... ok
+test vault::tests::create_validation ... ok
+test vault::tests::custom_mountpoint_must_be_empty_and_is_cleaned_up ... ok
+test vault::tests::destroy_checks_shape_and_lock ... ok
+test vault::tests::encrypt_file_copies_it_alone_and_verifies ... ok
+test vault::tests::encrypt_folder_copies_verifies_and_locks ... ok
+test vault::tests::encrypt_folder_refuses_unsafe_sources ... ok
+test vault::tests::encrypt_folder_removes_its_package_when_the_copy_differs ... ok
+test vault::tests::fixtures_match_serde ... ok
+test vault::tests::json_contract ... ok
+test vault::tests::names_paths_and_warnings ... ok
+test vault::tests::recent_items_skip_hidden_and_sort ... ok
+test vault::tests::resize_compact_chpass ... ok
+test vault::tests::root_is_refused ... ok
+test vault::tests::secrets_from_stdin ... ok
+test vault::tests::status_without_vault ... ok
+test vault::tools::tests::attach_plist ... ok
+test vault::tools::tests::create_and_bundle_plists ... ok
+test vault::tools::tests::errors ... ok
+test vault::tools::tests::filevault ... ok
+test vault::tools::tests::info_plist ... ok
+test vault::tools::tests::lsof_output ... ok
+test vault::tools::tests::sizes ... ok
+test vault::tools::tests::system_runner_uses_stdin_and_timeout ... ok
+test vault::tools::tests::whole_disks ... ok
+test transfer::tests::password_is_asked_and_retried ... ok
+test transfer::tests::links has been running for over 60 seconds
