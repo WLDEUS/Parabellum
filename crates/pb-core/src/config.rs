@@ -961,7 +961,8 @@ pub struct MailAgentConfig {
     /// Exact `authserv-id` of the `Authentication-Results` added by your mail provider. Unset: told from
     /// `imap_host`. Set it when answers are ignored for lack of authentication.
     pub authserv_id: Option<String>,
-    /// Ollama library model (`name:tag`, no namespace). Default: Qwen3 4B (Q4_K_M, about 2.5 GB, 16 GB Macs).
+    /// Ollama library model (`name:tag`, no namespace). Default: Qwen3 4B Instruct (Q4_K_M, about 2.5 GB,
+    /// 16 GB Macs). See [`Self::local_model`].
     pub model: String,
     /// Run once the keyboard and mouse have been idle this long.
     pub idle_minutes: u32,
@@ -985,7 +986,7 @@ impl Default for MailAgentConfig {
             imap_password: None,
             mailbox: "INBOX".into(),
             authserv_id: None,
-            model: "qwen3:4b".into(),
+            model: DEFAULT_LOCAL_MODEL.into(),
             idle_minutes: 10,
             require_ac_power: true,
             interval_hours: 6,
@@ -1008,7 +1009,22 @@ pub fn is_ollama_model(s: &str) -> bool {
     ok(name, 64, b"._-") && ok(&tag.to_ascii_lowercase(), 64, b"._-")
 }
 
+/// Answers directly, without a reasoning phase.
+pub const DEFAULT_LOCAL_MODEL: &str = "qwen3:4b-instruct";
+/// The former default. Its tag now points to a reasoning-only build that ignores `think: false` and spends
+/// its answer on the reasoning (ollama/ollama#12917).
+pub const FORMER_LOCAL_MODEL: &str = "qwen3:4b";
+
 impl MailAgentConfig {
+    /// The model to run: the configured one, except the former default (saved in existing settings).
+    pub fn local_model(&self) -> &str {
+        if self.model.trim() == FORMER_LOCAL_MODEL {
+            DEFAULT_LOCAL_MODEL
+        } else {
+            &self.model
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ConfigError> {
         let invalid = |m: &str| Err(ConfigError::Invalid(m.into()));
         if !is_ollama_model(&self.model) {
@@ -1252,6 +1268,12 @@ mod tests {
 
     #[test]
     fn mail_agent_validation() {
+        let mut a = MailAgentConfig::default();
+        assert!(is_ollama_model(a.local_model()));
+        for (set, run) in [("qwen3:4b", "qwen3:4b-instruct"), ("qwen3:8b", "qwen3:8b")] {
+            a.model = set.into();
+            assert_eq!(a.local_model(), run);
+        }
         assert!(
             is_ollama_model("qwen3:4b")
                 && is_ollama_model("gemma3")

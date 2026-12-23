@@ -114,7 +114,8 @@ async fn singbox_always_with_kill_switch() {
     assert_eq!(s.network.as_ref().map(|n| n.id.as_str()), Some(HOME_ID));
     assert_eq!(s.profile.as_ref().unwrap().name, "Paris");
     let rules = std::fs::read_to_string(svc.dir.join("killswitch.pf")).unwrap();
-    assert!(rules.contains("pass out quick inet from any to 203.0.113.9"));
+    assert!(rules
+        .contains("pass out quick inet proto { tcp, udp } from any to 203.0.113.9 port { 443 }\n"));
     // The TUN appears.
     sys.respond(IFCONFIG, &["-l"], 0, "lo0 en0 utun0 utun1 utun7\n", "");
     svc.tick().await;

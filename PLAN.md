@@ -48,6 +48,29 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+- [x] **T34 · Un refus du service se lit « indisponible »**
+  - Goal: Quand le chargement d'une liste a échoué et que rien n'est affichable, l'écran dit que les données sont indisponibles (avec un bouton pour réessayer) au lieu d'un message rassurant de liste vide ou de compteurs à zéro.
+  - Files: `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/DailyReportCard.swift`, `app/Sources/Parabellum/Views/QuarantineView.swift`, `app/Sources/Parabellum/Views/PersistenceView.swift`, `app/Sources/Parabellum/Views/DevicesView.swift`, `app/Sources/Parabellum/Views/ComponentsView.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/GuardView.swift`, `app/Sources/Parabellum/Views/VpnView.swift`, `app/Sources/Parabellum/Views/PrivacyView.swift`, `app/Sources/Parabellum/Views/PrivacyToolsViews.swift`, `app/Sources/Parabellum/Views/PermissionsView.swift`, `app/Sources/Parabellum/Views/LanView.swift`, `app/Sources/Parabellum/Views/ReportView.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `for k in daily-report daily-reports quarantine persistence devices components jobs snapshots networks privacy breaches; do grep -rqF "loadFailed(\"$k\")" app/Sources/Parabellum/Views || { echo "manque $k"; exit 1; }; done; grep -qF 'store.report == nil' app/Sources/Parabellum/Views/PermissionsView.swift && grep -q '"Données indisponibles" = ' app/Localization/en.lproj/Localizable.strings`
+  - Model: sonnet
+  - Security review: non
+
+## Agent RGPD : modèle local plus sûr et plus utile
+
+- [x] **T50 · Réponses RGPD : preuve citée et contre-vérification**
+  - Goal: Le modèle local ne lit plus notre propre lettre citée dans la réponse, doit citer la phrase du message qui justifie son étiquette, et une demande n'est close (effacée, aucune donnée, refus) que si cette phrase existe dans le message et qu'une seconde question indépendante la confirme ; sinon la réponse est laissée à lire.
+  - Files: `crates/pb-privacy/src/agent/text.rs` (nouveau), `crates/pb-privacy/src/agent/triage.rs` (nouveau), `crates/pb-privacy/src/agent/classify.rs`, `crates/pb-privacy/src/agent/ollama.rs`, `crates/pb-privacy/src/agent/mod.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-privacy/src/requests.rs`, `crates/pb-privacy/src/tests.rs`, `crates/pb-daemon/src/mailagent.rs`
+  - Done test: `cargo test -p pb-privacy --lib agent::triage::tests::closing_needs_a_quote_and_a_second_look -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T51 · Réponses RGPD prêtes à relire**
+  - Goal: Quand un organisme demande une pièce d'identité ou des informations, ou refuse, Parabellum propose un e-mail de réponse à texte fixe, adressé à l'adresse connue de l'organisme, que l'utilisateur relit et envoie lui-même.
+  - Files: `crates/pb-privacy/src/replies.rs` (nouveau), `crates/pb-privacy/src/lib.rs`, `app/Sources/ParabellumKit/ProtectionModels.swift`, `app/Sources/Parabellum/Views/PrivacyView.swift`, `app/Tests/ParabellumKitTests/ProtectionTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ARCHITECTURE.md`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cargo test -p pb-privacy --lib tests::reply_draft_is_fixed_text_to_the_known_address -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
 - [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**
@@ -167,16 +190,23 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
+- [x] **T17 · Validation stricte des URL, domaines et scores (fuzzing du 22/12)**
+  - Goal: Les URL de formulaire et les domaines de courtier sont comparés après analyse par un parseur d'URL et mise en minuscules, y compris pour les URL déjà enregistrées, le client du worker refuse les scores non finis et les chemins de montage non normalisés, et le dépaquetage des mises à jour borne tout ce qu'il décompresse.
+  - Files: `crates/pb-privacy/src/agent/classify.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-daemon/src/scanworker/client.rs`, `crates/pb-updater/src/unpack.rs`
+  - Done test: `cargo test -p pb-privacy --lib agent::classify::tests::form_url_host_is_parsed_strictly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
 ## Ouverture sûre de documents (docs/SAFE-DOCUMENTS.md)
 
-- [ ] **T60 · Convertir un PDF suspect en images dans un processus isolé**
+- [x] **T60 · Convertir un PDF suspect en images dans un processus isolé**
   - Goal: `parabellum document convert <fichier.pdf>` écrit à côté de l'original un nouveau PDF fait seulement d'images, le document hostile n'étant lu que par un processus sans privilèges, sans réseau et borné en temps, mémoire et sortie, jamais par le daemon.
   - Files: `crates/pb-core/src/seatbelt.rs`, `crates/pb-core/src/lib.rs`, `crates/pb-core/Cargo.toml`, `crates/pb-daemon/src/scanworker/sandbox.rs`, `crates/pb-cli/src/document/`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/main.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/Cargo.toml`, `Cargo.lock`, `crates/pb-cli/tests/document_sandbox.rs`, `.github/workflows/ci.yml`, `docs/SAFE-DOCUMENTS.md`
   - Done test: `cargo test -p pb-cli --lib document::supervisor::tests::hostile_worker_leaves_no_output -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'` (puis, sur macOS : `cargo test -p pb-cli --test document_sandbox`)
   - Model: opus
   - Security review: oui
 
-- [ ] **T61 · Écran « Ouvrir un document suspect »**
+- [x] **T61 · Écran « Ouvrir un document suspect »**
   - Goal: L'écran Analyse et le menu Parabellum du Finder proposent de convertir un PDF suspect puis d'ouvrir la copie en images, en disant que le risque baisse sans disparaître et ce que la copie perd.
   - Files: `app/Sources/Parabellum/Views/SafeDocumentViews.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/FinderActions.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Sources/ParabellumKit/SafeDocument.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/FinderExtension/ParabellumFinderSync.swift`, `app/Tests/ParabellumKitTests/SafeDocumentTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`, `README.md`
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)

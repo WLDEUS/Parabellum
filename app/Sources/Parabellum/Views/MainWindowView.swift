@@ -42,14 +42,15 @@ struct MainWindowView: View {
         } detail: {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-                .overlay(alignment: .top) {
+                // Pushes the page down instead of covering its title.
+                .safeAreaInset(edge: .top, spacing: 0) {
                     if let banner = model.banner {
                         BannerView(banner: banner) {
                             withAnimation(.snappy) { model.banner = nil }
                         }
                     }
                 }
+                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
                 .animation(.snappy(duration: 0.3), value: model.banner?.message)
         }
         .tint(Brand.accent)

@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use pb_core::config::Config;
 use pb_core::ipc::{ErrorCode, IpcError};
 use pb_core::model::{MailAgentState, MailAgentStatus};
-use pb_privacy::agent::classify::{Classification, Classifier, ClassifyInput};
+use pb_privacy::agent::classify::{Claim, Classification, Classifier, ClassifyInput};
 use pb_privacy::agent::ollama::Ollama;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,7 +62,7 @@ pub async fn status(ctx: &Arc<Ctx>) -> Result<MailAgentStatus, IpcError> {
     };
     let base = MailAgentStatus {
         state,
-        model: cfg.mail_agent.model.clone(),
+        model: cfg.mail_agent.local_model().to_string(),
         ollama_installed: pb_updater::ollama_binary(&ctx.paths).is_file(),
         ollama_version: pb_updater::ollama_installed_version(&ctx.paths),
         ..Default::default()
@@ -231,7 +231,11 @@ async fn run_once(ctx: &Arc<Ctx>, cfg: &Arc<Config>, yield_to_user: bool) -> boo
             }
         })
     };
-    let model = LazyOllama::new(ctx.clone(), cfg.mail_agent.model.clone(), cancel.clone());
+    let model = LazyOllama::new(
+        ctx.clone(),
+        cfg.mail_agent.local_model().to_string(),
+        cancel.clone(),
+    );
     let res = svc.agent_run(cfg, &model, &cancel).await;
     model.stop().await;
     watcher.abort();
@@ -309,7 +313,7 @@ where
     F: FnOnce(Ollama) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    let model = ctx.config().mail_agent.model.clone();
+    let model = ctx.config().mail_agent.local_model().to_string();
     let lazy = LazyOllama::new(ctx.clone(), model, cancel);
     let server = lazy.start().await?;
     let client = server.client.clone();
@@ -318,6 +322,8 @@ where
     lazy.stop().await;
     out
 }
+
+const INTERRUPTED: &str = "interrompu : le Mac est de nouveau utilisé";
 
 /// Starts (installing it if needed) the model server the first time a message needs a label.
 struct LazyOllama {
@@ -381,6 +387,35 @@ impl LazyOllama {
             let _ = tokio::task::spawn_blocking(move || reap_ollama_orphans(&paths)).await;
             tracing::info!("ollama stopped");
         }
+    }
+
+    /// The running server, started on first use. A start that failed is not tried again during this run.
+    async fn client(&self) -> Result<Ollama, String> {
+        if let Some(e) = self
+            .failed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Err(e);
+        }
+        if self.cancel.load(Ordering::SeqCst) {
+            return Err(INTERRUPTED.into());
+        }
+        let mut guard = self.server.lock().await;
+        if guard.is_none() {
+            match self.start().await {
+                Ok(s) => *guard = Some(s),
+                Err(e) => {
+                    *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+                    return Err(e);
+                }
+            }
+        }
+        guard
+            .as_ref()
+            .map(|s| s.client.clone())
+            .ok_or_else(|| "serveur absent".to_string())
     }
 
     async fn start(&self) -> Result<Server, String> {
@@ -474,9 +509,16 @@ impl LazyOllama {
                 tokio::select! {
                     r = server.client.pull() => r?,
                     _ = until_cancelled(&self.cancel) => {
-                        return Err("interrompu : le Mac est de nouveau utilisé".to_string())
+                        return Err(INTERRUPTED.to_string())
                     }
                 }
+            }
+            // The replaced default would keep 2.5 GB for nothing.
+            if self.model == pb_core::config::DEFAULT_LOCAL_MODEL {
+                server
+                    .client
+                    .remove(pb_core::config::FORMER_LOCAL_MODEL)
+                    .await;
             }
             Ok::<(), String>(())
         };
@@ -498,33 +540,19 @@ impl Classifier for LazyOllama {
     }
 
     async fn classify(&self, input: &ClassifyInput<'_>) -> Result<Classification, String> {
-        if let Some(e) = self
-            .failed
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-        {
-            return Err(e);
+        let client = self.client().await?;
+        tokio::select! {
+            r = client.classify(input) => r,
+            _ = until_cancelled(&self.cancel) => Err(INTERRUPTED.into()),
         }
-        if self.cancel.load(Ordering::SeqCst) {
-            return Err("interrompu : le Mac est de nouveau utilisé".into());
+    }
+
+    async fn confirm(&self, input: &ClassifyInput<'_>, claim: Claim) -> Result<bool, String> {
+        let client = self.client().await?;
+        tokio::select! {
+            r = client.confirm(input, claim) => r,
+            _ = until_cancelled(&self.cancel) => Err(INTERRUPTED.into()),
         }
-        let mut guard = self.server.lock().await;
-        if guard.is_none() {
-            match self.start().await {
-                Ok(s) => *guard = Some(s),
-                Err(e) => {
-                    *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
-                    return Err(e);
-                }
-            }
-        }
-        let client = guard
-            .as_ref()
-            .map(|s| s.client.clone())
-            .ok_or("serveur absent")?;
-        drop(guard);
-        client.classify(input).await
     }
 }
 

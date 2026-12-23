@@ -35,6 +35,7 @@ pub mod letters;
 pub mod mail;
 pub mod metadata;
 pub mod pwned;
+pub mod replies;
 pub mod requests;
 mod store;
 
@@ -399,6 +400,48 @@ enum LetterKind {
     Reminder,
 }
 
+/// Check again the stored form URLs that are not the broker's current URL in the signed list (see
+/// [`agent::classify::check_form_url`]); one that no longer passes is replaced by the listed URL, or
+/// removed. `true` when something changed.
+fn check_stored_form_urls(file: &mut RequestsFile, paths: &Paths) -> bool {
+    let brokers = brokers::load(&paths.db_current()).unwrap_or_default();
+    let mut changed = false;
+    for r in &mut file.requests {
+        let Some(url) = r.req.opt_out_url.as_deref() else {
+            continue;
+        };
+        // Only the current signed list vouches for a URL: a stored source is not proof of origin.
+        let current = brokers
+            .iter()
+            .find(|b| b.id == r.req.broker_id)
+            .and_then(|b| b.opt_out_url.clone());
+        if current.as_deref() == Some(url) {
+            continue;
+        }
+        let domain = r
+            .req
+            .broker_email
+            .as_deref()
+            .and_then(|e| e.rsplit_once('@'))
+            .map_or("", |(_, d)| d);
+        let checked = agent::classify::check_form_url(url, domain);
+        if checked.as_deref() == Some(url) {
+            continue;
+        }
+        let checked = match checked {
+            Some(u) => Some(u),
+            None => {
+                tracing::warn!(request = %r.req.id, broker = %r.req.broker_id, "stored form URL replaced: it does not pass the current checks");
+                r.form_source = None;
+                current
+            }
+        };
+        r.req.opt_out_url = checked;
+        changed = true;
+    }
+    changed
+}
+
 pub struct PrivacyService {
     paths: Paths,
     hooks: Arc<dyn PrivacyHooks>,
@@ -432,7 +475,7 @@ impl PrivacyService {
 
     fn build(paths: Paths, hooks: Arc<dyn PrivacyHooks>, sender: Arc<dyn MailSender>) -> Self {
         let dir = paths.privacy_dir();
-        let state = State {
+        let mut state = State {
             profile: store::load_json(&dir.join(PROFILE_FILE)),
             requests: store::load_json(&dir.join(REQUESTS_FILE)),
             breaches: store::load_json(&dir.join(BREACHES_FILE)),
@@ -442,6 +485,11 @@ impl PrivacyService {
             forms: store::load_json(&dir.join(FORMS_FILE)),
             form_plans: std::collections::HashMap::new(),
         };
+        if check_stored_form_urls(&mut state.requests, &paths) {
+            if let Err(e) = store::save_json(&dir.join(REQUESTS_FILE), &state.requests) {
+                tracing::error!(file = REQUESTS_FILE, error = %e, "cannot save privacy state");
+            }
+        }
         Self {
             paths,
             hooks,
@@ -864,7 +912,7 @@ de passe d'application) dans les réglages ; nouvel essai demain."
         cancel: &std::sync::atomic::AtomicBool,
         now: i64,
     ) -> AgentRunReport {
-        use agent::classify::{by_headers, ClassifyInput};
+        use agent::classify::{by_headers, Classification, ClassifyInput};
         use std::sync::atomic::Ordering;
         struct Job {
             uid: u32,
@@ -881,8 +929,9 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             let mut jobs = Vec::new();
             let mut done = Vec::new(); // uids needing no model call (unmatched, seen, spoofed, unparsable)
             let mut ignored = Vec::new(); // answers without the provider's authentication
+            let mut own_letters = std::collections::HashMap::new(); // request id -> letters we may have sent
             for (uid, mail) in items {
-                let Some(mail) = mail else {
+                let Some(mut mail) = mail else {
                     done.push(uid);
                     continue;
                 };
@@ -894,6 +943,11 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 match agent::accept(&mail, &st.requests.requests) {
                     Some((i, matched_by)) => {
                         let r = &st.requests.requests[i];
+                        // The model reads what the organisation wrote, not our own letter quoted back.
+                        let letters = own_letters
+                            .entry(r.req.id.clone())
+                            .or_insert_with(|| own_letters_of(&st.profile, r));
+                        mail.body = agent::text::without_own_letter(&mail.body, letters);
                         jobs.push(Job {
                             uid,
                             matched_by,
@@ -922,7 +976,7 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             let stuck = (st.agent.stuck_uid, st.agent.stuck_count);
             (jobs, done, ignored, stuck)
         };
-        // Phase 2: label (no lock). `results`: (job index, kind, by, summary, form url).
+        // Phase 2: label (no lock). `results`: (job index, label, by).
         let mut results = Vec::new();
         let mut failure: Option<(u32, String)> = None;
         for (i, j) in jobs.iter().enumerate() {
@@ -930,13 +984,8 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 break;
             }
             if let Some(kind) = by_headers(&j.mail) {
-                results.push((
-                    i,
-                    kind,
-                    "règles".to_string(),
-                    agent::header_summary(kind).to_string(),
-                    None,
-                ));
+                let c = Classification::plain(kind, agent::header_summary(kind));
+                results.push((i, c, "règles".to_string()));
                 continue;
             }
             let input = ClassifyInput {
@@ -945,8 +994,10 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 subject: &j.mail.subject,
                 body: &j.mail.body,
             };
-            match classifier.classify(&input).await {
-                Ok(c) => results.push((i, c.kind, classifier.name(), c.summary, c.form_url)),
+            match agent::triage::triage(classifier, &input).await {
+                Ok(c) => results.push((i, c, classifier.name())),
+                // Interrupted between two questions: not a failure of the model on this message.
+                Err(_) if cancel.load(Ordering::SeqCst) => break,
                 Err(e) => {
                     let count = if stuck.0 == Some(j.uid) {
                         stuck.1 + 1
@@ -954,13 +1005,11 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                         1
                     };
                     if count >= 3 {
-                        results.push((
-                            i,
+                        let c = Classification::plain(
                             ReplyKind::Other,
-                            "règles".to_string(),
-                            "Réponse que l'agent n'a pas pu analyser : à lire.".to_string(),
-                            None,
-                        ));
+                            "Réponse que l'agent n'a pas pu analyser : à lire.",
+                        );
+                        results.push((i, c, "règles".to_string()));
                         continue;
                     }
                     failure = Some((j.uid, e));
@@ -975,8 +1024,13 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             matched: jobs.len() as u32,
             ..Default::default()
         };
-        for (i, kind, by, summary, form_url) in results {
+        let mut applied = false;
+        for (i, mut c, by) in results {
             let j = &jobs[i];
+            // A real answer to someone else, replayed: its case number is not yours.
+            if j.matched_by != agent::MatchBy::MessageId && !j.mail.addressed {
+                c.ticket = None;
+            }
             done_uids.push(j.uid);
             let Some(r) = st
                 .requests
@@ -986,15 +1040,23 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             else {
                 continue;
             };
-            let form_url = form_url.map(|u| (u, j.matched_by.form_source()));
-            let restrained = agent::restrain(kind, j.matched_by, j.mail.addressed);
-            let summary = if restrained == kind {
-                summary
+            let summary = agent::triage::display_summary(&c);
+            let form_url = c.form_url.map(|u| (u, j.matched_by.form_source()));
+            let kind = agent::restrain(c.kind, j.matched_by, j.mail.addressed);
+            // What the label comes with goes with it.
+            let (summary, needs, ground) = if kind == c.kind {
+                (summary, c.needs, c.ground)
             } else {
-                format!("À vérifier (message non adressé à toi) : {summary}")
+                let s = format!("À vérifier (message non adressé à toi) : {summary}");
+                (s, Vec::new(), None)
             };
-            let kind = restrained;
             let new = agent::apply(r, kind, &summary, form_url, now);
+            applied = true;
+            r.reply_needs = needs;
+            r.reply_ground = ground;
+            if c.ticket.is_some() {
+                r.reply_ticket = c.ticket;
+            }
             let ev = agent::event(r, kind, &by, &summary, new, now);
             if let Some(s) = new {
                 report.updated += 1;
@@ -1073,7 +1135,8 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 st.agent.last_error = None;
             }
         }
-        if report.updated > 0 {
+        // An acknowledgement changes no status but is worth keeping too (`last_reply_*`).
+        if applied {
             self.save(REQUESTS_FILE, &st.requests);
         }
         self.save(AGENT_FILE, &st.agent);
@@ -1089,7 +1152,8 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 title: format!("RGPD : {} organisme(s) attendent ta réponse", r.needs_you.len()),
                 message: format!(
                     "{} demande(nt) une pièce d'identité, une information ou un formulaire. L'agent ne répond \
-jamais à ta place : lis leur message dans la boîte RGPD, réponds-leur, puis change le statut dans Parabellum.",
+jamais à ta place : lis leur message dans la boîte RGPD. Pour une pièce d'identité ou une information, Parabellum \
+prépare une réponse à relire et à envoyer toi-même (Vie privée › Demandes) ; change ensuite le statut.",
                     list_names(&r.needs_you)
                 ),
                 key: format!("privacy:agent:needs-you:{}", short_hash(&r.needs_you)),
@@ -1375,8 +1439,9 @@ réclamation (Vie privée › Demandes).",
         Ok((outcome, out))
     }
 
-    /// The email to send now for this request (first letter, or the reminder when overdue). In drafts mode,
-    /// handing it out marks a queued request `draft_ready`.
+    /// The email to send now for this request: first letter, reminder when overdue, or a fixed-text reply
+    /// ([`replies`]) when the organisation asks for something or refuses. In drafts mode, handing it out
+    /// marks a queued request `draft_ready`; a reply changes nothing.
     pub async fn draft(&self, cfg: &Config, id: &str) -> Result<MailDraft, PrivacyError> {
         self.remember_config(cfg);
         let now = pb_core::now_ts();
@@ -1393,36 +1458,49 @@ réclamation (Vie privée › Demandes).",
             .position(|r| r.req.id == id)
             .ok_or_else(|| PrivacyError::NotFound(format!("demande {id} introuvable")))?;
         let r = &st.requests.requests[idx];
-        let kind = match r.req.status {
-            RemovalStatus::Queued | RemovalStatus::DraftReady | RemovalStatus::Failed => {
-                LetterKind::Initial
-            }
-            RemovalStatus::Sent if requests::is_overdue(r, now) => LetterKind::Reminder,
-            RemovalStatus::Sent => LetterKind::Initial,
-            RemovalStatus::Reminded | RemovalStatus::Escalated => LetterKind::Reminder,
-            RemovalStatus::NeedsForm => {
-                return Err(PrivacyError::Invalid(match &r.req.opt_out_url {
-                    Some(u) => format!("cet organisme n'accepte que son formulaire web : {u}"),
-                    None => "cet organisme n'accepte que son formulaire web".into(),
-                }))
-            }
-            RemovalStatus::Completed | RemovalStatus::Refused => {
-                return Err(PrivacyError::Invalid("demande close".into()))
-            }
-            RemovalStatus::NeedsYou => {
-                return Err(PrivacyError::Invalid(
-                    "l'organisme a répondu et attend une réponse de ta part : lis son message, réponds-lui \
-toi-même, puis change le statut de la demande"
-                        .into(),
-                ))
-            }
+        let language = &cfg.data_removal.language;
+        let letter = |kind| compose(&st.profile, r, kind, language);
+        // `None` unless they asked for something or refused: those statuses are errors below.
+        let reply = compose_reply(&st.profile, r, language);
+        let is_reply = reply.is_some();
+        let mail = match reply {
+            Some(m) => m,
+            None => match r.req.status {
+                RemovalStatus::Queued | RemovalStatus::DraftReady | RemovalStatus::Failed => {
+                    letter(LetterKind::Initial)
+                }
+                RemovalStatus::Sent if requests::is_overdue(r, now) => letter(LetterKind::Reminder),
+                RemovalStatus::Sent => letter(LetterKind::Initial),
+                RemovalStatus::Reminded | RemovalStatus::Escalated => letter(LetterKind::Reminder),
+                RemovalStatus::NeedsForm => {
+                    return Err(PrivacyError::Invalid(match &r.req.opt_out_url {
+                        Some(u) => format!("cet organisme n'accepte que son formulaire web : {u}"),
+                        None => "cet organisme n'accepte que son formulaire web".into(),
+                    }))
+                }
+                RemovalStatus::Completed | RemovalStatus::Refused => {
+                    return Err(PrivacyError::Invalid("demande close".into()))
+                }
+                RemovalStatus::NeedsYou => {
+                    return Err(PrivacyError::Invalid(
+                        "l'organisme a répondu et attend une réponse de ta part : \
+lis son message, réponds-lui toi-même, puis change le statut de la demande"
+                            .into(),
+                    ))
+                }
+            },
         };
         let to = r.req.broker_email.clone().ok_or_else(|| {
             PrivacyError::Invalid("aucune adresse e-mail pour cet organisme".into())
         })?;
-        let mail = compose(&st.profile, r, kind, &cfg.data_removal.language);
-        if r.req.status == RemovalStatus::Queued && cfg.data_removal.send_mode == SendMode::Drafts {
-            st.requests.requests[idx].req.status = RemovalStatus::DraftReady;
+        let drafted =
+            r.req.status == RemovalStatus::Queued && cfg.data_removal.send_mode == SendMode::Drafts;
+        if drafted || (is_reply && !r.reply_drafted) {
+            let r = &mut st.requests.requests[idx];
+            if drafted {
+                r.req.status = RemovalStatus::DraftReady;
+            }
+            r.reply_drafted |= is_reply;
             store::save_json(&self.file(REQUESTS_FILE), &st.requests)
                 .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
         }
@@ -1626,12 +1704,7 @@ fn compose(
     kind: LetterKind,
     language: &str,
 ) -> OutgoingMail {
-    let lang = letters::language_for(
-        language,
-        &r.region,
-        r.req.broker_email.as_deref(),
-        r.website.as_deref(),
-    );
+    let lang = letter_language(r, language);
     let l = match kind {
         LetterKind::Initial => letters::erasure(p, &r.req.broker_name, lang),
         LetterKind::Reminder => letters::reminder(
@@ -1641,7 +1714,27 @@ fn compose(
             lang,
         ),
     };
-    // The reference lets the mail agent find the request this broker's answer belongs to.
+    outgoing(r, l, lang)
+}
+
+/// The fixed-text reply to the last answer, when there is one ([`replies::reply`]).
+fn compose_reply(p: &IdentityProfile, r: &StoredRequest, language: &str) -> Option<OutgoingMail> {
+    let lang = letter_language(r, language);
+    replies::reply(p, r, lang).map(|l| outgoing(r, l, lang))
+}
+
+fn letter_language(r: &StoredRequest, language: &str) -> Lang {
+    letters::language_for(
+        language,
+        &r.region,
+        r.req.broker_email.as_deref(),
+        r.website.as_deref(),
+    )
+}
+
+/// Addressed to the broker's known address, whoever wrote last, with our reference: it lets the mail agent
+/// find the request this broker's answer belongs to.
+fn outgoing(r: &StoredRequest, l: letters::Letter, lang: Lang) -> OutgoingMail {
     let reference = agent::reference(&r.req.id);
     let subject = match lang {
         Lang::Fr => format!("{} [Réf. {reference}]", l.subject),
@@ -1653,6 +1746,34 @@ fn compose(
         body: l.body,
         message_id: None,
     }
+}
+
+/// Every letter we may have sent for this request (subject and body), to recognise it quoted in an answer.
+fn own_letters_of(p: &IdentityProfile, r: &StoredRequest) -> Vec<String> {
+    let mut v = Vec::new();
+    for kind in [LetterKind::Initial, LetterKind::Reminder] {
+        for language in ["fr", "en"] {
+            let m = compose(p, r, kind, language);
+            v.push(format!("{}\n{}", m.subject, m.body));
+        }
+    }
+    // The reply handed out for the previous answer (its facts are kept until the next one is applied).
+    let answers = [
+        (RemovalStatus::NeedsYou, ReplyKind::IdentityRequested),
+        (RemovalStatus::NeedsYou, ReplyKind::InfoRequested),
+        (RemovalStatus::Refused, ReplyKind::Refused),
+    ];
+    for (status, answer) in answers.into_iter().filter(|_| r.reply_drafted) {
+        let mut then = r.clone();
+        then.req.status = status;
+        then.req.last_reply_kind = Some(answer);
+        for language in ["fr", "en"] {
+            let reply = compose_reply(p, &then, language);
+            v.extend(reply.map(|m| format!("{}\n{}", m.subject, m.body)));
+        }
+    }
+    v.dedup(); // a broker outside France gets the English letter either way
+    v
 }
 
 /// Merge lookup results; returns the findings seen for the first time (flag `new` reset on the others).
@@ -1704,3 +1825,56 @@ fn merge_findings(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stored_url_tests {
+    use super::*;
+
+    struct NoHooks;
+
+    impl PrivacyHooks for NoHooks {
+        fn alert(&self, _: PrivacyAlert) {}
+    }
+
+    fn stored(id: &str, url: &str, source: Option<&str>, replied: bool) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "broker_id": "acme",
+            "broker_name": "Acme",
+            "broker_email": "privacy@acme.example",
+            "status": "needs_form",
+            "created_at": 1,
+            "opt_out_url": url,
+            "form_source": source,
+            "last_reply_at": replied.then_some(2),
+        })
+    }
+
+    #[tokio::test]
+    async fn stored_form_urls_are_checked_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        let odd = "https://evil.example\\.acme.example/f";
+        let file = serde_json::json!({ "format": 1, "requests": [
+            stored("a", odd, Some("mail_message_id"), true),
+            stored("b", odd, None, true),
+            stored("c", "https://WWW.acme.example/f", Some("mail_reference"), true),
+            stored("d", "https://forms.other.example/f", None, false),
+        ]});
+        let path = paths.privacy_dir().join(REQUESTS_FILE);
+        store::save_json(&path, &file).unwrap();
+        let svc = PrivacyService::new(paths, Arc::new(NoHooks));
+        let urls: BTreeMap<String, Option<String>> = svc
+            .requests()
+            .await
+            .into_iter()
+            .map(|r| (r.id, r.opt_out_url))
+            .collect();
+        assert_eq!(urls["a"], None);
+        assert_eq!(urls["b"], None);
+        assert_eq!(urls["c"].as_deref(), Some("https://www.acme.example/f"));
+        assert_eq!(urls["d"], None);
+        let saved = std::fs::read_to_string(path).unwrap();
+        assert!(!saved.contains("evil.example"));
+    }
+}

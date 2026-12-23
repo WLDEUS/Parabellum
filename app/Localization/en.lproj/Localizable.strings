@@ -27,7 +27,6 @@
 "%@ · gravité %@" = "%@ · severity %@";
 "%@ · Ollama %@" = "%@ · Ollama %@";
 "%@ — %lld appareil(s)" = "%@ — %lld device(s)";
-"%@ — les commandes qui modifient l'état ne sont acceptées que depuis l'app installée dans /Applications." = "%@ — commands that change the state are only accepted from the app installed in /Applications.";
 "%lld (gérés dans la section VPN)" = "%lld (managed in the VPN section)";
 "%lld alerte" = "%lld alert";
 "%lld alerte(s) déjà résolue(s) ignorée(s)." = "%lld already resolved alert(s) skipped.";
@@ -596,6 +595,7 @@
 "Données d'applications désinstallées. Les caches sont cochés ; réglages et données sont à vérifier." = "Data from uninstalled apps. Caches are selected; review settings and data.";
 "Données effacées" = "Data erased";
 "Données exposées" = "Exposed data";
+"Données indisponibles" = "Data unavailable";
 "Données locales uniquement" = "Local data only";
 "Dossier" = "Folder";
 "Dossier chiffré : %@ (%lld fichier(s) vérifié(s))." = "Encrypted folder: %@ (%lld file(s) verified).";
@@ -825,6 +825,7 @@
 "Indiquez les fichiers : parabellum://clean?path=/chemin/absolu" = "Give the files: parabellum://clean?path=/absolute/path";
 "Indiquez les éléments : parabellum://shred?path=/chemin/absolu" = "Give the items: parabellum://shred?path=/absolute/path";
 "Indisponible" = "Unavailable";
+"Indisponible : le service n'a pas fourni ces données." = "Unavailable: the service did not provide this data.";
 "Info" = "Info";
 "Informations demandées" = "Information requested";
 "Installe l'app depuis l'App Store, puis active l'extension dans Safari › Réglages › Extensions." = "Install the app from the App Store, then turn on the extension in Safari › Settings › Extensions.";
@@ -979,6 +980,7 @@
 "Le renouvellement des demandes doit être 0 (jamais) ou compris entre 30 et 730 jours." = "Request renewal must be 0 (never) or between 30 and 730 days.";
 "Le risque baisse beaucoup, mais ne disparaît pas : le contenu peut rester trompeur (faux RIB, faux numéro)." = "The risk drops a lot, but doesn't disappear: the content can still deceive (fake bank details, fake phone number).";
 "Le serveur SMTP est requis en mode envoi automatique." = "The SMTP server is required for automatic sending.";
+"Le service n'a pas fourni ces données. Elles ne sont pas forcément vides." = "The service did not provide this data. It is not necessarily empty.";
 "Le service n'a pas pu préparer le rapport." = "The service could not prepare the report.";
 "Le service ne répond pas" = "The service is not responding";
 "Le service Parabellum (parabellumd) ne répond pas." = "The Parabellum service (parabellumd) is not responding.";
@@ -1177,6 +1179,7 @@
 "Ouvert" = "Open";
 "Ouverte" = "Open";
 "Ouvertes" = "Open";
+"Ouvre dans Mail une réponse prête à relire. Rien n'est envoyé sans toi." = "Opens a reply in Mail, ready to review. Nothing is sent without you.";
 "Ouvre l'e-mail prêt à envoyer dans Mail (autorisation administrateur : il contient ton identité)" = "Opens the ready-to-send e-mail in Mail (administrator authorization: it contains your identity)";
 "Ouvrez Parabellum une fois pour afficher l'état." = "Open Parabellum once to show the status.";
 "Ouvrir" = "Open";
@@ -1340,6 +1343,7 @@
 "redimensionner le coffre" = "resize the vault";
 "Refus" = "Refusal";
 "Refusé" = "Refused";
+"Refusé par le service : il n'accepte cette demande que de l'app installée dans /Applications." = "Refused by the service: it only accepts this request from the app installed in /Applications.";
 "Refusée" = "Refused";
 "Relance sans réponse après" = "Reminder without reply after";
 "Relancer" = "Remind";
@@ -1412,6 +1416,7 @@
 "Réglages…" = "Settings…";
 "Réinitialiser" = "Reset";
 "Réinitialiser les filtres" = "Reset the filters";
+"Répondre" = "Reply";
 "Réponse" = "Reply";
 "Réponse : %@%@" = "Reply: %@%@";
 "Réponse automatique" = "Automatic reply";

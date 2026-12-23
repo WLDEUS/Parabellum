@@ -235,6 +235,37 @@ jobs:
           path: ci-logs/*.log
           retention-days: 3
           if-no-files-found: ignore
+
+  install:
+    name: Install, update, uninstall (.pkg)
+    # The package built above, on a fresh throwaway runner: install, kill, reinstall, uninstall, with the
+    # system DNS checked after each step. No Full Disk Access there: see the script header for the limits.
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: parabellum-pkg-${{ github.sha }}
+          path: dist
+      - name: Install, kill, reinstall, uninstall
+        run: |
+          mkdir -p ci-logs
+          scripts/ci-install-test.sh dist/Parabellum-*.pkg 2>&1 | tee ci-logs/install-test.log
+      - name: Hand the failure logs to the ci-logs job
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-logs-install
+          path: ci-logs/*.log
+          retention-days: 3
+          if-no-files-found: ignore
+
   l10n:
     name: App languages (FR/EN)
     # The Swift compiler lists every localizable text of the app (French source); each one needs its English
@@ -270,7 +301,7 @@ jobs:
 
   ci-logs:
     name: Push macOS failure logs
-    needs: macos
+    needs: [macos, install]
     # Never for fork PRs (read-only token anyway); runs no project code, only git on the log files.
     if: failure() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -280,7 +311,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: ci-logs-macos
+          pattern: ci-logs-*
+          merge-multiple: true
           path: ci-logs
       - name: Keep plain log files only
         run: find ci-logs -mindepth 1 \( ! -type f -o ! -name '*.log' \) -exec rm -rf {} + 2>/dev/null || true
