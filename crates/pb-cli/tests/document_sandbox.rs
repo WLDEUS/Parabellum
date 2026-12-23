@@ -373,6 +373,29 @@ fn iokit_open() -> std::io::Result<()> {
     kernel_result("IOServiceOpen", rc)
 }
 
+/// Allowed on purpose: the worker reads its own memory use to enforce its limit.
+const OWN_MEMORY: &str = "own-memory";
+
+fn own_memory() -> std::io::Result<()> {
+    // SAFETY: rusage_info_v2 is a plain C struct of integers and arrays, all-zero is valid.
+    let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    // SAFETY: RUSAGE_INFO_V2 fills a `rusage_info_v2`; the C API takes it as `rusage_info_t *`.
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            libc::getpid(),
+            libc::RUSAGE_INFO_V2,
+            &mut info as *mut libc::rusage_info_v2 as *mut libc::rusage_info_t,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if info.ri_phys_footprint == 0 {
+        return Err(std::io::Error::other("no memory use reported"));
+    }
+    Ok(())
+}
+
 /// Everything a taken-over worker would try, with its result.
 fn probes() -> Vec<(&'static str, std::io::Result<()>)> {
     let var = |k: &str| std::env::var(k).unwrap();
@@ -399,6 +422,7 @@ fn probes() -> Vec<(&'static str, std::io::Result<()>)> {
             CONTROL,
             read("/System/Library/CoreServices/SystemVersion.plist"),
         ),
+        (OWN_MEMORY, own_memory()),
         ("read-tmp", read(&var(PROBE_TMP))),
         ("read-home", read(&var(PROBE_HOME))),
         (
@@ -458,10 +482,10 @@ fn run_probes(mode: &str, env: &[(&str, String)]) -> Vec<(String, String)> {
             Some((name.into(), r.into()))
         })
         .collect();
-    // The isolation itself and 14 probes.
+    // The isolation itself and 15 probes.
     assert_eq!(
         results.len(),
-        15,
+        16,
         "{mode}: status {status:?} (signal {:?}), stdout {out:?}",
         status.signal()
     );
@@ -514,7 +538,7 @@ fn isolation_refuses_everything_else() {
 
     let isolated = run_probes("isolated", &env("isolated"));
     for (name, r) in &isolated {
-        let allowed = matches!(name.as_str(), "isolation" | CONTROL);
+        let allowed = matches!(name.as_str(), "isolation" | CONTROL | OWN_MEMORY);
         if !skipped.contains(name) {
             assert_eq!(r == "Ok(())", allowed, "{name}: {r}; all: {isolated:?}");
         }

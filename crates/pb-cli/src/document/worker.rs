@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 const OWN_MEMORY: u64 = MAX_MEMORY + MAX_MEMORY / 4;
 /// Interval between two looks at the parent.
 const WATCH_POLL: Duration = Duration::from_millis(200);
+/// Failed memory readings in a row before giving up: no conversion without a memory limit.
+const MAX_UNREAD: u32 = 5;
 
 /// Entry point of the worker process.
 pub fn main() -> ExitCode {
@@ -34,8 +36,9 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// Ends this process soon after `supervisor` dies, after `limit` or above [`OWN_MEMORY`]: normally the supervisor kills the
-/// worker, but nothing else would if it is killed or suspended itself. Returns once the thread runs.
+/// Ends this process soon after `supervisor` dies, after `limit`, above [`OWN_MEMORY`] or when its
+/// memory can't be read: normally the supervisor kills the worker, but nothing else would if it is
+/// killed or suspended itself. Returns once the thread runs.
 pub fn watch_supervisor(supervisor: libc::pid_t, limit: Duration) -> io::Result<()> {
     // Already dead: adopted by launchd.
     if supervisor <= 1 {
@@ -47,16 +50,21 @@ pub fn watch_supervisor(supervisor: libc::pid_t, limit: Duration) -> io::Result<
         .name("supervisor-watch".into())
         .spawn(move || {
             let _ = tx.send(());
-            // SAFETY: getppid and _exit have no preconditions; nothing needs cleaning up.
-            unsafe {
-                while libc::getppid() == supervisor
-                    && start.elapsed() < limit
-                    && memory(std::process::id()).is_none_or(|m| m <= OWN_MEMORY)
-                {
-                    std::thread::sleep(WATCH_POLL);
+            let mut unread = 0;
+            // SAFETY: getppid has no preconditions.
+            while unsafe { libc::getppid() } == supervisor && start.elapsed() < limit {
+                match memory(std::process::id()) {
+                    Some(m) if m > OWN_MEMORY => break,
+                    Some(_) => unread = 0,
+                    None => unread += 1,
                 }
-                libc::_exit(1);
+                if unread >= MAX_UNREAD {
+                    break;
+                }
+                std::thread::sleep(WATCH_POLL);
             }
+            // SAFETY: _exit has no preconditions; nothing needs cleaning up.
+            unsafe { libc::_exit(1) }
         })?;
     rx.recv().map_err(io::Error::other)
 }
