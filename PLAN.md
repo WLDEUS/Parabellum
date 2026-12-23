@@ -297,7 +297,7 @@ n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T77 · Clés à usage unique et invité : écran de l'app**
+- [x] **T77 · Clés à usage unique et invité : écran de l'app**
   - Goal: L'écran VPN propose les deux sortes de clés et l'usage unique à la création, et montre si une clé est en attente, connectée ou utilisée.
   - Files: `app/Sources/ParabellumKit/VpnKeyModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/Views/VpnKeyView.swift`, `app/Tests/ParabellumKitTests/VpnKeyTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q usedAt app/Sources/Parabellum/Views/VpnKeyView.swift`

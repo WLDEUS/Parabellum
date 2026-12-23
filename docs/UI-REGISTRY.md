@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 253, ipc 100, screen 19, sheet 13, tab 18, view 161
+Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 
 ## Écrans (ordre de la barre latérale)
 
@@ -189,9 +189,9 @@ Compteurs : action 253, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `view:VerdictBadge` | app/Sources/Parabellum/Views/CommonViews.swift:26 | `view:FindingRow` | Pill |
 | `view:VpnExternalCard` | app/Sources/Parabellum/Views/VpnView.swift:235 | `view:VpnView` | Card, InfoRow |
 | `view:VpnImportSheet` | app/Sources/Parabellum/Views/VpnView.swift:393 | `view:VpnView` | — |
-| `view:VpnKeyCreateSheet` | app/Sources/Parabellum/Views/VpnKeyView.swift:154 | `view:VpnKeySection` | — |
-| `view:VpnKeyRow` | app/Sources/Parabellum/Views/VpnKeyView.swift:96 | `view:VpnKeySection` | Pill |
-| `view:VpnKeySection` | app/Sources/Parabellum/Views/VpnKeyView.swift:6 | `view:VpnView` | Card, VpnKeyCreateSheet, VpnKeyRow |
+| `view:VpnKeyCreateSheet` | app/Sources/Parabellum/Views/VpnKeyView.swift:195 | `view:VpnKeySection` | — |
+| `view:VpnKeyRow` | app/Sources/Parabellum/Views/VpnKeyView.swift:97 | `view:VpnKeySection` | Pill |
+| `view:VpnKeySection` | app/Sources/Parabellum/Views/VpnKeyView.swift:7 | `view:VpnView` | Card, VpnKeyCreateSheet, VpnKeyRow |
 | `view:VpnProfileCard` | app/Sources/Parabellum/Views/VpnView.swift:168 | `view:VpnView` | Card, InfoRow |
 | `view:VpnStatusCard` | app/Sources/Parabellum/Views/VpnView.swift:50 | `view:VpnView` | Card, Pill, InfoRow |
 | `view:VpnView` | app/Sources/Parabellum/Views/VpnView.swift:5 | `screen:vpn` | TravelCard, VpnStatusCard, VpnProfileCard, VpnExternalCard, LeakTestCard, VpnKeySection, NetworksCard, RefreshButton, VpnImportSheet |
@@ -201,12 +201,12 @@ Compteurs : action 253, ipc 100, screen 19, sheet 13, tab 18, view 161
 | Commande | Ligne | Utilisée par |
 |---|---|---|
 | `adblockStatus` | Request.swift:59 | AppModel.loadAdblock |
-| `aliasCreate` | Request.swift:186 | AppModel.createAlias |
-| `aliasList` | Request.swift:184 | AppModel.loadPrivacy |
-| `breachCheckNow` | Request.swift:182 | AppModel.checkBreachesNow |
-| `breachList` | Request.swift:180 | AppModel.loadPrivacy |
+| `aliasCreate` | Request.swift:188 | AppModel.createAlias |
+| `aliasList` | Request.swift:186 | AppModel.loadPrivacy |
+| `breachCheckNow` | Request.swift:184 | AppModel.checkBreachesNow |
+| `breachList` | Request.swift:182 | AppModel.loadPrivacy |
 | `cancelScan` | Request.swift:16 | AppModel.cancelScan |
-| `createSnapshot` | Request.swift:137 | AppModel.createSnapshot |
+| `createSnapshot` | Request.swift:139 | AppModel.createSnapshot |
 | `dailyReport` | Request.swift:71 | AppModel.handle, AppModel.loadDailyReport |
 | `deleteQuarantined` | Request.swift:32 | AppModel.deleteQuarantined |
 | `dnsPause` | Request.swift:57 | AppModel.pauseDns |
@@ -216,23 +216,23 @@ Compteurs : action 253, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `getConfig` | Request.swift:61 | AppModel.loadConfig |
 | `getDns` | Request.swift:52 | — |
 | `getJob` | Request.swift:20 | AppModel.loadJobDetail |
-| `guardStatus` | Request.swift:133 | AppModel.loadGuardStatus |
-| `identityMask` | Request.swift:236 | IdentityStore.mask |
-| `identityRestore` | Request.swift:238 | IdentityStore.restore |
-| `identityStatus` | Request.swift:233 | IdentityStore.refresh |
+| `guardStatus` | Request.swift:135 | AppModel.loadGuardStatus |
+| `identityMask` | Request.swift:238 | IdentityStore.mask |
+| `identityRestore` | Request.swift:240 | IdentityStore.restore |
+| `identityStatus` | Request.swift:235 | IdentityStore.refresh |
 | `installComponent` | Request.swift:48 | AppModel.installComponent |
-| `intelAllowDomain` | Request.swift:194 | IntelligenceStore.allow |
-| `intelMarkNormal` | Request.swift:196 | IntelligenceStore.markNormal |
-| `intelResetBaseline` | Request.swift:198 | IntelligenceStore.resetBaseline |
-| `intelScoreDomain` | Request.swift:192 | IntelligenceStore.scoreTestDomain |
-| `intelStatus` | Request.swift:190 | IntelligenceStore.refresh |
+| `intelAllowDomain` | Request.swift:196 | IntelligenceStore.allow |
+| `intelMarkNormal` | Request.swift:198 | IntelligenceStore.markNormal |
+| `intelResetBaseline` | Request.swift:200 | IntelligenceStore.resetBaseline |
+| `intelScoreDomain` | Request.swift:194 | IntelligenceStore.scoreTestDomain |
+| `intelStatus` | Request.swift:192 | IntelligenceStore.refresh |
 | `iphoneBackups` | Request.swift:84 | IphoneCheckSheet |
 | `iphoneCheck` | Request.swift:87 | IphoneCheckSheet |
-| `lanForgetDevice` | Request.swift:209 | LanStore.forget |
-| `lanPorts` | Request.swift:211 | LanStore.checkPorts |
-| `lanScan` | Request.swift:205 | LanStore.scan |
-| `lanSetDevice` | Request.swift:207 | LanStore.rename, LanStore.setKnown |
-| `lanStatus` | Request.swift:202 | LanStore.refresh |
+| `lanForgetDevice` | Request.swift:211 | LanStore.forget |
+| `lanPorts` | Request.swift:213 | LanStore.checkPorts |
+| `lanScan` | Request.swift:207 | LanStore.scan |
+| `lanSetDevice` | Request.swift:209 | LanStore.rename, LanStore.setKnown |
+| `lanStatus` | Request.swift:204 | LanStore.refresh |
 | `listAlerts` | Request.swift:22 | AppModel.loadAlerts, AppModel.loadMoreAlerts |
 | `listComponents` | Request.swift:46 | AppModel.loadComponents |
 | `listDailyReports` | Request.swift:73 | AppModel.loadDailyReport |
@@ -241,37 +241,37 @@ Compteurs : action 253, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `listNetworks` | Request.swift:117 | AppModel.loadNetworks |
 | `listPersistence` | Request.swift:36 | AppModel.loadPersistence |
 | `listQuarantine` | Request.swift:26 | AppModel.loadQuarantine |
-| `listSnapshots` | Request.swift:135 | AppModel.loadSnapshots |
-| `mailAgentRun` | Request.swift:176 | AppModel.runMailAgentNow |
-| `mailAgentRunNow` | Request.swift:178 | AppModel.runMailAgentImmediately |
-| `mailAgentStatus` | Request.swift:174 | AppModel.loadPrivacy, AppModel.runMailAgentImmediately |
-| `panicCutNetwork` | Request.swift:227 | PanicStore.cutNetwork |
-| `panicRestoreNetwork` | Request.swift:229 | PanicStore.restore |
-| `panicStatus` | Request.swift:225 | PanicStore.refresh |
-| `permissionsAudit` | Request.swift:213 | PermissionsStore.refreshAudit |
+| `listSnapshots` | Request.swift:137 | AppModel.loadSnapshots |
+| `mailAgentRun` | Request.swift:178 | AppModel.runMailAgentNow |
+| `mailAgentRunNow` | Request.swift:180 | AppModel.runMailAgentImmediately |
+| `mailAgentStatus` | Request.swift:176 | AppModel.loadPrivacy, AppModel.runMailAgentImmediately |
+| `panicCutNetwork` | Request.swift:229 | PanicStore.cutNetwork |
+| `panicRestoreNetwork` | Request.swift:231 | PanicStore.restore |
+| `panicStatus` | Request.swift:227 | PanicStore.refresh |
+| `permissionsAudit` | Request.swift:215 | PermissionsStore.refreshAudit |
 | `ping` | Request.swift:10 | — |
 | `posture` | Request.swift:96 | AppModel.loadPosture |
-| `privacyComplaint` | Request.swift:161 | AppModel.complaint |
-| `privacyDraft` | Request.swift:159 | AppModel.writeDraft |
-| `privacyFormPlan` | Request.swift:164 | AppModel.formPlan |
-| `privacyFormResult` | Request.swift:166 | AppModel.reportForm |
-| `privacyFormsResume` | Request.swift:172 | — |
-| `privacyFormsSettings` | Request.swift:168 | — |
-| `privacyGetProfile` | Request.swift:144 | AppModel.loadPrivacy, AppModel.revealIdentity |
-| `privacyListBrokers` | Request.swift:148 | AppModel.loadPrivacy |
-| `privacyListRequests` | Request.swift:150 | AppModel.loadRemovalRequests |
-| `privacySetFormsSettings` | Request.swift:170 | — |
-| `privacySetProfile` | Request.swift:146 | AppModel.saveIdentity |
-| `privacyStartRemoval` | Request.swift:155 | AppModel.startRemoval |
-| `privacySummary` | Request.swift:152 | AppModel.loadRemovalRequests, AppModel.updateRequest |
-| `privacyUpdateRequest` | Request.swift:157 | AppModel.updateRequest |
+| `privacyComplaint` | Request.swift:163 | AppModel.complaint |
+| `privacyDraft` | Request.swift:161 | AppModel.writeDraft |
+| `privacyFormPlan` | Request.swift:166 | AppModel.formPlan |
+| `privacyFormResult` | Request.swift:168 | AppModel.reportForm |
+| `privacyFormsResume` | Request.swift:174 | — |
+| `privacyFormsSettings` | Request.swift:170 | — |
+| `privacyGetProfile` | Request.swift:146 | AppModel.loadPrivacy, AppModel.revealIdentity |
+| `privacyListBrokers` | Request.swift:150 | AppModel.loadPrivacy |
+| `privacyListRequests` | Request.swift:152 | AppModel.loadRemovalRequests |
+| `privacySetFormsSettings` | Request.swift:172 | — |
+| `privacySetProfile` | Request.swift:148 | AppModel.saveIdentity |
+| `privacyStartRemoval` | Request.swift:157 | AppModel.startRemoval |
+| `privacySummary` | Request.swift:154 | AppModel.loadRemovalRequests, AppModel.updateRequest |
+| `privacyUpdateRequest` | Request.swift:159 | AppModel.updateRequest |
 | `purgeSnapshots` | Request.swift:94 | VaultStore.purgeLocalSnapshots |
 | `quarantinePath` | Request.swift:28 | AppModel.quarantineFile |
-| `report` | Request.swift:243 | AppModel.refresh, AppModel.openSectionLink |
+| `report` | Request.swift:245 | AppModel.refresh, AppModel.openSectionLink |
 | `reportFalsePositive` | Request.swift:34 | AppModel.reportFalsePositive |
 | `resolveAlert` | Request.swift:24 | AppModel.resolve, AppModel.resolveMany, BulkAlertsView, AlertDetailView |
 | `restore` | Request.swift:30 | AppModel.restore |
-| `restoreFromSnapshot` | Request.swift:140 | AppModel.restore |
+| `restoreFromSnapshot` | Request.swift:142 | AppModel.restore |
 | `retroHunt` | Request.swift:79 | AppModel.retroHunt |
 | `scan` | Request.swift:14 | AppModel.refresh, AppModel.startScan, AppModel.pickAndScan, AppModel.scanDownloads |
 | `setComponentAutoUpdate` | Request.swift:50 | AppModel.setAutoUpdate |
@@ -284,17 +284,17 @@ Compteurs : action 253, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `spywareScan` | Request.swift:82 | AppModel.spywareScan |
 | `status` | Request.swift:12 | AppModel.refreshStatus |
 | `subscribe` | Request.swift:98 | — |
-| `travelDisable` | Request.swift:221 | TravelStore.disable |
-| `travelEnable` | Request.swift:219 | TravelStore.enable |
-| `travelStatus` | Request.swift:217 | TravelStore.load |
+| `travelDisable` | Request.swift:223 | TravelStore.disable |
+| `travelEnable` | Request.swift:221 | TravelStore.enable |
+| `travelStatus` | Request.swift:219 | TravelStore.load |
 | `updateNow` | Request.swift:44 | AppModel.updateNow |
 | `vpnConnect` | Request.swift:104 | AppModel.vpnConnect |
 | `vpnDisconnect` | Request.swift:106 | AppModel.vpnDisconnect |
 | `vpnImportProfile` | Request.swift:109 | AppModel.importVpnProfile |
 | `vpnKeyCreate` | Request.swift:125 | AppModel.createVpnKey |
-| `vpnKeyRevoke` | Request.swift:127 | AppModel.createVpnKey, AppModel.revokeVpnKey |
+| `vpnKeyRevoke` | Request.swift:129 | AppModel.revokeUnwantedVpnKey, AppModel.revokeVpnKey |
 | `vpnKeyStatus` | Request.swift:123 | AppModel.fetchVpnKeyStatus |
-| `vpnKeyUse` | Request.swift:129 | AppModel.useVpnKey |
+| `vpnKeyUse` | Request.swift:131 | AppModel.useVpnKey |
 | `vpnLeakTest` | Request.swift:113 | AppModel.runLeakTest |
 | `vpnListServices` | Request.swift:115 | AppModel.loadExternalVpnServices |
 | `vpnRemoveProfile` | Request.swift:111 | AppModel.removeVpnProfile |

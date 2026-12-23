@@ -1916,7 +1916,6 @@
 "Pause DNS 10 min" = "Pause DNS 10 min";
 "Analyser les Téléchargements, mettre à jour, mettre le DNS en pause, VPN, alertes. Ce qui réduit la protection demande une confirmation dans l'app." = "Scan Downloads, update, pause DNS, VPN, alerts. Anything that lowers protection asks for a confirmation in the app.";
 "Clé VPN" = "VPN key";
-"Une clé USB qui, lancée sur un autre ordinateur avec l'accord de son propriétaire, fait de cet ordinateur ta sortie Internet ; rien n'y est installé." = "A USB key that, started on another computer with its owner's agreement, makes that computer your Internet exit; nothing gets installed there.";
 "Créer une clé…" = "Create a key…";
 "Créer une clé demande une autorisation administrateur" = "Creating a key requires administrator authorization";
 "Révoquer cette clé ?" = "Revoke this key?";
@@ -1931,9 +1930,6 @@
 "Ne plus utiliser" = "Stop using";
 "Utiliser comme sortie" = "Use as exit";
 "Révoquer…" = "Revoke…";
-"Non branchée" = "Not plugged in";
-"Branchée · %@" = "Plugged in · %@";
-"Branchée" = "Plugged in";
 "Créer une clé VPN" = "Create a VPN key";
 "Adresse où joindre ce Mac depuis l'extérieur (facultatif)" = "Address where this Mac can be reached from outside (optional)";
 "Adresse publique de ce réseau" = "Public address of this network";
@@ -1950,6 +1946,26 @@
 "Clé VPN révoquée." = "VPN key revoked.";
 "Chemin de fichier refusé : %@" = "File path refused: %@";
 "Le dossier choisi contient déjà un dossier « Cle-VPN ». Retire-le ou choisis un autre support." = "The chosen folder already contains a “Cle-VPN” folder. Remove it or choose another drive.";
+"Une clé USB à lancer sur un autre ordinateur, avec l'accord de son propriétaire : elle en fait ta sortie Internet ou, pour une clé invité, le fait naviguer à travers ce Mac. Rien n'y est installé." = "A USB key to start on another computer, with its owner's agreement: it makes that computer your Internet exit or, for a guest key, lets it browse through this Mac. Nothing gets installed there.";
+"Connectée · %@" = "Connected · %@";
+"Connectée" = "Connected";
+"Utilisée" = "Used";
+"Non connectée" = "Not connected";
+"Invité, usage unique" = "Guest, single use";
+"Sortie Internet, usage unique" = "Internet exit, single use";
+"Sortie Internet" = "Internet exit";
+"Sorte de clé inconnue" = "Unknown kind of key";
+"Utilisée le %@ : aucune nouvelle connexion n'est acceptée." = "Used on %@: no new connection is accepted.";
+"Sorte de clé" = "Kind of key";
+"Invité" = "Guest";
+"L'ordinateur où la clé est branchée navigue à travers ce Mac, sans accès au Mac ni au réseau local." = "The computer the key is plugged into browses through this Mac, with no access to the Mac or the local network.";
+"Le trafic de l'invité sort en ton nom : par le VPN s'il est connecté, sinon par ta connexion. Pour les sites visités, c'est toi." = "The guest's traffic goes out in your name: through the VPN if it is connected, otherwise through your connection. To the websites visited, it is you.";
+"L'ordinateur où la clé est branchée devient la sortie Internet de ce Mac." = "The computer the key is plugged into becomes this Mac's Internet exit.";
+"Usage unique : la première connexion consomme la clé" = "Single use: the first connection uses up the key";
+"Une clé invité est toujours à usage unique." = "A guest key is always single use.";
+"Une seule connexion : la première consomme la clé." = "One connection only: the first one uses up the key.";
+"Le service est trop ancien pour cette sorte de clé, mets Parabellum à jour. Rien n'a été écrit, la clé créée a été révoquée." = "The service is too old for this kind of key, update Parabellum. Nothing was written, the created key has been revoked.";
+"Le service est trop ancien pour cette sorte de clé, mets Parabellum à jour. Rien n'a été écrit, mais la clé créée n'a pas pu être révoquée : révoque-la dans la liste." = "The service is too old for this kind of key, update Parabellum. Nothing was written, but the created key could not be revoked: revoke it in the list.";
 
 /* Panic button */
 "dossiers chiffrés" = "encrypted folders";
