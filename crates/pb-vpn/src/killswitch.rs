@@ -6,11 +6,18 @@
 //! anchor name are saved in `killswitch.json` for crash recovery.
 //!
 //! Policy (outbound only; replies to allowed traffic are stateful): loopback, the tunnel interfaces, DHCP
-//! v4/v6, ICMPv6 neighbour discovery, the VPN server IPs (any protocol / port) and — with `allow_lan` — the
-//! private, link-local and multicast ranges; everything else is refused (`block return`: applications fail
-//! fast instead of hanging).
+//! v4/v6 towards the local network only, ICMPv6 neighbour discovery, the VPN server IPs on the VPN's own
+//! ports (every port when they are unknown: VPN driven by macOS) and — with `allow_lan` — the private,
+//! link-local and multicast ranges; everything else is refused (`block return`: applications fail fast
+//! instead of hanging).
+//!
+//! DHCP (audit VPN-1): "any address, port 67" let any program that binds port 68 talk to an Internet host
+//! outside the tunnel. Renewal by unicast reaches a server on a private, link-local or CGNAT address; with
+//! a server on a public address that unicast is refused and the client rebinds by broadcast before the
+//! lease ends (RFC 2131, T2). DHCPv6 clients only ever write to the link-local multicast scope.
 
 use crate::fsutil;
+use crate::profile::{Protocol, VpnProfile};
 use crate::sys::{System, CMD_TIMEOUT, PFCTL};
 use crate::VpnError;
 use serde::{Deserialize, Serialize};
@@ -32,7 +39,43 @@ pub struct KillSwitchRules {
     pub tunnel_interfaces: Vec<String>,
     /// VPN server addresses.
     pub server_ips: Vec<IpAddr>,
+    /// Server ports, inclusive ranges, TCP and UDP. Empty = unknown: every protocol and port.
+    pub server_ports: Vec<(u16, u16)>,
     pub allow_lan: bool,
+}
+
+/// pf expands each port range into one rule per protocol and address.
+const MAX_PORT_RANGES: usize = 64;
+
+/// Every port `profile` may use, so that a reconnection (Hysteria2 port hopping included) always goes
+/// through. Overlapping or adjacent ranges are merged. Empty (= no port restriction) if one of them cannot
+/// be read or if more than [`MAX_PORT_RANGES`] remain: the VPN must stay reachable, and `pfctl` must not
+/// choke on the rules.
+pub fn profile_ports(profile: &VpnProfile) -> Vec<(u16, u16)> {
+    let mut out = vec![(profile.port, profile.port)];
+    if let Protocol::Hysteria2 { server_ports, .. } = &profile.protocol {
+        for range in server_ports {
+            let parsed = range
+                .split_once(':')
+                .and_then(|(a, b)| Some((a.parse::<u16>().ok()?, b.parse::<u16>().ok()?)));
+            match parsed {
+                Some((a, b)) if a <= b => out.push((a, b)),
+                _ => return Vec::new(),
+            }
+        }
+    }
+    out.sort_unstable();
+    let mut merged: Vec<(u16, u16)> = Vec::new();
+    for (a, b) in out {
+        match merged.last_mut() {
+            Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    if merged.len() > MAX_PORT_RANGES {
+        merged.clear();
+    }
+    merged
 }
 
 fn valid_ifname(s: &str) -> bool {
@@ -59,18 +102,38 @@ pub fn render_rules(r: &KillSwitchRules) -> String {
         out.push_str(&format!("pass quick on {i} all\n"));
     }
     out.push_str(
-        "pass out quick inet proto udp from any port 68 to any port 67\n\
-         pass in quick inet proto udp from any port 67 to any port 68\n\
-         pass out quick inet6 proto udp from any port 546 to any port 547\n\
-         pass in quick inet6 proto udp from any port 547 to any port 546\n\
+        "pass out quick inet proto udp from any port 68 to { 255.255.255.255, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } port 67\n\
+         pass in quick inet proto udp from any port 67 to any port 68 no state\n\
+         pass out quick inet6 proto udp from any port 546 to ff02::/16 port 547\n\
+         pass in quick inet6 proto udp from any port 547 to any port 546 no state\n\
          pass quick inet6 proto icmp6 all icmp6-type { routersol, routeradv, neighbrsol, neighbradv, redir }\n",
     );
     let mut ips = r.server_ips.clone();
     ips.sort();
     ips.dedup();
+    let mut ports = r.server_ports.clone();
+    ports.sort_unstable();
+    ports.dedup();
+    let ports: Vec<String> = ports
+        .iter()
+        .map(|(a, b)| {
+            if a == b {
+                a.to_string()
+            } else {
+                format!("{a}:{b}")
+            }
+        })
+        .collect();
     for ip in ips {
         let fam = if ip.is_ipv4() { "inet" } else { "inet6" };
-        out.push_str(&format!("pass out quick {fam} from any to {ip}\n"));
+        if ports.is_empty() {
+            out.push_str(&format!("pass out quick {fam} from any to {ip}\n"));
+        } else {
+            out.push_str(&format!(
+                "pass out quick {fam} proto {{ tcp, udp }} from any to {ip} port {{ {} }}\n",
+                ports.join(", ")
+            ));
+        }
     }
     if r.allow_lan {
         out.push_str(
@@ -294,6 +357,7 @@ mod tests {
                 "203.0.113.7".parse().unwrap(),
                 "2001:db8::1".parse().unwrap(),
             ],
+            server_ports: vec![],
             allow_lan: true,
         };
         let t = render_rules(&r);
@@ -311,8 +375,130 @@ mod tests {
             allow_lan: false,
             ..r
         });
-        assert!(!no_lan.contains("192.168.0.0/16"));
+        assert!(!no_lan.contains("pass out quick inet from any to {"));
+        assert!(!no_lan.contains("fc00::/7"));
         assert!(no_lan.contains("port 67"));
+    }
+
+    /// Audit VPN-1: port 68 -> 67 (546 -> 547) must not reach the Internet, and an incoming packet must
+    /// not open a state that lets the answer out.
+    #[test]
+    fn dhcp_stays_on_the_local_network() {
+        let t = render_rules(&KillSwitchRules::default());
+        let dhcp: Vec<&str> = t
+            .lines()
+            .filter(|l| l.contains("port 67") || l.contains("port 547"))
+            .collect();
+        assert_eq!(dhcp.len(), 4, "{t}");
+        for l in dhcp {
+            if l.starts_with("pass out") {
+                assert!(!l.contains("to any"), "{l}");
+            } else {
+                assert!(l.ends_with(" no state"), "{l}");
+            }
+        }
+        // Discovery / rebinding (broadcast) and unicast renewal with a home, shared or CGNAT server.
+        for dst in [
+            "255.255.255.255",
+            "192.168.0.0/16",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "100.64.0.0/10",
+            "ff02::/16",
+        ] {
+            assert!(t.contains(dst), "{dst}");
+        }
+    }
+
+    /// Audit VPN-1: the server is only reachable on the VPN's ports.
+    #[test]
+    fn server_rule_is_limited_to_the_vpn_ports() {
+        let mut r = KillSwitchRules {
+            server_ips: vec![
+                "203.0.113.7".parse().unwrap(),
+                "2001:db8::1".parse().unwrap(),
+            ],
+            server_ports: vec![(2000, 3000), (443, 443), (443, 443)],
+            ..Default::default()
+        };
+        let t = render_rules(&r);
+        assert!(t.contains(
+            "pass out quick inet proto { tcp, udp } from any to 203.0.113.7 port { 443, 2000:3000 }\n"
+        ));
+        assert!(t.contains(
+            "pass out quick inet6 proto { tcp, udp } from any to 2001:db8::1 port { 443, 2000:3000 }\n"
+        ));
+        assert!(!t.contains("to 203.0.113.7\n"));
+        // Unknown ports (VPN driven by macOS): the server stays reachable.
+        r.server_ports.clear();
+        assert!(render_rules(&r).contains("pass out quick inet from any to 203.0.113.7\n"));
+    }
+
+    /// The real `pfctl` reads the generated rules (`-n`: parsed, never loaded). It needs root to open
+    /// `/dev/pf`, hence `sudo -n`, on the macOS CI runners only.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pfctl_accepts_the_rules() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("rules.pf");
+        for server_ports in [vec![], vec![(443, 443), (2000, 3000)]] {
+            let rules = render_rules(&KillSwitchRules {
+                tunnel_interfaces: vec!["utun4".into()],
+                server_ips: vec![
+                    "203.0.113.7".parse().unwrap(),
+                    "2001:db8::1".parse().unwrap(),
+                ],
+                server_ports,
+                allow_lan: true,
+            });
+            std::fs::write(&f, &rules).unwrap();
+            let out = std::process::Command::new("/usr/bin/sudo")
+                .args(["-n", PFCTL, "-n", "-a", ANCHOR, "-f"])
+                .arg(&f)
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{err}\n{rules}");
+        }
+    }
+
+    #[test]
+    fn profile_ports_cover_port_hopping() {
+        let parse = |l: &str| crate::profile::parse(l, 1).unwrap();
+        let p = parse("trojan://pw@203.0.113.9:8443?sni=vpn.example.com#x");
+        assert_eq!(profile_ports(&p), vec![(8443, 8443)]);
+        let mut p =
+            parse("hysteria2://pw@203.0.113.9:443?sni=vpn.example.com&mport=2000-3000,4000#x");
+        assert_eq!(
+            profile_ports(&p),
+            vec![(443, 443), (2000, 3000), (4000, 4000)]
+        );
+        // Unreadable range: no restriction rather than a VPN that cannot reconnect.
+        if let Protocol::Hysteria2 { server_ports, .. } = &mut p.protocol {
+            server_ports.push("abc".into());
+        }
+        assert!(profile_ports(&p).is_empty());
+        let mut set = |ranges: Vec<String>| {
+            if let Protocol::Hysteria2 { server_ports, .. } = &mut p.protocol {
+                *server_ports = ranges;
+            }
+            profile_ports(&p)
+        };
+        // Overlapping / adjacent ranges, up to the last port.
+        assert_eq!(
+            set(["444:500", "450:600", "65000:65535", "65535:65535"]
+                .map(String::from)
+                .to_vec()),
+            vec![(443, 600), (65000, 65535)]
+        );
+        // Too many separate ranges for pf.
+        assert!(set((1..=100)
+            .map(|i| format!("{0}:{0}", 1000 + 2 * i))
+            .collect())
+        .is_empty());
     }
 
     #[test]
