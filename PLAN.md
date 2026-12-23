@@ -224,7 +224,7 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T83 · Écran « Transfert »**
+- [x] **T83 · Écran « Transfert »**
   - Goal: L'app envoie et reçoit des fichiers depuis une entrée « Transfert » de la barre latérale, et un lien `parabellum://receive` ouvre la réception sans rien télécharger avant l'accord de l'utilisateur.
   - Files: `app/Sources/ParabellumKit/Transfer.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/Sources/Parabellum/Stores/TransferStore.swift`, `app/Sources/Parabellum/Views/TransferView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Sources/Parabellum/Presentation.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/TransferTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q TransferView docs/ui-registry.json` puis `swift test --filter TransferTests` (CI macOS)
