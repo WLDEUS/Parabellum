@@ -9,6 +9,7 @@ members = [
     "crates/pb-dns",
     "crates/pb-vpn",
     "crates/pb-privacy",
+    "crates/pb-transfer",
     "crates/pb-daemon",
     "crates/pb-cli",
     # Intelligence (domain model + behaviour baseline)
@@ -34,6 +35,7 @@ pb-updater = { path = "crates/pb-updater" }
 pb-dns = { path = "crates/pb-dns" }
 pb-vpn = { path = "crates/pb-vpn" }
 pb-privacy = { path = "crates/pb-privacy" }
+pb-transfer = { path = "crates/pb-transfer" }
 # Intelligence (domain model + behaviour baseline)
 pb-intel = { path = "crates/pb-intel" }
 
