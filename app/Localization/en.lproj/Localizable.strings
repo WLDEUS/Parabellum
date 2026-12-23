@@ -105,9 +105,10 @@
 "Accès sans mot de passe non enregistrés : %@" = "Password-free access not saved: %@";
 "Actif" = "Active";
 "actif" = "active";
-"Actif (automatique)" = "On (automatic)";
+"Actif (automatique)" = "Active (automatic)";
 "Actif depuis" = "Active since";
-"Actif%@ · %@" = "Active%@ · %@";
+"Actif · %@" = "Active · %@";
+"Actif (automatique) · %@" = "Active (automatic) · %@";
 "Action annulée : autorisation administrateur non accordée." = "Action cancelled: administrator authorization not granted.";
 "Action annulée." = "Action cancelled.";
 "Action du lien annulée." = "Link action cancelled.";
@@ -1603,6 +1604,7 @@
 "Uniquement à ta demande : quelques connexions TCP vers cet appareil, rien d'autre." = "Only when you ask: a few TCP connections to this device, nothing else.";
 "URL de la base de menaces" = "Threat database URL";
 "Utilisateur" = "User";
+"utilisateur" = "user";
 "Utiliser aussi ClamAV en temps réel (coûteux en mémoire)" = "Also use ClamAV in real time (memory-hungry)";
 "Utiliser ClamAV (beaucoup plus lent sur un disque entier)" = "Use ClamAV (much slower over a whole disk)";
 "Utiliser ClamAV pour les analyses manuelles et des volumes" = "Use ClamAV for manual and volume scans";

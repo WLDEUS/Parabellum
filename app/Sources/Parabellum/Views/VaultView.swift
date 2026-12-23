@@ -94,7 +94,8 @@ struct VaultView: View {
     }
 
     private func tiles(_ status: VaultStatus) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14)], spacing: 14) {
+        // Exactly four tiles: four equal columns fill the row at any width.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 14) {
             StatTile(
                 value: status.capacityBytes.map(PBFormat.bytes) ?? "—",
                 caption: String(localized: "Taille maximale"),

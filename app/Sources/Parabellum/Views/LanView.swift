@@ -409,7 +409,7 @@ private struct LanDeviceSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            InfoRow(label: String(localized: "Fabricant"), value: device.vendor ?? "Inconnu")
+                            InfoRow(label: String(localized: "Fabricant"), value: device.vendor ?? String(localized: "Inconnu"))
                         }
                         if let model = device.model {
                             InfoRow(label: String(localized: "Modèle"), value: model)
