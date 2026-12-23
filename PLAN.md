@@ -227,6 +227,34 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+- [ ] **T74 · Clés VPN à usage unique**
+  - Goal: Une clé VPN peut être à usage unique : la première connexion réussie la consomme, y compris après un plantage du daemon, sans couper la session en cours ni les autres.
+  - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-core/src/model.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`
+  - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key one_time_key_works_once -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T75 · Clé VPN invité : naviguer à travers le Mac**
+  - Goal: L'ordinateur où l'on branche une clé invité, toujours à usage unique, navigue dans une fenêtre séparée à travers le Mac et son VPN, sans pouvoir joindre le Mac ni son réseau local.
+  - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-vpn/src/singbox.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/service.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`, `docs/VPN-KEY.md`
+  - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key guest_key_reaches_only_the_filtered_proxy -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T76 · Clés à usage unique et invité : daemon et CLI**
+  - Goal: `parabellum vpn key create` accepte `--guest` et `--once`, la liste montre la sorte et l'état « utilisée », et une clé invité ne peut pas être choisie comme sortie.
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/protect.rs`, `docs/VPN-KEY.md`
+  - Done test: `cargo test -p pb-cli --lib protect::tests::guest_key_is_created_and_listed -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [ ] **T77 · Clés à usage unique et invité : écran de l'app**
+  - Goal: L'écran VPN propose les deux sortes de clés et l'usage unique à la création, et montre si une clé est en attente, connectée ou utilisée.
+  - Files: `app/Sources/ParabellumKit/VpnKeyModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/Views/VpnKeyView.swift`, `app/Tests/ParabellumKitTests/VpnKeyTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q usedAt app/Sources/Parabellum/Views/VpnKeyView.swift`
+  - Model: sonnet
+  - Security review: non
+
 ## Traces qui identifient le Mac (docs/IDENTITY.md)
 
 - [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**
