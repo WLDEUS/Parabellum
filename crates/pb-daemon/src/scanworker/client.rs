@@ -881,6 +881,8 @@ pub struct CopyLimits {
     pub max_total: u64,
     /// Free space that must remain on the destination volume once the copy is made.
     pub free_margin: u64,
+    /// Try an APFS clone first (free and unbounded); `false` always makes a bounded copy.
+    pub clone: bool,
 }
 
 /// Production bounds: 8 GiB per image, 16 GiB at once, 2 GiB left free on the volume.
@@ -888,6 +890,7 @@ pub const COPY_LIMITS: CopyLimits = CopyLimits {
     max_file: 8 << 30,
     max_total: 16 << 30,
     free_margin: 2 << 30,
+    clone: true,
 };
 
 /// Images attached at once for one worker, attaches in progress included.
@@ -1272,7 +1275,7 @@ fn place_copy(
     use std::os::unix::fs::OpenOptionsExt;
     let dirf = std::fs::File::open(&copy.dir).map_err(|e| format!("dossier de la copie : {e}"))?;
     #[cfg(target_os = "macos")]
-    {
+    if area.limits.clone {
         use std::os::unix::ffi::OsStrExt;
         let name = copy.file.file_name().unwrap_or_default();
         let cname = std::ffi::CString::new(name.as_bytes()).map_err(|_| "nom de copie invalide")?;
@@ -3583,6 +3586,7 @@ mod tests {
                 max_file,
                 max_total,
                 free_margin,
+                clone: false,
             },
         )
     }
@@ -3763,6 +3767,7 @@ mod tests {
             max_file: 1000,
             max_total: 1000,
             free_margin: 10,
+            clone: false,
         };
         let mut b = CopyBudget::default();
         // Two copies of 60 bytes started at once, 120 bytes free: the second one would not fit.
