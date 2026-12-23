@@ -1,0 +1,110 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:82:1
+   |
+82 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:79:1
+   |
+79 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:80:1
+   |
+80 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:49:1
+   |
+49 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling parking_lot_core v0.9.12
+   Compiling simd-adler32 v0.3.10
+   Compiling crossbeam-utils v0.8.23
+   Compiling parking_lot v0.12.5
+   Compiling miniz_oxide v0.9.1
+   Compiling tokio v1.54.1
+   Compiling flate2 v1.1.10
+   Compiling rustls v0.23.46
+   Compiling concurrent-queue v2.5.0
+   Compiling idna v1.1.0
+   Compiling hybrid-array v0.4.15
+   Compiling compression-codecs v0.4.46
+   Compiling tracing v0.1.44
+   Compiling url v2.5.9
+   Compiling hyper v1.12.0
+   Compiling tokio-rustls v0.26.6
+   Compiling getrandom v0.4.3
+   Compiling num-traits v0.2.19
+   Compiling hashbrown v0.17.1
+   Compiling indexmap v2.14.2
+   Compiling hyper-util v0.1.21
+   Compiling tower v0.5.3
+   Compiling async-channel v1.9.0
+   Compiling tokio-util v0.7.20
+   Compiling async-compression v0.4.51
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling const-oid v0.10.2
+   Compiling bumpalo v3.20.3
+   Compiling tower-http v0.6.11
+   Compiling zopfli v0.8.4
+   Compiling digest v0.11.3
+   Compiling chrono v0.4.45
+   Compiling nix v0.31.3
+   Compiling async-channel v2.5.0
+   Compiling stop-token v0.7.0
+   Compiling hyper-rustls v0.27.10
+   Compiling hashify v0.2.9
+   Compiling reqwest v0.12.28
+   Compiling mail-parser v0.11.9
+   Compiling async-imap v0.12.0
+   Compiling time v0.3.55
+   Compiling lettre v0.11.26
+   Compiling zip v9.7.3
+   Compiling sha1 v0.11.0
+   Compiling uuid v1.29.0
+   Compiling pb-privacy v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-privacy)
+   Compiling plist v1.10.3
+   Compiling rustix v1.1.6
+   Compiling tempfile v3.27.0
+   Compiling pb-cli v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-cli)
+    Finished `release` profile [optimized] target(s) in 2m 17s
+     Running tests/document_sandbox.rs (target/aarch64-apple-darwin/release/build/pb-cli/770c5b6259c83c9c/out/document_sandbox-770c5b6259c83c9c)
+
+running 7 tests
+test garbage_is_an_error_and_leaves_no_file ... ok
+test isolation_probe_child ... ok
+test active_content_is_gone ... ok
+test isolation_refuses_everything_else ... ok
+test missing_annotations_are_reported ... ok
+test pages_are_drawn_in_the_sandbox ... ok
+test busy_worker_ends_with_its_supervisor ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.29s
+

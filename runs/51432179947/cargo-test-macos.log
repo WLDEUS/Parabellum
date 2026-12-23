@@ -1,0 +1,125 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:82:1
+   |
+82 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:79:1
+   |
+79 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:80:1
+   |
+80 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:49:1
+   |
+49 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling digest v0.10.7
+   Compiling tokio v1.54.1
+   Compiling inout v0.1.4
+   Compiling cipher v0.4.4
+   Compiling sha2 v0.10.9
+   Compiling cranelift-codegen v0.135.12
+   Compiling wasmtime-environ v48.0.12
+   Compiling hyper v1.12.0
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper-util v0.1.21
+   Compiling tokio-util v0.7.20
+   Compiling tower v0.5.3
+   Compiling async-compression v0.4.51
+   Compiling tower-http v0.6.11
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling cranelift-native v0.135.12
+   Compiling wasmtime-internal-unwinder v48.0.12
+   Compiling cranelift-frontend v0.135.12
+   Compiling wasmtime-internal-cranelift v48.0.12
+   Compiling lettre v0.11.26
+   Compiling async-imap v0.12.0
+   Compiling pb-ml v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-ml)
+   Compiling wasmtime v48.0.12
+   Compiling hmac v0.12.1
+   Compiling pbkdf2 v0.12.2
+   Compiling pb-privacy v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-privacy)
+   Compiling yara-x v1.22.0
+   Compiling salsa20 v0.10.2
+   Compiling rtoolbox v0.0.6
+   Compiling rpassword v7.5.4
+   Compiling scrypt v0.11.0
+   Compiling ct-codecs v1.1.8
+   Compiling minisign v0.7.9
+   Compiling pb-updater v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-updater)
+   Compiling pb-cli v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-cli)
+   Compiling pb-monitor v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-monitor)
+   Compiling pb-intel v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-intel)
+   Compiling pb-engine v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-engine)
+   Compiling pb-vpn v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-vpn)
+   Compiling pb-dns v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-dns)
+   Compiling pb-daemon v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-daemon)
+error[E0046]: not all trait items implemented, missing: `run_with_env`, `spawn_as`, `ssh_account`, `tcp_listener_uid`, `tcp_listener_peer`
+   --> crates/pb-vpn/src/netcut.rs:535:5
+    |
+535 |       impl System for Sudo {
+    |       ^^^^^^^^^^^^^^^^^^^^ missing `run_with_env`, `spawn_as`, `ssh_account`, `tcp_listener_uid`, `tcp_listener_peer` in implementation
+    |
+   ::: crates/pb-vpn/src/sys.rs:93:5
+    |
+ 93 | /     async fn run_with_env(
+ 94 | |         &self,
+ 95 | |         program: &str,
+ 96 | |         args: &[&str],
+ 97 | |         env: &[(&str, &str)],
+ 98 | |         timeout: Duration,
+ 99 | |     ) -> Result<CmdOutput, String>;
+    | |___________________________________- `run_with_env` from trait
+...
+119 | /     async fn spawn_as(
+120 | |         &self,
+121 | |         program: &Path,
+122 | |         args: &[String],
+123 | |         log: &Path,
+124 | |         account: &SshAccount,
+125 | |     ) -> Result<Box<dyn ProcessHandle>, String>;
+    | |________________________________________________- `spawn_as` from trait
+126 |       /// Unprivileged account of the VPN-key `sshd`.
+127 |       fn ssh_account(&self) -> Result<SshAccount, String>;
+    |       ---------------------------------------------------- `ssh_account` from trait
+128 |       /// uid of the process listening on exactly 127.0.0.1:`port` (`None`: nobody, or several users).
+129 |       async fn tcp_listener_uid(&self, port: u16) -> Option<u32>;
+    |       ----------------------------------------------------------- `tcp_listener_uid` from trait
+...
+132 |       async fn tcp_listener_peer(&self, port: u16, accept_port: u16) -> Option<IpAddr>;
+    |       --------------------------------------------------------------------------------- `tcp_listener_peer` from trait
+
+For more information about this error, try `rustc --explain E0046`.
+error: could not compile `pb-vpn` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
