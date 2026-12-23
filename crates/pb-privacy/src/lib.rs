@@ -761,7 +761,9 @@ de passe d'application) dans les réglages ; nouvel essai demain."
         let st = self.state.lock().await;
         let a = &st.agent;
         base.last_run_at = a.last_run_at;
-        base.last_error = a.last_error.clone();
+        base.last_error = a.last_error.clone().or_else(|| {
+            (a.unverified_ignored > 0).then(|| agent::ignored_note(a.unverified_ignored))
+        });
         base.last_fetched = a.last_fetched;
         base.last_matched = a.last_matched;
         base.last_updated = a.last_updated;
@@ -797,10 +799,15 @@ de passe d'application) dans les réglages ; nouvel essai demain."
     ) -> Result<AgentRunReport, PrivacyError> {
         let a = &cfg.mail_agent;
         let settings = agent::imap::ImapSettings::from_config(a).map_err(PrivacyError::Invalid)?;
-        let key = format!(
+        let mut key = format!(
             "{}|{}|{}",
             settings.host, settings.username, settings.mailbox
         );
+        // Setting it reads the ignored answers again.
+        let authserv_id = a.authserv_id.as_deref();
+        if let Some(id) = authserv_id {
+            key = format!("{key}|{}", id.trim());
+        }
         let (validity, last_uid) = {
             let st = self.state.lock().await;
             if st.agent.mailbox_key == key {
@@ -825,10 +832,19 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 return Err(PrivacyError::Unavailable(e));
             }
         };
+        // Replies go to the sending address, possibly forwarded to the mailbox read.
+        let own = [
+            cfg.data_removal.from_address.as_str(),
+            settings.username.as_str(),
+        ];
+        let own: Vec<&str> = own.into_iter().filter(|a| !a.trim().is_empty()).collect();
         let items: Vec<(u32, Option<agent::parse::ParsedMail>)> = fetched
             .messages
             .iter()
-            .map(|(uid, raw)| (*uid, agent::parse::parse(*uid, raw)))
+            .map(|(uid, raw)| {
+                let mail = agent::parse::parse_for(*uid, raw, &settings.host, authserv_id, &own);
+                (*uid, mail)
+            })
             .collect();
         let report = self
             .agent_process(&key, fetched.uid_validity, items, classifier, cancel, now)
@@ -860,26 +876,22 @@ de passe d'application) dans les réglages ; nouvel essai demain."
         }
         let fetched = items.len() as u32;
         // Phase 1: match (under the lock).
-        let (jobs, mut done_uids, stuck) = {
+        let (jobs, mut done_uids, ignored, stuck) = {
             let st = self.state.lock().await;
             let mut jobs = Vec::new();
             let mut done = Vec::new(); // uids needing no model call (unmatched, seen, spoofed, unparsable)
+            let mut ignored = Vec::new(); // answers without the provider's authentication
             for (uid, mail) in items {
                 let Some(mail) = mail else {
                     done.push(uid);
                     continue;
                 };
                 let id = mail.message_id.clone().unwrap_or_default();
-                // Unauthenticated mail is never acted on. Bounces are the exception (servers rarely sign
-                // them): they only count when they quote our unguessable Message-ID (see below).
-                let unauthenticated = mail.auth_failed
-                    && !(mail.bounce
-                        && mail.refs.iter().any(|r| agent::ref_request_id(r).is_some()));
-                if unauthenticated || st.agent.was_seen(&id) {
+                if st.agent.was_seen(&id) {
                     done.push(uid);
                     continue;
                 }
-                match agent::match_request(&mail, &st.requests.requests) {
+                match agent::accept(&mail, &st.requests.requests) {
                     Some((i, matched_by)) => {
                         let r = &st.requests.requests[i];
                         jobs.push(Job {
@@ -897,10 +909,18 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                             mail,
                         });
                     }
-                    None => done.push(uid),
+                    None => {
+                        if mail.unverified
+                            && agent::match_request(&mail, &st.requests.requests).is_some()
+                        {
+                            ignored.push(uid);
+                        }
+                        done.push(uid);
+                    }
                 }
             }
-            (jobs, done, (st.agent.stuck_uid, st.agent.stuck_count))
+            let stuck = (st.agent.stuck_uid, st.agent.stuck_count);
+            (jobs, done, ignored, stuck)
         };
         // Phase 2: label (no lock). `results`: (job index, kind, by, summary, form url).
         let mut results = Vec::new();
@@ -967,6 +987,13 @@ de passe d'application) dans les réglages ; nouvel essai demain."
                 continue;
             };
             let form_url = form_url.map(|u| (u, j.matched_by.form_source()));
+            let restrained = agent::restrain(kind, j.matched_by, j.mail.addressed);
+            let summary = if restrained == kind {
+                summary
+            } else {
+                format!("À vérifier (message non adressé à toi) : {summary}")
+            };
+            let kind = restrained;
             let new = agent::apply(r, kind, &summary, form_url, now);
             let ev = agent::event(r, kind, &by, &summary, new, now);
             if let Some(s) = new {
@@ -1007,6 +1034,20 @@ de passe d'application) dans les réglages ; nouvel essai demain."
             } else {
                 break;
             }
+        }
+        // Behind the cursor only: the others are fetched again and would be reported twice.
+        let ignored = ignored.iter().filter(|u| **u <= cursor).count();
+        let verified = jobs.iter().any(|j| !j.mail.auth_failed);
+        if st.agent.mailbox_key != mailbox_key || verified {
+            st.agent.unverified_ignored = 0;
+        }
+        if ignored > 0 {
+            tracing::warn!(
+                ignored,
+                "mail ignored: no authentication by the mail provider"
+            );
+            st.agent.unverified_ignored =
+                st.agent.unverified_ignored.saturating_add(ignored as u32);
         }
         st.agent.mailbox_key = mailbox_key.to_string();
         st.agent.uid_validity = Some(uid_validity);
