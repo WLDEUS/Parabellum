@@ -196,6 +196,10 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
     if let Command::Clean(args) = &cli.command {
         return crate::clean::command::run(cli, io, args);
     }
+    // Transfert chiffré: local; only asks the daemon to scan what was received.
+    if let Command::Transfer(args) = &cli.command {
+        return crate::transfer::run(cli, io, args);
+    }
     let mut c = connect(cli)?;
     match &cli.command {
         Command::Vpn { action } => return crate::protect::vpn(cli, io, &mut c, action),
@@ -638,6 +642,7 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
         }
         // Nettoyage du Mac (handled above, before connecting).
         Command::Clean(args) => return crate::clean::command::run(cli, io, args),
+        Command::Transfer(args) => return crate::transfer::run(cli, io, args),
     }
     Ok(EXIT_OK)
 }

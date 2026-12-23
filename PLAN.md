@@ -187,28 +187,28 @@ Transfert de pair à pair : l'expéditeur sert le fichier chiffré depuis un ser
 porte l'adresse et la clé. Second mode : un fichier chiffré que l'on dépose soi-même (release GitHub, clé USB…),
 avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER.md`.
 
-- [x] **T50 · Format chiffré et lien (`pb-transfer`)**
+- [x] **T80 · Format chiffré et lien (`pb-transfer`)**
   - Goal: Des fichiers et dossiers sont regroupés sans métadonnées du Mac, chiffrés au format age (clé post-quantique unique, mot de passe facultatif) puis rouverts sans jamais écrire hors du dossier de réception ; le lien se lit et s'écrit strictement.
   - Files: `Cargo.toml`, `Cargo.lock`, `crates/pb-transfer/Cargo.toml`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/src/link.rs`, `crates/pb-transfer/src/seal.rs`, `crates/pb-transfer/src/archive.rs`
   - Done test: `cargo test -p pb-transfer --lib archive::tests::hostile_archive_never_escapes -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
 
-- [x] **T51 · Transport Tor (`pb-transfer`)**
+- [x] **T81 · Transport Tor (`pb-transfer`)**
   - Goal: L'expéditeur sert un fichier chiffré par un service onion éphémère qui s'arrête après une livraison confirmée, et le destinataire le télécharge (service onion, ou adresse HTTPS par Tor) avec reprise et taille bornée.
   - Files: `Cargo.lock`, `crates/pb-transfer/Cargo.toml`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/src/http.rs`, `crates/pb-transfer/src/serve.rs`, `crates/pb-transfer/src/fetch.rs`, `crates/pb-transfer/src/tor.rs`, `crates/pb-transfer/tests/private_tor.rs`, `scripts/test-transfer-tor.sh`
   - Done test: `scripts/test-transfer-tor.sh 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
 
-- [ ] **T52 · Commande `parabellum transfer`**
+- [ ] **T82 · Commande `parabellum transfer`**
   - Goal: `transfer send`, `transfer pack`, `transfer link` et `transfer receive` fonctionnent sans root ni daemon, lisent les secrets sur l'entrée standard et rendent compte en JSON ligne par ligne.
   - Files: `Cargo.lock`, `crates/pb-cli/Cargo.toml`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/transfer.rs`
   - Done test: `cargo test -p pb-cli --lib transfer::tests::pack_then_receive_round_trip -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
 
-- [ ] **T53 · Écran « Transfert »**
+- [ ] **T83 · Écran « Transfert »**
   - Goal: L'app envoie et reçoit des fichiers depuis une entrée « Transfert » de la barre latérale, et un lien `parabellum://receive` ouvre la réception sans rien télécharger avant l'accord de l'utilisateur.
   - Files: `app/Sources/ParabellumKit/Transfer.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/Sources/Parabellum/Stores/TransferStore.swift`, `app/Sources/Parabellum/Views/TransferView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Sources/Parabellum/Presentation.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/TransferTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q TransferView docs/ui-registry.json` puis `swift test --filter TransferTests` (CI macOS)

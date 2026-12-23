@@ -78,6 +78,11 @@ public enum ParabellumURL {
         if segments.first == "receive" {
             return parseTransfer(url, c)
         }
+        // A damaged transfer link: `parabellum:receive#…` has no fragment for Foundation, which leaves the key
+        // in the path. No message below may repeat it.
+        if url.absoluteString.lowercased().contains("age-secret-key") {
+            return .failure(invalidTransferLink)
+        }
         let items = c.queryItems ?? []
         var query: [String: [String]] = [:]
         for item in items {

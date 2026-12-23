@@ -1821,7 +1821,11 @@
 "Ce lien de transfert n'est pas valide." = "This transfer link is not valid.";
 "Connexion à Tor impossible. Vérifiez votre connexion Internet, ou essayez un autre réseau." = "Cannot connect to Tor. Check your internet connection, or try another network.";
 "L'ordinateur de l'expéditeur ne répond pas : le transfert est terminé, ou son Mac est éteint." = "The sender's computer is not answering: the transfer is over, or their Mac is off.";
-"Ce lien est déjà utilisé par un autre destinataire." = "This link is already being used by another recipient.";
+"Un autre transfert est déjà en cours sur ce Mac." = "Another transfer is already running on this Mac.";
+"Le site où le fichier est déposé ne répond pas à travers Tor." = "The site holding the file does not answer through Tor.";
+"La connexion a été perdue. Réessayez." = "The connection was lost. Try again.";
+"La clé de ce lien n'ouvre pas ce fichier." = "This link's key does not open this file.";
+"Le fichier reçu est incomplet ou abîmé." = "The received file is incomplete or damaged.";
 "Mot de passe de transfert refusé." = "Transfer password refused.";
 "Espace disque insuffisant." = "Not enough disk space.";
 "Ce transfert est trop volumineux." = "This transfer is too large.";

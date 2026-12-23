@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 pb-core = { workspace = true }
 pb-privacy = { workspace = true }
+pb-transfer = { workspace = true }
 tokio = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true }
@@ -34,13 +35,16 @@ walkdir = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 zip = { workspace = true }
+# Encrypted transfer: private temporary files, free disk space, file name.
+tempfile = { workspace = true }
+rustix = { version = "1", features = ["fs"] }
+uuid = { workspace = true }
 
 # Permissions audit: LaunchServices lookup of bundle ids.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
 filetime = "0.2"
 
 [lints]
