@@ -2,11 +2,12 @@
 //! local proxy. Skipped (with a message) without `/usr/sbin/sshd` or python3, unless `PB_REQUIRE_SSHD=1`.
 //!
 //! As root, `sshd` runs as the `sshd` / `_sshd` account and every process of that account is stopped by the
-//! service: one single test, so that two scenarios never run at the same time.
+//! service: the tests take turns ([`ONE_AT_A_TIME`]).
 
 use async_trait::async_trait;
 use pb_core::model::{VpnKeyBundle, VpnKeyInfo, VpnStatus};
 use pb_core::paths::Paths;
+use pb_vpn::vpnkey::KeyOptions;
 use pb_vpn::{NetAlert, VpnError, VpnHooks, VpnService};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -18,6 +19,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const SSHD: &str = "/usr/sbin/sshd";
+
+/// The local ports are fixed, and as root a service stops the `sshd` of the others.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Runs the launcher on a pseudo terminal, consents, types the passphrase, copies its output, exits with it.
 const PTY: &str = r#"
@@ -297,17 +301,39 @@ async fn wait_listening(vpn: &VpnService, port: u16, paths: &Paths) {
     }
 }
 
+fn have_tools() -> bool {
+    let have = |p: &str, a: &str| Command::new(p).arg(a).output().is_ok();
+    if Path::new(SSHD).exists() && have("python3", "-V") {
+        return true;
+    }
+    assert!(
+        std::env::var_os("PB_REQUIRE_SSHD").is_none_or(|v| v != "1"),
+        "{SSHD} and python3 are required"
+    );
+    eprintln!("skipped: {SSHD} or python3 is missing");
+    false
+}
+
+fn write_askpass(dir: &Path) -> PathBuf {
+    let ask = dir.join("ask");
+    std::fs::write(&ask, "#!/bin/sh\necho \"$PB_TEST_PASS\"\n").unwrap();
+    std::fs::set_permissions(&ask, std::fs::Permissions::from_mode(0o700)).unwrap();
+    ask
+}
+
+/// Account the launcher logs in as.
+fn login_account(usb: &Path) -> String {
+    let sh = std::fs::read_to_string(usb.join("Demarrer-Mac.command")).unwrap();
+    let after = sh.split(" -l ").nth(1).unwrap();
+    after.split(' ').next().unwrap().to_string()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn usb_key_shares_the_connection_until_removed_or_revoked() {
-    let have = |p: &str, a: &str| Command::new(p).arg(a).output().is_ok();
-    if !Path::new(SSHD).exists() || !have("python3", "-V") {
-        assert!(
-            std::env::var_os("PB_REQUIRE_SSHD").is_none_or(|v| v != "1"),
-            "{SSHD} and python3 are required"
-        );
-        eprintln!("skipped: {SSHD} or python3 is missing");
+    if !have_tools() {
         return;
     }
+    let _turn = ONE_AT_A_TIME.lock().await;
 
     let root = root_dir();
     let paths = Paths::with_root(root.path());
@@ -346,14 +372,8 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     std::fs::create_dir(&tmp).unwrap();
     let usb_a = write_usb(&remote.path().join("a"), &a);
     let usb_b = write_usb(&remote.path().join("b"), &b);
-    let ask = remote.path().join("ask");
-    std::fs::write(&ask, "#!/bin/sh\necho \"$PB_TEST_PASS\"\n").unwrap();
-    std::fs::set_permissions(&ask, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let account = {
-        let sh = std::fs::read_to_string(usb_a.join("Demarrer-Mac.command")).unwrap();
-        let after = sh.split(" -l ").nth(1).unwrap();
-        after.split(' ').next().unwrap().to_string()
-    };
+    let ask = write_askpass(remote.path());
+    let account = login_account(&usb_a);
 
     wait_listening(&vpn, port, &paths).await;
     assert_files(&paths.vpn_key_dir());
@@ -450,6 +470,156 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     vpn.key_revoke(&b.key.id).await.unwrap();
     assert!(!vpn.key_status().await.listening);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
+/// `keys.json` whose expired entries take the first `taken` local ports.
+fn write_store(paths: &Paths, listen_port: u16, taken: u16) {
+    let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+    let keys: Vec<String> = (0..taken)
+        .map(|i| {
+            format!(
+                r#"{{"id":"0000000{i}","label":"x","public_key":"ssh-ed25519 {blob}",
+                "fingerprint":"SHA256:{}","socks_port":{},"created_at":1,"expires_at":2}}"#,
+                "A".repeat(43),
+                17080 + i
+            )
+        })
+        .collect();
+    std::fs::create_dir_all(paths.vpn_dir()).unwrap();
+    std::fs::write(
+        paths.vpn_dir().join("keys.json"),
+        format!(
+            "{{\"listen_port\":{listen_port},\"keys\":[{}]}}",
+            keys.join(",")
+        ),
+    )
+    .unwrap();
+}
+
+/// A one-time key has no second chance when its port is refused (see [`assert_shared`]): as root this test
+/// takes ports that no run as an ordinary user has used.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_time_key_works_once() {
+    if !have_tools() {
+        return;
+    }
+    let _turn = ONE_AT_A_TIME.lock().await;
+
+    let root = root_dir();
+    let paths = Paths::with_root(root.path());
+    let config = paths.vpn_key_dir().join("sshd_config");
+    let port = free_port();
+    let taken = if is_root() { 4 } else { 0 };
+    write_store(&paths, port, taken);
+    // As an ordinary user, the last session of the other test takes a few seconds to end.
+    let end = Instant::now() + Duration::from_secs(15);
+    while (17080 + taken..17084 + taken).any(|p| TcpStream::connect(("127.0.0.1", p)).is_ok()) {
+        assert!(Instant::now() < end, "local ports still in use");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let vpn = VpnService::new(paths.clone(), Arc::new(NoHooks));
+    vpn.recover_on_startup().await;
+
+    let here = ["127.0.0.1".to_string()];
+    let once = KeyOptions {
+        once: true,
+        ..Default::default()
+    };
+    let remote = tempfile::Builder::new()
+        .prefix("pbk")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let tmp = remote.path().join("t");
+    std::fs::create_dir(&tmp).unwrap();
+    let ask = write_askpass(remote.path());
+    let accepts = |b: &VpnKeyBundle| {
+        let listed = std::fs::read_to_string(paths.vpn_key_dir().join("authorized_keys")).unwrap();
+        let public = b.files.iter().find(|f| f.path.ends_with("cle.pub"));
+        listed.contains(public.unwrap().content.trim())
+    };
+
+    // 1. The first connection works and withdraws the key.
+    let a = vpn.key_create_with("Une fois", &here, once).await.unwrap();
+    assert!(a.key.once && a.key.used_at.is_none());
+    let usb_a = write_usb(&remote.path().join("a"), &a);
+    let account = login_account(&usb_a);
+    let refused = |usb: &Path, b: &VpnKeyBundle| {
+        let ssh = Ssh {
+            usb,
+            ask: &ask,
+            pass: &b.passphrase,
+            account: account.clone(),
+            port,
+        };
+        ssh.assert_refused(&["-N"], &[], "Permission denied");
+    };
+    wait_listening(&vpn, port, &paths).await;
+    assert!(accepts(&a));
+    let target = hello_server();
+    let mut run_a = Launcher::start(&usb_a, &tmp, &a.passphrase);
+    run_a.wait_for("Sharing is on");
+    assert_shared(a.key.socks_port, target);
+    let k = key_info(&vpn, &a.key.id).await;
+    assert!(k.connected && k.used_at.is_some());
+    assert_eq!(k.peer_ip.as_deref(), Some("127.0.0.1"));
+    assert!(!accepts(&a));
+
+    // 2. Its session goes on while another key is created and connects; a second connection is refused.
+    let mut held = TcpStream::connect(("127.0.0.1", a.key.socks_port)).unwrap();
+    let b = vpn.key_create("Autre", &here, None).await.unwrap();
+    assert!(accepts(&b) && !accepts(&a));
+    let usb_b = write_usb(&remote.path().join("b"), &b);
+    let mut run_b = Launcher::start(&usb_b, &tmp, &b.passphrase);
+    run_b.wait_for("Sharing is on");
+    assert_shared(b.key.socks_port, target);
+    refused(&usb_a, &a);
+    let s = vpn.key_status().await;
+    assert_eq!(s.message, None);
+    assert_eq!(s.keys.iter().filter(|k| k.connected).count(), 2);
+    // The very same connection, opened before all that.
+    held.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    held.write_all(&[5, 1, 0]).unwrap();
+    let mut hello = [0u8; 2];
+    held.read_exact(&mut hello).unwrap();
+    assert_eq!(hello, [5, 0]);
+    drop(held);
+
+    // 3. Once cut, the launcher does not try again.
+    vpn.shutdown().await;
+    run_a.wait_for("One-time key: it has been used");
+    run_a.wait_end();
+    drop(run_b);
+    assert_eq!(sshd_processes(&config), Vec::<String>::new());
+
+    // 4. The daemon crashes before it notices the login: the next start does.
+    let vpn = VpnService::new(paths.clone(), Arc::new(NoHooks));
+    vpn.recover_on_startup().await;
+    let c = vpn.key_create_with("Plantage", &here, once).await.unwrap();
+    let usb_c = write_usb(&remote.path().join("c"), &c);
+    wait_listening(&vpn, port, &paths).await;
+    let mut run_c = Launcher::start(&usb_c, &tmp, &c.passphrase);
+    run_c.wait_for("Sharing is on");
+    assert_shared(c.key.socks_port, target);
+    drop(vpn);
+    let stored = std::fs::read_to_string(paths.vpn_dir().join("keys.json")).unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    let of_c = |k: &&serde_json::Value| k["id"] == c.key.id.as_str();
+    let entry = stored["once_keys"].as_array().unwrap().iter().find(of_c);
+    assert!(entry.unwrap()["used_at"].is_null(), "not recorded yet");
+    let vpn = VpnService::new(paths.clone(), Arc::new(NoHooks));
+    vpn.recover_on_startup().await;
+    drop(run_c);
+    // Starts the listener again, as the main loop would.
+    let d = vpn.key_create("Encore", &here, None).await.unwrap();
+    wait_listening(&vpn, port, &paths).await;
+    for (usb, k) in [(&usb_a, &a), (&usb_c, &c)] {
+        assert!(key_info(&vpn, &k.key.id).await.used_at.is_some());
+        assert!(!accepts(k));
+        refused(usb, k);
+    }
+    assert!(accepts(&b) && accepts(&d));
+    vpn.shutdown().await;
+    assert_eq!(sshd_processes(&config), Vec::<String>::new());
 }
 
 /// As root, a compromised `sshd` must not be able to change its own files.

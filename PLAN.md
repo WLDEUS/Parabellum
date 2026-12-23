@@ -227,7 +227,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
-- [ ] **T74 · Clés VPN à usage unique**
+- [x] **T74 · Clés VPN à usage unique**
   - Goal: Une clé VPN peut être à usage unique : la première connexion réussie la consomme, y compris après un plantage du daemon, sans couper la session en cours ni les autres.
   - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-core/src/model.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`
   - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key one_time_key_works_once -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

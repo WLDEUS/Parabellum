@@ -34,7 +34,11 @@ impl Fixture {
             in_use: in_use.map(str::to_string),
             ..Default::default()
         };
-        s.save(&f.root.path().join("vpn")).unwrap();
+        let dir = f.root.path().join("vpn");
+        s.save(&dir).unwrap();
+        for k in s.keys.iter().filter(|k| k.once) {
+            store::arm(&dir, &k.id).unwrap();
+        }
         f
     }
 
@@ -93,8 +97,10 @@ async fn create_starts_a_restricted_listener_and_stores_no_secret() {
     assert_eq!(&l[0].args[..3], ["-D", "-e", "-f"]);
     assert!(f
         .file("k/sshd_config")
-        .contains("PermitListen 127.0.0.1:17080\n"));
-    assert_eq!(f.file("k/authorized_keys").lines().count(), 1);
+        .contains("PermitListen 127.0.0.1:17080 "));
+    let access = f.file("k/authorized_keys");
+    assert_eq!(access.lines().count(), 1);
+    assert!(access.contains("permitlisten=\"127.0.0.1:17080\","));
     let mode = |n: &str| {
         let md = std::fs::metadata(f.root.path().join(n)).unwrap();
         md.permissions().mode() & 0o777
@@ -283,9 +289,9 @@ async fn expiry_stops_the_listener() {
     f.keys.tick_at(now + 100).await;
     assert_eq!(f.listeners().len(), 2);
     assert!(f.listeners()[0].terminated.load(Ordering::SeqCst));
-    assert!(f
-        .file("k/sshd_config")
-        .contains("PermitListen 127.0.0.1:17081\n"));
+    let access = f.file("k/authorized_keys");
+    assert_eq!(access.lines().count(), 1);
+    assert!(access.contains("permitlisten=\"127.0.0.1:17081\","));
     f.keys.tick_at(now + 200).await;
     assert_eq!(f.listeners().len(), 2);
     assert!(f.listeners()[1].terminated.load(Ordering::SeqCst));
@@ -339,4 +345,488 @@ async fn recover_and_shutdown_leave_nothing_running() {
     assert!(f.keys.create("ok", &a, None).await.is_err());
     assert_eq!(f.listeners().len(), 1);
     assert!(f.root.path().join("vpn").join(KEYS_FILE).exists());
+}
+
+// ---------------------------------------------------------------------------------------------
+// One-time keys
+// ---------------------------------------------------------------------------------------------
+
+fn once(id: &str, port: u16, expires_at: i64) -> StoredKey {
+    StoredKey {
+        once: true,
+        ..key(id, port, expires_at)
+    }
+}
+
+/// Another key than the one of [`accepted`].
+fn other(id: &str, port: u16, expires_at: i64) -> StoredKey {
+    StoredKey {
+        fingerprint: FAKE_FINGERPRINT.replace("AAA", "BBB"),
+        ..key(id, port, expires_at)
+    }
+}
+
+impl Fixture {
+    async fn stored(&self, id: &str) -> StoredKey {
+        self.keys.lock().await.store.get(id).unwrap().clone()
+    }
+
+    /// The daemon dies and starts again; `sshd` and its files are left as they are.
+    fn crash(self) -> Self {
+        let keys = KeyService::new(
+            self.sys.clone(),
+            &self.root.path().join("vpn"),
+            &self.root.path().join("k"),
+        );
+        Self { keys, ..self }
+    }
+
+    fn cuts(&self) -> usize {
+        let l = self.listeners();
+        l.iter()
+            .filter(|p| p.terminated.load(Ordering::SeqCst))
+            .count()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_time_key_is_withdrawn_and_its_session_goes_on() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![other("0000000b", 17081, now + 9999)], None);
+    f.keys.tick().await;
+    let a = ["192.0.2.1".to_string()];
+    let options = KeyOptions {
+        once: true,
+        ..Default::default()
+    };
+    let k = f.keys.create_with("ok", &a, options).await.unwrap().key;
+    assert!(k.once && k.used_at.is_none());
+    assert_eq!(k.expires_at - k.created_at, 86_400);
+    assert_eq!(f.listeners().len(), 1, "the new key needs no restart");
+    assert_eq!(f.file("k/authorized_keys").lines().count(), 2);
+    assert_eq!(f.keys.period().await, WAITING_PERIOD);
+
+    f.sys
+        .listeners
+        .lock()
+        .unwrap()
+        .insert(k.socks_port, FAKE_SSH_UID);
+    f.log(&accepted());
+    f.keys.tick().await;
+    let access = f.file("k/authorized_keys");
+    assert!(access.contains(":17081\"") && !access.contains(":17080\""));
+    let stored = KeyStore::load(&f.root.path().join("vpn"));
+    assert!(stored.get(&k.id).unwrap().used_at.is_some());
+    assert_eq!(f.keys.period().await, ACTIVE_PERIOD);
+    let info = |s: VpnKeyStatus| s.keys.into_iter().find(|i| i.id == k.id).unwrap();
+    let i = info(f.keys.status().await);
+    assert!(i.connected && i.once && i.used_at.is_some());
+    f.keys.select(Some(&k.id)).await.unwrap();
+    assert!(f.keys.selected().await.unwrap().connected);
+    f.keys.select(None).await.unwrap();
+
+    f.keys.create("autre", &a, None).await.unwrap();
+    f.keys.tick().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 0));
+
+    // The session ends: still listed, cannot be chosen, and its expiry cuts nobody.
+    f.log("Disconnected from user _sshd 192.0.2.9 port 5555\r\n");
+    f.sys.listeners.lock().unwrap().clear();
+    f.keys.tick().await;
+    let s = f.keys.status().await;
+    assert_eq!(s.message, None);
+    assert!(!info(s).connected);
+    assert!(f.keys.select(Some(&k.id)).await.is_err());
+    assert_eq!(f.keys.status().await.keys.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn used_key_leaves_the_list_once_expired() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 100),
+            other("0000000b", 17081, now + 9999),
+        ],
+        None,
+    );
+    f.keys.tick_at(now).await;
+    f.log(&accepted());
+    f.keys.tick_at(now + 1).await;
+    f.log("Disconnected from user _sshd 192.0.2.9 port 5555\r\n");
+    f.keys.tick_at(now + 99).await;
+    assert_eq!(f.keys.lock().await.store.keys.len(), 2);
+    f.keys.tick_at(now + 100).await;
+    let stored = KeyStore::load(&f.root.path().join("vpn"));
+    assert_eq!(stored.keys.len(), 1);
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 0), "nobody is cut");
+}
+
+#[tokio::test(start_paused = true)]
+async fn expiry_cuts_a_used_key_still_open() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![once("0000000a", 17080, now + 100)], None);
+    f.keys.tick_at(now).await;
+    f.log(&accepted());
+    f.keys.tick_at(now + 1).await;
+    // No key accepted any more, but the listener and the session stay. The port is not even open.
+    assert_eq!(f.file("k/authorized_keys"), "");
+    f.keys.tick_at(now + 99).await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 0));
+    f.keys.tick_at(now + 100).await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 1));
+    assert!(f.keys.lock().await.store.keys.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_connection_is_noticed_without_a_log_line() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![once("0000000a", 17080, now + 100)], None);
+    f.sys.dedicated.store(true, Ordering::SeqCst);
+    f.sys.respond(PS, &["-U"], 1, "", "");
+    f.keys.tick_at(now).await;
+    let pid = f.listeners()[0].pid;
+    let sshd = format!(" {pid} 1 {FAKE_SSH_UID} sshd: /usr/sbin/sshd -D\n");
+    let session = format!(" 77 {pid} {FAKE_SSH_UID} sshd: _sshd\n");
+    f.sys
+        .respond(PS, &["-U"], 0, &(sshd.clone() + &session), "");
+    f.log(&accepted());
+    f.keys.tick_at(now + 1).await;
+    assert_eq!(f.keys.lock().await.open.len(), 1);
+    f.sys.respond(PS, &["-U"], 0, &sshd, "");
+    f.keys.tick_at(now + 2).await;
+    assert!(f.keys.lock().await.open.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn second_login_with_a_one_time_key_cuts_everything() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.keys.tick().await;
+    let second = accepted().replace("192.0.2.9", "203.0.113.66");
+    f.log(&(accepted() + &second));
+    f.keys.tick().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (2, 1));
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    let access = f.file("k/authorized_keys");
+    assert!(access.contains(":17081\"") && !access.contains(":17080\""));
+    let s = f.keys.status().await;
+    assert!(s.listening);
+    let m = s.message.unwrap();
+    assert!(m.contains("a servi deux fois"), "{m}");
+
+    // Also when the second one comes later, read by a status request.
+    f.log(&second);
+    f.keys.status().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (3, 2));
+    f.keys.revoke("0000000a").await.unwrap();
+    assert_eq!(f.keys.status().await.message, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn login_just_before_a_crash_uses_the_key_up() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.keys.tick().await;
+    f.log(&accepted());
+    assert!(!f
+        .file("vpn/keys.json")
+        .contains(&format!("\"used_at\": {now}")));
+    let f = f.crash();
+    f.keys.recover().await;
+    f.keys.tick().await;
+    let used = f.stored("0000000a").await.used_at;
+    assert!(used.is_some());
+    let stored = KeyStore::load(&f.root.path().join("vpn"));
+    assert_eq!(stored.get("0000000a").unwrap().used_at, used);
+    assert!(!f.file("k/authorized_keys").contains(":17080\""));
+    assert_eq!(f.keys.status().await.message, None);
+
+    // The same line, read at the next start, is not a second login.
+    let f = f.crash();
+    f.keys.recover().await;
+    f.keys.tick().await;
+    assert_eq!(f.keys.status().await.message, None);
+    assert_eq!(f.stored("0000000a").await.used_at, used);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsaved_use_never_makes_the_key_usable_again() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.keys.tick().await;
+    let obstacle = f.root.path().join("vpn/keys.json.tmp");
+    std::fs::create_dir(&obstacle).unwrap();
+    f.log(&accepted());
+    // More than what the log may hold when nothing has to be kept.
+    f.log(&"noise noise\n".repeat(100_000));
+    f.keys.tick().await;
+    assert!(!f.file("k/authorized_keys").contains(":17080\""));
+    let m = f.keys.status().await.message.unwrap();
+    assert!(m.contains("reste refusée"), "{m}");
+    f.keys.shutdown().await;
+
+    // Several starts without being able to save: the missing marker tells, even without the log.
+    std::fs::remove_file(f.root.path().join("vpn/key-sshd.log")).unwrap();
+    let mut f = f;
+    for _ in 0..2 {
+        f = f.crash();
+        f.keys.recover().await;
+        f.keys.tick().await;
+        assert!(f.stored("0000000a").await.used_at.is_some());
+        assert!(!f.file("k/authorized_keys").contains(":17080\""));
+        assert!(f.keys.status().await.listening);
+    }
+    std::fs::remove_dir(&obstacle).unwrap();
+    f.keys.tick().await;
+    assert_eq!(f.keys.status().await.message, None);
+    let stored = KeyStore::load(&f.root.path().join("vpn"));
+    assert!(stored.get("0000000a").unwrap().used_at.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn key_that_cannot_be_withdrawn_closes_everything() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.keys.tick().await;
+    let obstacle = f.root.path().join("k/authorized_keys.tmp");
+    std::fs::create_dir(&obstacle).unwrap();
+    f.log(&accepted());
+    f.keys.tick().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 1));
+    assert!(!f.root.path().join("k/authorized_keys").exists());
+    let s = f.keys.status().await;
+    assert!(!s.listening && s.message.is_some());
+    std::fs::remove_dir(&obstacle).unwrap();
+    tokio::time::sleep(BACKOFF_MAX).await;
+    f.keys.tick().await;
+    assert!(f.keys.status().await.listening);
+    assert!(!f.file("k/authorized_keys").contains(":17080\""));
+}
+
+#[tokio::test(start_paused = true)]
+async fn login_missing_from_the_log_uses_the_key_up() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![once("0000000a", 17080, now + 999)], None);
+    f.keys.tick().await;
+    tokio::time::sleep(ACTIVE_PERIOD).await;
+    // The log could not be written, but the port of the key is open.
+    f.sys.listeners.lock().unwrap().insert(17080, FAKE_SSH_UID);
+    f.keys.tick().await;
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    assert_eq!(f.file("k/authorized_keys"), "");
+    assert_eq!(f.cuts(), 0);
+
+    // No log at all: nothing would tell, so nobody gets in.
+    let f = Fixture::with_store(vec![once("0000000a", 17080, now + 999)], None);
+    f.keys.tick().await;
+    std::fs::remove_file(f.root.path().join("vpn/key-sshd.log")).unwrap();
+    f.keys.tick().await;
+    assert_eq!(f.cuts(), 1);
+    assert!(!f.root.path().join("k/authorized_keys").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn guest_keys_are_not_available_yet() {
+    let now = now_ts();
+    let mut g = once("0000000a", 17080, now + 999);
+    g.kind = VpnKeyKind::Guest;
+    let f = Fixture::with_store(vec![g], None);
+    let options = KeyOptions {
+        kind: VpnKeyKind::Guest,
+        ..Default::default()
+    };
+    let r = f
+        .keys
+        .create_with("ok", &["192.0.2.1".into()], options)
+        .await;
+    assert!(matches!(r, Err(VpnError::Unavailable(_))));
+    let r = f.keys.select(Some("0000000a")).await;
+    assert!(matches!(r, Err(VpnError::Invalid(_))));
+    f.keys.tick().await;
+    assert!(f.listeners().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn login_seen_by_its_port_only_survives_a_full_disk_and_a_crash() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.keys.tick().await;
+    let obstacle = f.root.path().join("vpn/keys.json.tmp");
+    std::fs::create_dir(&obstacle).unwrap();
+    tokio::time::sleep(ACTIVE_PERIOD).await;
+    f.sys.listeners.lock().unwrap().insert(17080, FAKE_SSH_UID);
+    f.keys.tick().await;
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    assert_eq!(f.cuts(), 0, "the marker is enough");
+    assert_eq!(f.file("vpn/key-sshd.log"), "");
+    assert!(!KeyStore::load(&f.root.path().join("vpn")).keys[0]
+        .used_at
+        .is_some());
+
+    let f = f.crash();
+    std::fs::remove_dir(&obstacle).unwrap();
+    f.sys.listeners.lock().unwrap().clear();
+    f.keys.recover().await;
+    f.keys.tick().await;
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    let access = f.file("k/authorized_keys");
+    assert!(access.contains(":17081\"") && !access.contains(":17080\""));
+}
+
+#[tokio::test(start_paused = true)]
+async fn use_that_nothing_can_record_closes_everything() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.keys.tick().await;
+    let vpn = f.root.path().join("vpn");
+    std::fs::create_dir(vpn.join("keys.json.tmp")).unwrap();
+    // Not removable as a file.
+    let marker = vpn.join("key-once-0000000a");
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::create_dir(&marker).unwrap();
+    f.log(&accepted());
+    f.keys.tick().await;
+    for _ in 0..2 {
+        let s = f.keys.status().await;
+        let m = s.message.unwrap();
+        assert!(!s.listening && m.contains("notée nulle part"), "{m}");
+        assert!(!f.root.path().join("k/authorized_keys").exists());
+        tokio::time::sleep(BACKOFF_MAX).await;
+        f.keys.tick().await;
+    }
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 1));
+
+    // Removing the marker is enough to open again.
+    std::fs::remove_dir(&marker).unwrap();
+    tokio::time::sleep(BACKOFF_MAX).await;
+    f.keys.tick().await;
+    assert!(f.keys.status().await.listening);
+    let access = f.file("k/authorized_keys");
+    assert!(access.contains(":17081\"") && !access.contains(":17080\""));
+}
+
+/// `sshd` runs again although a session of a revoked key could not be cut.
+async fn after_a_failed_cut() -> Fixture {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            once("0000000a", 17080, now + 999),
+            other("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.sys.dedicated.store(true, Ordering::SeqCst);
+    f.sys.respond(PS, &["-U"], 1, "", "");
+    f.keys.tick().await;
+    let ps = format!(" 77 1 {FAKE_SSH_UID} sshd: _sshd@notty\n");
+    f.sys.respond(PS, &["-U"], 0, &ps, "");
+    f.keys.revoke("0000000b").await.unwrap_err();
+    assert!(f.keys.lock().await.applied.is_none());
+    assert!(f.keys.status().await.listening);
+    assert!(f.file("k/authorized_keys").contains(":17080\""));
+    assert_eq!(f.keys.period().await, WAITING_PERIOD);
+    f
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_time_key_is_withdrawn_after_a_failed_cut_too() {
+    let f = after_a_failed_cut().await;
+    let n = f.listeners().len();
+    f.log(&accepted());
+    f.keys.status().await;
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    assert_eq!(f.file("k/authorized_keys"), "");
+    assert_eq!(f.listeners().len(), n);
+
+    // Noticed by its port only.
+    let f = after_a_failed_cut().await;
+    f.sys.listeners.lock().unwrap().insert(17080, FAKE_SSH_UID);
+    f.keys.lock().await.ports_checked = None;
+    f.keys.tick().await;
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    assert!(!f.file("k/authorized_keys").contains(":17080\""));
+
+    // Cannot be withdrawn: closed.
+    let f = after_a_failed_cut().await;
+    std::fs::create_dir(f.root.path().join("k/authorized_keys.tmp")).unwrap();
+    f.log(&accepted());
+    let s = f.keys.status().await;
+    assert!(!s.listening);
+    assert!(!f.root.path().join("k/authorized_keys").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn filling_the_log_cuts_no_session() {
+    let now = now_ts();
+    let mut waiting = other("0000000b", 17081, now + 999);
+    waiting.once = true;
+    let f = Fixture::with_store(vec![once("0000000a", 17080, now + 999), waiting], None);
+    f.keys.tick().await;
+    f.sys.listeners.lock().unwrap().insert(17080, FAKE_SSH_UID);
+    f.log(&accepted());
+    f.keys.tick().await;
+    let log = f.root.path().join("vpn/key-sshd.log");
+    let size = || std::fs::metadata(&log).unwrap().len();
+
+    // A key still waits: it is refused for the time needed to empty the log safely.
+    f.log(&"noise noise\n".repeat(800_000));
+    f.keys.tick().await;
+    assert!(size() > sshd::MAX_KEPT_LOG);
+    assert_eq!(f.file("k/authorized_keys"), "");
+    // A login accepted just before is still noticed.
+    tokio::time::sleep(DRAIN_TIME / 2).await;
+    f.keys.tick().await;
+    assert!(size() > sshd::MAX_KEPT_LOG);
+    tokio::time::sleep(DRAIN_TIME).await;
+    f.keys.tick().await;
+    assert_eq!(size(), 0);
+    assert!(f.file("k/authorized_keys").contains(":17081\""));
+    assert!(f.stored("0000000b").await.used_at.is_none());
+
+    // No key waits any more, one session is open.
+    f.log(&accepted().replace("AAA", "BBB"));
+    f.keys.tick().await;
+    assert!(f.stored("0000000b").await.used_at.is_some());
+    f.log(&"noise noise\n".repeat(100_000));
+    f.keys.tick().await;
+    assert_eq!(size(), 0);
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 0));
+    assert!(f.keys.status().await.keys[0].connected);
 }
