@@ -1,0 +1,95 @@
+DNS avant le test :
+Ethernet	1.1.1.1 9.9.9.9
+
+=== 1. première installation
+installer: Package name is Parabellum
+installer: Installing at base path /
+installer: The install failed. (The Installer encountered an error that caused the installation to fail. Contact the software manufacturer for assistance. An error occurred while running scripts from the package “Parabellum-0.1.0.pkg”.)
+  ÉCHEC  installer(8) réussit (code 1)
+::error title=Installation (1. première installation)::installer(8) réussit (code 1)
+  ÉCHEC  le service ne répond pas dans les 60 s qui suivent l'installation
+::error title=Installation (1. première installation)::le service ne répond pas dans les 60 s qui suivent l'installation
+
+--- diagnostic
+Ethernet	1.1.1.1 9.9.9.9
+2399 /Applications/Parabellum.app/Contents/MacOS/Parabellum
+2434 /Applications/Parabellum.app/Contents/PlugIns/ParabellumFinder.appex/Contents/MacOS/ParabellumFinder -AppleLanguages ("en-US")
+system/com.wldeus.parabellum.daemon = {
+	active count = 0
+	path = /Library/LaunchDaemons/com.wldeus.parabellum.daemon.plist
+	type = LaunchDaemon
+	state = spawn scheduled
+
+	program = /Library/Application Support/Parabellum/bin/parabellumd
+	arguments = {
+		/Library/Application Support/Parabellum/bin/parabellumd
+	}
+
+	stdout path = /Library/Logs/Parabellum/parabellumd.stdout.log
+	stderr path = /Library/Logs/Parabellum/parabellumd.stderr.log
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	environment = {
+		RUST_LOG => info
+		XPC_SERVICE_NAME => com.wldeus.parabellum.daemon
+	}
+
+	domain = system
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 13
+	last exit code = 1
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	resource limits = {
+		maxfiles (soft) => 4096
+	}
+
+	probabilistic guard malloc policy = {
+2026-12-23 02:46:27+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 installer[1328]: External component packages (1) trustLevel=100 (trust evaluation failed: Error Domain=PKInstallErrorDomain Code=101 "The package “Parabellum-0.1.0.pkg” is not signed." UserInfo={NSURL=#Parabellum-component.pkg -- file:///Users/runner/work/Parabellum/Parabellum/dist/Parabellum-0.1.0.pkg#Distribution, PKInstallPackageIdentifier=com.wldeus.parabellum.pkg, NSLocalizedDescription=The package “Parabellum-0.1.0.pkg” is not signed.})
+	    "PKLeopardPackage <id=com.wldeus.parabellum.pkg, version=0.1.0, url=file:///Users/runner/work/Parabellum/Parabellum/dist/Parabellum-0.1.0.pkg#Parabellum-component.pkg>"
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 installd[494]: PackageKit (package_script_service): Preparing to execute script "./preinstall" in /private/tmp/PKInstallSandbox.C2Fedz/Scripts/com.wldeus.parabellum.pkg.gYCTpr
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: PackageKit: Preparing to execute script "preinstall" in /tmp/PKInstallSandbox.C2Fedz/Scripts/com.wldeus.parabellum.pkg.gYCTpr
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: PackageKit: Executing script "preinstall" in /tmp/PKInstallSandbox.C2Fedz/Scripts/com.wldeus.parabellum.pkg.gYCTpr
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./preinstall: parabellum preinstall: aucune version installée à conserver
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./preinstall: parabellum preinstall: daemon non chargé (première installation ?)
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 installd[494]: PackageKit: Parent bundle com.wldeus.parabellum will be atomically shoved.
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 installd[494]: PackageKit (package_script_service): Preparing to execute script "./postinstall" in /private/tmp/PKInstallSandbox.C2Fedz/Scripts/com.wldeus.parabellum.pkg.gYCTpr
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: PackageKit: Preparing to execute script "postinstall" in /tmp/PKInstallSandbox.C2Fedz/Scripts/com.wldeus.parabellum.pkg.gYCTpr
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: PackageKit: Executing script "postinstall" in /tmp/PKInstallSandbox.C2Fedz/Scripts/com.wldeus.parabellum.pkg.gYCTpr
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: arborescence prête : /Library/Application Support/Parabellum
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: /usr/local/bin n'appartient pas à root (ou est un lien / modifiable par d'autres) : lien de la CLI non créé
+2026-12-23 02:46:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: daemon chargé (/Library/LaunchDaemons/com.wldeus.parabellum.daemon.plist)
+2026-12-23 02:47:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: ATTENTION : le service ne répond pas, voir /Library/Logs/Parabellum et : sudo launchctl print system/com.wldeus.parabellum.daemon
+2026-12-23 02:47:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: aucune version précédente à rétablir
+2026-12-23 02:47:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum restore-dns: aucune sauvegarde (/Library/Application Support/Parabellum/dns/saved-dns.json) : les services concernés repasseront en DHCP
+2026-12-23 02:47:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum restore-dns: aucun service ne pointe vers le résolveur local : rien à restaurer
+2026-12-23 02:47:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: extension Finder enregistrée pour runner
+2026-12-23 02:47:28+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 package_script_service[1331]: ./postinstall: parabellum postinstall: app lancée pour runner (gui/501/com.wldeus.parabellum.ui)
+2026-12-23 02:47:29+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 installd[494]: PackageKit: Install Failed: Error Domain=PKInstallErrorDomain Code=112 "An error occurred while running scripts from the package “Parabellum-0.1.0.pkg”." UserInfo={NSFilePath=./postinstall, NSURL=file:///Users/runner/work/Parabellum/Parabellum/dist/Parabellum-0.1.0.pkg#Parabellum-component.pkg, PKInstallPackageIdentifier=com.wldeus.parabellum.pkg, NSLocalizedDescription=An error occurred while running scripts from the package “Parabellum-0.1.0.pkg”.} {
+	    PKInstallPackageIdentifier = "com.wldeus.parabellum.pkg";
+2026-12-23 02:47:29+00 sjc22-be105-cca4f230-f00a-4c78-8728-d3187c50ef5b-426D132C7F50 installer[1328]: install:didFailWithError:Error Domain=PKInstallErrorDomain Code=112 "An error occurred while running scripts from the package “Parabellum-0.1.0.pkg”." UserInfo={NSFilePath=./postinstall, NSURL=file:///Users/runner/work/Parabellum/Parabellum/dist/Parabellum-0.1.0.pkg#Parabellum-component.pkg, PKInstallPackageIdentifier=com.wldeus.parabellum.pkg, NSLocalizedDescription=An error occurred while running scripts from the package “Parabellum-0.1.0.pkg”.}
+==> /Library/Logs/Parabellum/parabellumd.stderr.log <==
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+panne volontaire : ce paquet doit faire échouer le test d'installation
+
+2 vérifications, 2 échec(s)
