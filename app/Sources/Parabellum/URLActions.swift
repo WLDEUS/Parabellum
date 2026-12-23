@@ -85,6 +85,10 @@ enum URLActionRunner {
             await FinderActions.shared.openCoffre(URL(fileURLWithPath: path), fromOutside: true)
         case .lockCoffre(let path):
             await FinderActions.shared.lockCoffre(URL(fileURLWithPath: path))
+        case .receiveTransfer(let link):
+            // Nothing starts here: the user accepts (or not) in the screen.
+            model.transfer.open(link: link)
+            model.showMainWindow(section: .transfer)
         case .open(let name):
             guard let name else {
                 model.showMainWindow(section: .dashboard)

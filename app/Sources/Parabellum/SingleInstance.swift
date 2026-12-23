@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import ParabellumKit
 
 /// One Parabellum app per user session.
 ///
@@ -65,6 +66,11 @@ enum SingleInstance {
     /// A duplicate keeps what it was launched for instead of acting on it.
     static func deferIfSecondary(_ url: URL) -> Bool {
         guard isSecondary else { return false }
+        // A transfer link holds the key of the files and any program can read a distributed notification:
+        // drop it, the user opens the link again (or pastes it).
+        if url.scheme?.lowercased() == ParabellumURL.scheme, url.host?.lowercased() == "receive" {
+            return true
+        }
         if pending.count < maxForwarded {
             pending.append(url)
         }

@@ -25,7 +25,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case dashboard, scan, alerts, quarantine, behavior, intelligence
     case network, vpn, lan
     case persistence, devices, permissions, cleaning
-    case privacy, vault
+    case privacy, vault, transfer
     case components, report, settings
 
     var id: String { rawValue }
@@ -36,7 +36,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .dashboard, .scan, .alerts, .quarantine, .behavior, .intelligence: return .protection
         case .network, .vpn, .lan: return .network
         case .persistence, .devices, .permissions, .cleaning: return .system
-        case .privacy, .vault: return .privacy
+        case .privacy, .vault, .transfer: return .privacy
         case .components, .report, .settings: return .maintenance
         }
     }
@@ -61,6 +61,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .permissions: return String(localized: "Permissions")
         case .cleaning: return String(localized: "Nettoyage")
         case .vault: return String(localized: "Coffre")
+        case .transfer: return String(localized: "Transfert")
         }
     }
 
@@ -84,6 +85,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .permissions: return "checklist.checked"
         case .cleaning: return "sparkles"
         case .vault: return "lock.rectangle.stack"
+        case .transfer: return "paperplane"
         }
     }
 }
@@ -233,6 +235,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var lan = LanStore(model: self)
     @ObservationIgnored private(set) lazy var permissionsAudit = PermissionsStore(model: self)
     @ObservationIgnored private(set) lazy var vault = VaultStore(model: self)
+    @ObservationIgnored private(set) lazy var transfer = TransferStore(model: self)
     @ObservationIgnored private(set) lazy var cleaning = CleaningStore(model: self)
     @ObservationIgnored private(set) lazy var intelligence = IntelligenceStore(model: self)
     @ObservationIgnored private(set) lazy var travel = TravelStore(model: self)

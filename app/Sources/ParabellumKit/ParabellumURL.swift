@@ -37,6 +37,9 @@ public enum ParabellumURLAction: Equatable, Sendable {
     case openCoffre(path: String)
     /// `parabellum://coffre/lock?path=/x.coffre`
     case lockCoffre(path: String)
+    /// `parabellum://receive#v=1&o=…&k=…`: opens the « Transfert » screen with the link filled in; nothing
+    /// is downloaded without the user's consent. The link holds the decryption key: never logged nor shown.
+    case receiveTransfer(link: String)
 }
 
 public struct ParabellumURLError: Error, Equatable, LocalizedError, Sendable {
@@ -71,6 +74,10 @@ public enum ParabellumURL {
             segments.append(host.lowercased())
         }
         segments += c.path.split(separator: "/").map { String($0).lowercased() }
+        // Before anything that quotes part of the link in its error.
+        if segments.first == "receive" {
+            return parseTransfer(url, c)
+        }
         let items = c.queryItems ?? []
         var query: [String: [String]] = [:]
         for item in items {
@@ -207,6 +214,28 @@ public enum ParabellumURL {
         }
     }
 
+    /// Longest transfer link, in bytes (same as the CLI).
+    public static let maxTransferLinkLength = 4096
+    /// Same text whatever is wrong, so that no part of the link (it holds a key) is ever repeated.
+    public static let invalidTransferLink = ParabellumURLError(String(localized: "Ce lien de transfert n'est pas valide."))
+
+    /// `parabellum://receive#…` with the only parameters v, o, u, k, once each. Their values are checked by
+    /// the CLI.
+    private static func parseTransfer(_ url: URL, _ c: URLComponents) -> Result<ParabellumURLAction, ParabellumURLError> {
+        guard c.host?.lowercased() == "receive", c.path.isEmpty || c.path == "/", c.percentEncodedQuery == nil,
+              let fragment = c.percentEncodedFragment, !fragment.isEmpty,
+              url.absoluteString.utf8.count <= maxTransferLinkLength else {
+            return .failure(invalidTransferLink)
+        }
+        let link = "parabellum://receive#" + fragment
+        let names = TransferLink.parameters(link).map { $0.name }
+        guard link.utf8.count <= maxTransferLinkLength, Set(names).count == names.count,
+              Set(names).isSubset(of: ["v", "o", "u", "k"]) else {
+            return .failure(invalidTransferLink)
+        }
+        return .success(.receiveTransfer(link: link))
+    }
+
     /// Absolute, normalized, printable path (no `..`, `.`, `//`, NUL or control characters).
     static func validatePath(_ p: String) -> ParabellumURLError? {
         guard p.hasPrefix("/"), p.utf8.count <= maxPathLength else {
@@ -265,9 +294,10 @@ extension ParabellumURLAction {
         case .pause(let minutes): return .setProtection(pausedMinutes: minutes)
         case .dnsPause(let minutes): return .dnsPause(minutes: minutes)
         // The Finder actions never act on a link alone: each opens its own window (encrypt, shred) or
-        // only creates copies (clean) / opens or locks an encrypted folder.
+        // only creates copies (clean) / opens or locks an encrypted folder. A transfer link only fills in
+        // the « Transfert » screen.
         case .scan, .scanDownloads, .vpnConnect, .travelOn, .resume, .dnsResume, .update, .open,
-             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre: return nil
+             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre, .receiveTransfer: return nil
         }
     }
 
