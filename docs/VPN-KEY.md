@@ -35,8 +35,10 @@ PB="/Library/Application Support/Parabellum/bin/parabellum"
    réseau : donner alors l'adresse locale du Mac à la création de la clé.
 2. `sudo "$PB" vpn key create Bureau --to /Volumes/MACLE`, ou l'écran VPN de l'app. Noter le code : il
    n'est affiché qu'une fois. Le transmettre séparément de la clé.
+   Ajouter `--once` pour une clé à usage unique, `--guest` pour une clé invité (voir plus bas) ; `--days N`
+   change la validité.
 3. Sur l'autre ordinateur, ouvrir le dossier `Cle-VPN` et lancer le fichier de démarrage de son système.
-4. `sudo "$PB" vpn key` montre si la clé est branchée ; `sudo "$PB" vpn key use <id>` puis `parabellum vpn connect`.
+4. `sudo "$PB" vpn key` montre la sorte de chaque clé et son état (en attente, connectée, utilisée) ; `sudo "$PB" vpn key use <id>` puis `parabellum vpn connect`.
 
 Pour arrêter, côté distant : Ctrl-C ou fermer la fenêtre. Sur macOS et Linux, retirer la clé suffit aussi.
 
@@ -67,6 +69,9 @@ ordinateur de l'invité                                  Mac (Parabellum)
 navigateur à part -> 127.0.0.1:xxxxx == ssh -L ==> sshd dédié -> 127.0.0.1:17090 (mandataire filtré)
                                                                           -> VPN s'il est connecté, sinon connexion du Mac
 ```
+
+La créer : `sudo "$PB" vpn key create Ami --to /Volumes/MACLE --guest`. Elle ne peut pas être choisie comme sortie
+(`vpn key use` la refuse).
 
 - La clé ne permet qu'une chose : se connecter au mandataire `127.0.0.1:17090`. Ni terminal, ni commande, ni port
   ouvert sur le Mac, ni autre destination. Une clé de sortie, elle, ne peut pas joindre ce mandataire. En dehors de la

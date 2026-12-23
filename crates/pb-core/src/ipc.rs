@@ -273,9 +273,15 @@ pub enum Request {
         /// Where the other computer reaches this Mac (`host[:port]`); empty: the home address.
         #[serde(default)]
         addresses: Vec<String>,
-        /// Validity in days (default 90, at most 365).
+        /// Validity in days (default 1 for a one-time key, 90 otherwise; at most 365).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expires_days: Option<u32>,
+        /// Exit (default) or guest; a guest key is always a one-time key.
+        #[serde(default)]
+        kind: VpnKeyKind,
+        /// One-time key: the first successful connection uses it up.
+        #[serde(default)]
+        once: bool,
     },
     /// Revoke a key and cut its session. Admin. -> `null`
     VpnKeyRevoke { key_id: String },
@@ -1086,7 +1092,9 @@ mod tests {
             Request::VpnKeyCreate {
                 label: "Bureau".into(),
                 addresses: vec![],
-                expires_days: None
+                expires_days: None,
+                kind: VpnKeyKind::Exit,
+                once: false
             }
         );
         assert_eq!(
@@ -1096,7 +1104,19 @@ mod tests {
             Request::VpnKeyCreate {
                 label: "b".into(),
                 addresses: vec!["h:1".into()],
-                expires_days: Some(7)
+                expires_days: Some(7),
+                kind: VpnKeyKind::Exit,
+                once: false
+            }
+        );
+        assert_eq!(
+            parse(r#"{"id":3,"cmd":"vpn_key_create","label":"b","kind":"guest","once":true}"#),
+            Request::VpnKeyCreate {
+                label: "b".into(),
+                addresses: vec![],
+                expires_days: None,
+                kind: VpnKeyKind::Guest,
+                once: true
             }
         );
         // `key_id`, not `id`: `id` is the request number of the envelope.

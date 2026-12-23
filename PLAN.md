@@ -290,7 +290,7 @@ n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
   - Model: opus
   - Security review: oui
 
-- [ ] **T76 · Clés à usage unique et invité : daemon et CLI**
+- [x] **T76 · Clés à usage unique et invité : daemon et CLI**
   - Goal: `parabellum vpn key create` accepte `--guest` et `--once`, la liste montre la sorte et l'état « utilisée », et une clé invité ne peut pas être choisie comme sortie.
   - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/protect.rs`, `docs/VPN-KEY.md`
   - Done test: `cargo test -p pb-cli --lib protect::tests::guest_key_is_created_and_listed -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
