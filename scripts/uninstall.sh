@@ -242,6 +242,9 @@ remove() {
 remove "$DAEMON_PLIST"
 remove "$AGENT_PLIST"
 remove "$APP"
+# The Finder runs our extension (Contents/PlugIns) as its own process: it outlives the app. Stopped once the
+# bundle is gone, so that the Finder cannot start it again. Only processes started from our bundle.
+/usr/bin/pkill -f '^/Applications/Parabellum\.app/Contents/' 2>/dev/null || true
 # clamd's socket, config and database links (outside our tree so the scan worker can reach it).
 remove "/private/var/run/parabellum-clamd"
 for d in /private/tmp/parabellum-scan-*; do
