@@ -1,4 +1,4 @@
-# Temporaire (diagnostic du sshd d'Apple sous `_sshd`), retiré avant la relecture.
+# Temporaire (diagnostic des droits d'un processus déchu sous macOS), retiré avant la relecture.
 name: tmp-vpn-key
 on:
   pull_request:
@@ -12,14 +12,23 @@ jobs:
     steps:
       - shell: bash
         run: |
-          dscl . -read /Users/_sshd; ls -ld /private/var/db /usr/sbin/sshd /usr/libexec/sshd*; /usr/bin/ssh -V
-          D="/private/var/db/pb vpn"; sudo mkdir -m 755 "$D"; sudo ssh-keygen -q -t ed25519 -N '' -f "$D/hote"
-          sudo chown root:_sshd "$D/hote"; sudo chmod 440 "$D/hote"
-          printf 'Port 18822\nHostKey "%s/hote"\nPidFile none\nUsePAM no\nAllowUsers _sshd\n' "$D" | sudo tee "$D/conf"
-          sudo chmod 444 "$D/conf"
-          try() { echo "=== $*"; "$@" > out.txt 2>&1 & sleep 3; nc -z 127.0.0.1 18822 && echo LISTENS; sudo pkill -f 'sshd.*pb vpn'; sleep 1; tail -25 out.txt; }
-          G=$(id -g _sshd)
-          try sudo -u _sshd -g "#$G" /usr/sbin/sshd -D -e -ddd -f "$D/conf"
-          sudo chown _sshd "$D/hote"; sudo chmod 400 "$D/hote"
-          try sudo -u _sshd /usr/sbin/sshd -D -e -ddd -f "$D/conf"
-          sudo log show --last 1m --predicate 'process == "sshd" or eventMessage contains "sshd"' --style compact 2>/dev/null | tail -30
+          set +e
+          sudo mkdir -m 755 /private/var/db/pbt; echo x | sudo tee /private/var/db/pbt/k; sudo chown root:_sshd /private/var/db/pbt/k; sudo chmod 440 /private/var/db/pbt/k
+          cat > t.c <<'C'
+          #include <stdio.h>
+          #include <unistd.h>
+          #include <grp.h>
+          #include <fcntl.h>
+          int main(int c, char **v) { gid_t g = 75, l[32];
+            if (c > 1) { setgroups(1, &g); setgid(75); setuid(75); }
+            else { setgid(75); setgroups(0, 0); setuid(75); }
+            int n = getgroups(32, l); printf("%s uid=%d gid=%d egid=%d groups:", c > 1 ? "fixed" : "std", getuid(), getgid(), getegid());
+            for (int i = 0; i < n; i++) printf(" %d", l[i]);
+            printf(" open=%d\n", open("/private/var/db/pbt/k", O_RDONLY)); }
+          C
+          cc t.c -o t && sudo ./t; sudo ./t fixed
+          cat > r.rs <<'R'
+          use std::os::unix::process::CommandExt;
+          fn main() { std::process::Command::new("/usr/bin/id").uid(75).gid(75).status().unwrap(); }
+          R
+          rustc r.rs && sudo ./r

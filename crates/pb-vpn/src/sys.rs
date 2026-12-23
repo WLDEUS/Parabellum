@@ -427,8 +427,27 @@ fn spawn_process(
         .stderr(std::process::Stdio::from(err_file))
         .kill_on_drop(true);
     if let Some((uid, gid)) = ids {
-        // std clears the supplementary groups (setgroups(0)) when root sets a uid.
-        cmd.uid(uid).gid(gid).current_dir("/");
+        cmd.current_dir("/");
+        // Not `cmd.uid().gid()`: std ends with `setgroups(0)`, which on macOS replaces the effective group
+        // with gid 0 (wheel). The group list is set to the account's own group instead, and checked.
+        let drop = move || {
+            let groups = [gid as libc::gid_t];
+            // SAFETY: plain system calls on a live one-element array; all are async-signal-safe.
+            let ok = unsafe {
+                libc::setgroups(1, groups.as_ptr()) == 0
+                    && libc::setgid(gid) == 0
+                    && libc::setuid(uid) == 0
+                    && libc::getegid() == gid
+                    && libc::geteuid() == uid
+            };
+            if ok {
+                Ok(())
+            } else {
+                Err(std::io::Error::from_raw_os_error(libc::EPERM))
+            }
+        };
+        // SAFETY: the closure neither allocates nor locks between fork and exec.
+        unsafe { cmd.pre_exec(drop) };
     }
     let child = cmd
         .spawn()

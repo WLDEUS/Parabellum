@@ -355,7 +355,6 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
 
     wait_listening(&vpn, port, &paths).await;
     assert_files(&paths.vpn_key_dir());
-    #[cfg(target_os = "linux")]
     assert_unprivileged(&config);
 
     // 1. Both keys connect; requests leave through the remote computer.
@@ -465,15 +464,38 @@ fn assert_files(dir: &Path) {
     }
 }
 
-/// As root, `sshd` must have dropped its uid, its gid and every supplementary group.
-#[cfg(target_os = "linux")]
+/// Same on macOS, where a careless drop leaves the effective group at wheel (gid 0).
+#[cfg(target_os = "macos")]
 fn assert_unprivileged(config: &Path) {
-    let ps = sshd_processes(config);
-    assert_eq!(ps.len(), 1, "{ps:?}");
     if !is_root() {
         return;
     }
-    let pid = ps[0].split_whitespace().next().unwrap();
+    let ps = sshd_processes(config);
+    assert!(!ps.is_empty());
+    for l in ps {
+        let pid = l.split_whitespace().next().unwrap();
+        let out = Command::new("/bin/ps")
+            .args(["-p", pid, "-o", "uid=,ruid=,gid=,rgid="])
+            .output()
+            .unwrap();
+        let ids = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(ids.split_whitespace().all(|i| i != "0"), "{l}: {ids}");
+    }
+}
+
+/// As root, `sshd` must have dropped its uid, its gid and every privileged group.
+#[cfg(target_os = "linux")]
+fn assert_unprivileged(config: &Path) {
+    let ps = sshd_processes(config);
+    // The oldest one: the others serve connections (`wait_listening` just made one).
+    let pid = ps
+        .iter()
+        .map(|l| l.split_whitespace().next().unwrap().parse::<u32>().unwrap())
+        .min()
+        .unwrap();
+    if !is_root() {
+        return;
+    }
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
     let ids = |name: &str| -> Vec<u32> {
         let l = status.lines().find_map(|l| l.strip_prefix(name)).unwrap();
@@ -481,5 +503,5 @@ fn assert_unprivileged(config: &Path) {
     };
     assert!(ids("Uid:").iter().all(|u| *u != 0));
     assert!(ids("Gid:").iter().all(|g| *g != 0));
-    assert!(ids("Groups:").is_empty());
+    assert!(ids("Groups:").iter().all(|g| *g != 0));
 }
