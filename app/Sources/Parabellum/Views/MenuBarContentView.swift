@@ -6,6 +6,8 @@ import SwiftUI
 struct MenuBarContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+    @State private var panel = PanelReference()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -39,12 +41,26 @@ struct MenuBarContentView: View {
         .padding(14)
         .frame(width: 340)
         .tint(Brand.accent)
+        .background(WindowAccessor { panel.window = $0 })
         .onAppear {
             model.registerOpenWindow(openWindow)
             model.menuBarVisible = true
         }
         .onDisappear {
             model.menuBarVisible = false
+        }
+    }
+
+    /// Opens the main window and closes this panel, which would otherwise stay on top of it.
+    private func openMainWindow(section: SidebarSection? = nil) {
+        model.showMainWindow(section: section)
+        // SwiftUI's own way first: it keeps the menu bar icon's state in step.
+        dismiss()
+        Task { [panel] in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if let window = panel.window, window.isVisible {
+                window.close()
+            }
         }
     }
 
@@ -119,14 +135,16 @@ struct MenuBarContentView: View {
                     Label(issue, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(status.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.orange)
                         .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Button {
-                    model.showMainWindow(section: .alerts)
+                    openMainWindow(section: .alerts)
                 } label: {
                     HStack {
                         Label(alertsText(status.openAlerts), systemImage: status.openAlerts > 0 ? "bell.badge.fill" : "bell")
@@ -173,13 +191,12 @@ struct MenuBarContentView: View {
             }
             .disabled(model.updateInProgress || model.isBusy("update"))
 
-            Toggle(isOn: dnsBinding) {
-                Label("DNS anti-pub et anti-malware", systemImage: "network.badge.shield.half.filled")
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
+            MenuToggleRow(
+                title: String(localized: "DNS anti-pub et anti-malware"),
+                symbol: "network.badge.shield.half.filled",
+                isOn: dnsBinding
+            )
             .disabled(model.isBusy("dns"))
-            .padding(.vertical, 4)
             if model.status?.dnsEnabled == true {
                 if let until = model.adblock?.dns.pausedUntilDate, until > Date() {
                     MenuActionButton(
@@ -198,14 +215,9 @@ struct MenuBarContentView: View {
             }
 
             if let vpn = model.vpnStatus, vpn.profile != nil || vpn.externalService != nil {
-                Toggle(isOn: vpnBinding(vpn)) {
-                    Label("VPN · \(vpn.state.label.lowercased())", systemImage: vpn.state.symbol)
-                        .foregroundStyle(vpn.isBlocking ? Color.orange : Color.primary)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(model.isBusy("vpn-connect") || model.isBusy("vpn-disconnect"))
-                .padding(.vertical, 2)
+                MenuToggleRow(title: String(localized: "VPN · \(vpn.state.label.lowercased())"), symbol: vpn.state.symbol, isOn: vpnBinding(vpn))
+                    .foregroundStyle(vpn.isBlocking ? Color.orange : Color.primary)
+                    .disabled(model.isBusy("vpn-connect") || model.isBusy("vpn-disconnect"))
             }
 
             if model.status?.protection == .paused {
@@ -217,16 +229,18 @@ struct MenuBarContentView: View {
                     Image(systemName: "pause.circle").frame(width: 18)
                     Text("Pause")
                     Spacer()
-                    Button("15 min") {
-                        Task { await model.setProtection(pausedMinutes: 15) }
+                    Group {
+                        Button("15 min") {
+                            Task { await model.setProtection(pausedMinutes: 15) }
+                        }
+                        Button("1 h") {
+                            Task { await model.setProtection(pausedMinutes: 60) }
+                        }
                     }
-                    Button("1 h") {
-                        Task { await model.setProtection(pausedMinutes: 60) }
-                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
                 .disabled(model.isBusy("protection"))
-                .padding(.vertical, 2)
+                .menuRowPadding()
             }
 
             // Coffre
@@ -237,7 +251,7 @@ struct MenuBarContentView: View {
     private var footer: some View {
         HStack {
             Button("Ouvrir Parabellum") {
-                model.showMainWindow()
+                openMainWindow()
             }
             .keyboardShortcut("o")
             Spacer()
@@ -290,6 +304,39 @@ struct MenuBarContentView: View {
     }
 }
 
+/// The panel's window, held weakly: SwiftUI owns it.
+@MainActor
+private final class PanelReference {
+    weak var window: NSWindow?
+}
+
+extension View {
+    /// Same insets for every row of the menu bar panel: icons and right edges line up.
+    func menuRowPadding() -> some View {
+        padding(.vertical, 4).padding(.horizontal, 6)
+    }
+}
+
+/// Row with a switch at the right edge, aligned with `MenuActionButton`.
+private struct MenuToggleRow: View {
+    let title: String
+    let symbol: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).frame(width: 18)
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .menuRowPadding()
+    }
+}
+
 /// Full-width, menu-like button row.
 struct MenuActionButton: View {
     let title: String
@@ -310,8 +357,7 @@ struct MenuActionButton: View {
                 Text(title)
                 Spacer()
             }
-            .padding(.vertical, 4)
-            .padding(.horizontal, 6)
+            .menuRowPadding()
             .contentShape(Rectangle())
             .foregroundStyle(highlighted ? Color.white : Color.primary)
             .background(

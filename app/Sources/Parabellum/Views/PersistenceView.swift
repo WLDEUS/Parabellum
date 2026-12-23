@@ -28,14 +28,21 @@ struct PersistenceView: View {
                 Toggle("Seulement les nouveaux éléments", isOn: $onlyNew)
                     .toggleStyle(.checkbox)
                 Spacer()
-                Text("\(newCount) nouveau(x) sur \(model.persistence.count)")
-                    .foregroundStyle(.secondary)
+                if !(model.persistence.isEmpty && model.loadFailed("persistence")) {
+                    Text("\(newCount) nouveau(x) sur \(model.persistence.count)")
+                        .foregroundStyle(.secondary)
+                }
             }
             .padding(10)
             Divider()
             if items.isEmpty && model.isFirstLoad("persistence") {
                 ProgressView("Chargement…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.persistence.isEmpty && model.loadFailed("persistence") {
+                DataUnavailableView {
+                    Task { await model.refresh(section: .persistence, force: true) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if items.isEmpty {
                 ContentUnavailableView(
                     onlyNew ? "Aucun nouvel élément" : "Aucun élément de persistance",

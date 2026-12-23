@@ -33,6 +33,10 @@ struct DailyReportCard: View {
                 content(report)
             } else if model.isFirstLoad("daily-report") {
                 ProgressView().controlSize(.small)
+            } else if model.loadFailed("daily-report") {
+                DataUnavailableRow {
+                    Task { await model.loadDailyReport() }
+                }
             } else {
                 HStack {
                     Text("Le premier rapport sera prêt demain matin.")
@@ -138,7 +142,12 @@ struct DailyReportHistoryView: View {
             }
             .padding(16)
             Divider()
-            if model.dailyReports.isEmpty {
+            if model.dailyReports.isEmpty && model.loadFailed("daily-reports") {
+                DataUnavailableView {
+                    Task { await model.loadDailyReport() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.dailyReports.isEmpty {
                 ContentUnavailableView("Aucun rapport", systemImage: "sun.horizon")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

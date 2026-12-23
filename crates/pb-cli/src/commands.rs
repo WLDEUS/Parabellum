@@ -19,6 +19,11 @@ pub const EXIT_ERROR: i32 = 2;
 const MAX_CONFIG_FILE: u64 = 1024 * 1024;
 /// Max wait for an update to finish.
 const UPDATE_WAIT: Duration = Duration::from_secs(30 * 60);
+/// Delay between two looks at a running job: short at first, then doubled up to the maximum.
+const POLL_FIRST: Duration = Duration::from_millis(100);
+const POLL_MAX: Duration = Duration::from_secs(1);
+/// How long the end-of-scan event may trail behind the job list.
+const EVENT_GRACE: Duration = Duration::from_secs(1);
 
 /// CLI errors.
 #[derive(Debug, thiserror::Error)]
@@ -696,36 +701,146 @@ fn run_job(
         })?;
         return Ok(EXIT_OK);
     }
-    c.subscribe()?;
+    let finished = if io.is_root {
+        finished_scans(cli)
+    } else {
+        None
+    };
     let j: JobStarted = c.call(req)?;
     if !cli.json {
         writeln!(io.out, "{what} {} lancée…", j.job_id)?;
         io.out.flush()?;
     }
-    c.set_timeout(None)?;
     let mut shown = false;
-    loop {
-        match c.next_event()? {
-            DaemonEvent::ScanProgress(s) if s.job_id == j.job_id => {
-                if io.progress && !cli.json {
-                    write!(io.err, "\r\x1b[2K{}", format::progress(&s))?;
-                    io.err.flush()?;
-                    shown = true;
-                }
-            }
-            DaemonEvent::ScanFinished(s) if s.job_id == j.job_id => break,
-            _ => {}
+    let mut pause = POLL_FIRST;
+    let summary = loop {
+        let seen = job_summary(c, &j.job_id);
+        let ended = match &seen {
+            Ok(s) => !matches!(s.state, JobState::Queued | JobState::Running),
+            Err(CliError::Usage(_)) => true,
+            Err(_) => return seen.map(|_| EXIT_ERROR),
+        };
+        // `failed` or unknown job: maybe only the write was refused, the event has the real result.
+        let doubtful = ended && !matches!(&seen, Ok(s) if s.state != JobState::Failed);
+        let announced = finished.as_ref().and_then(|rx| {
+            let wait = if doubtful {
+                EVENT_GRACE
+            } else {
+                Duration::ZERO
+            };
+            announced_end(rx, &j.job_id, wait)
+        });
+        if let Some(s) = announced {
+            break s;
         }
-    }
+        let s = seen?;
+        if ended {
+            break s;
+        }
+        if io.progress && !cli.json {
+            write!(io.err, "\r\x1b[2K{}", format::progress(&s))?;
+            io.err.flush()?;
+            shown = true;
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(POLL_MAX);
+    };
     if shown {
         writeln!(io.err)?;
     }
-    c.set_timeout(Some(Duration::from_secs(cli.timeout.max(1))))?;
-    let d: ScanJobDetail = c.call(Request::GetJob {
+    let d = match c.call::<ScanJobDetail>(Request::GetJob {
         job_id: j.job_id.clone(),
-    })?;
+    }) {
+        // The stored state may be stale (final write refused by the database).
+        Ok(d) => ScanJobDetail {
+            summary,
+            findings: d.findings,
+        },
+        // Without sudo the service keeps paths and detections to itself: counters only.
+        Err(ClientError::Daemon(e)) if e.code == ErrorCode::AuthRequired => {
+            if summary.threats > 0 || summary.errors > 0 {
+                writeln!(
+                    io.err,
+                    "parabellum : fichiers concernés visibles dans l'app, ou avec : sudo \
+                     \"/Library/Application Support/Parabellum/bin/parabellum\" job {}",
+                    j.job_id
+                )?;
+            }
+            ScanJobDetail {
+                summary,
+                findings: vec![],
+            }
+        }
+        // Nothing was stored (full disk): what the service announced is all there is.
+        Err(ClientError::Daemon(e)) if e.code == ErrorCode::NotFound => {
+            writeln!(
+                io.err,
+                "parabellum : le service n'a pas pu enregistrer le détail de cette analyse"
+            )?;
+            ScanJobDetail {
+                summary,
+                findings: vec![],
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
     emit(cli, io, &d, format::job)?;
     Ok(scan_exit_code(&d.summary))
+}
+
+/// Ends of scans as announced by the service, on a second connection. Root only (nobody else is sent
+/// them): the job list keeps showing `running` when the database refused the final state of a job (full
+/// disk), the event is still published. Best effort, the job list remains the main source.
+fn finished_scans(cli: &Cli) -> Option<std::sync::mpsc::Receiver<ScanJobSummary>> {
+    let path = cli.socket.clone().unwrap_or_else(default_socket);
+    let mut c = Client::connect(&path, Some(Duration::from_secs(cli.timeout.max(1)))).ok()?;
+    c.subscribe().ok()?;
+    c.set_timeout(None).ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Ends with the process, or when the service closes the connection.
+    std::thread::spawn(move || {
+        while let Ok(ev) = c.next_event() {
+            if let DaemonEvent::ScanFinished(s) = ev {
+                if tx.send(s).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Some(rx)
+}
+
+/// The announced end of `job_id`, waiting at most `wait` for it.
+fn announced_end(
+    rx: &std::sync::mpsc::Receiver<ScanJobSummary>,
+    job_id: &str,
+    wait: Duration,
+) -> Option<ScanJobSummary> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(s) if s.job_id == job_id => return Some(s),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// State of one job, from the job list: the only view of a job the service gives without sudo (paths
+/// hidden). `ScanFinished` / `ScanProgress` events never reach such a client, waiting for them hangs.
+fn job_summary(c: &mut Client, job_id: &str) -> Result<ScanJobSummary, CliError> {
+    // The service lists running jobs whatever their age; a job that has just ended may sit behind more
+    // recent ones.
+    for limit in [50, 1_000] {
+        let list: Vec<ScanJobSummary> = c.call(Request::ListJobs { limit })?;
+        if let Some(s) = list.into_iter().find(|s| s.job_id == job_id) {
+            return Ok(s);
+        }
+    }
+    Err(CliError::Usage(format!(
+        "analyse {job_id} introuvable : le service n'a pas pu en enregistrer le résultat"
+    )))
 }
 
 /// 1 when threats were found, 2 when the scan failed, else 0.
@@ -792,6 +907,210 @@ mod tests {
         assert_eq!(scan_exit_code(&s), EXIT_ERROR);
         s.threats = 2;
         assert_eq!(scan_exit_code(&s), EXIT_THREATS);
+    }
+
+    /// Fake service seen by the CLI without sudo: scan events are never sent, the job list hides the
+    /// paths, the detail of a job needs an administrator. Reports `running` on the first look.
+    fn untrusted_service(path: PathBuf, threats: u64) -> std::thread::JoinHandle<()> {
+        use std::io::{BufRead, BufReader};
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            // A client that waits for an event fails the test instead of hanging it.
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut w = s.try_clone().unwrap();
+            let mut looks = 0;
+            for line in BufReader::new(s).lines() {
+                let Ok(line) = line else { return };
+                let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
+                let resp = match env.request {
+                    Request::Subscribe => ResponseEnvelope::ok_empty(env.id),
+                    Request::Scan { .. } => ResponseEnvelope::ok(
+                        env.id,
+                        &JobStarted {
+                            job_id: "j1".into(),
+                        },
+                    ),
+                    Request::ListJobs { .. } => {
+                        looks += 1;
+                        let job = ScanJobSummary {
+                            job_id: "j1".into(),
+                            origin: ScanOrigin::Manual,
+                            paths: vec![HIDDEN.into()],
+                            state: if looks > 1 {
+                                JobState::Finished
+                            } else {
+                                JobState::Running
+                            },
+                            started_at: 1,
+                            finished_at: (looks > 1).then_some(2),
+                            files_scanned: 3,
+                            bytes_scanned: 4,
+                            threats,
+                            errors: 0,
+                            current_path: None,
+                        };
+                        ResponseEnvelope::ok(env.id, &vec![job])
+                    }
+                    _ => ResponseEnvelope::err(
+                        env.id,
+                        IpcError::new(ErrorCode::AuthRequired, "sudo"),
+                    ),
+                };
+                w.write_all(&encode_line(&resp).unwrap()).unwrap();
+            }
+        })
+    }
+
+    #[test]
+    fn scan_without_sudo_ends_with_the_counters() {
+        for (threats, code) in [(0, EXIT_OK), (2, EXIT_THREATS)] {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("s.sock");
+            let h = untrusted_service(sock.clone(), threats);
+            let cli = Cli::try_parse_args([
+                "parabellum",
+                "--socket",
+                sock.to_str().unwrap(),
+                "scan",
+                "/x",
+            ])
+            .unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let got = run(
+                &cli,
+                &mut Output {
+                    out: &mut out,
+                    err: &mut err,
+                    progress: false,
+                    is_root: false,
+                },
+            );
+            h.join().unwrap();
+            let (out, err) = (
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            );
+            assert_eq!(got, code, "{out}{err}");
+            assert!(out.contains(&format!("{threats} menace(s)")), "{out}");
+            assert_eq!(err.contains("job j1"), threats > 0, "{err}");
+        }
+    }
+
+    /// The database refuses the final state: only the event has the result, whether the job list says
+    /// `running`, `failed` with stale counters, or nothing at all.
+    #[test]
+    fn scan_with_sudo_ends_even_if_the_result_is_not_stored() {
+        for listed in [Some(JobState::Running), Some(JobState::Failed), None] {
+            assert_eq!(scan_result_not_stored(listed), EXIT_THREATS, "{listed:?}");
+        }
+    }
+
+    fn scan_result_not_stored(listed: Option<JobState>) -> i32 {
+        use std::io::{BufRead, BufReader};
+        let d = tempfile::tempdir().unwrap();
+        let sock = d.path().join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let job = |state, threats| ScanJobSummary {
+            job_id: "j1".into(),
+            origin: ScanOrigin::Manual,
+            paths: vec!["/x".into()],
+            state,
+            started_at: 1,
+            finished_at: None,
+            files_scanned: 3,
+            bytes_scanned: 4,
+            threats,
+            errors: 0,
+            current_path: None,
+        };
+        let h = std::thread::spawn(move || {
+            let (mut subscriber, mut client): (Option<_>, Option<_>) = (None, None);
+            // Whatever the order of the two connections: serve each until the scan is requested.
+            for _ in 0..2 {
+                let (s, _) = listener.accept().unwrap();
+                s.set_read_timeout(Some(Duration::from_millis(300)))
+                    .unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_ok() {
+                    let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
+                    assert_eq!(env.request, Request::Subscribe);
+                    let mut w = s;
+                    w.write_all(&encode_line(&ResponseEnvelope::ok_empty(env.id)).unwrap())
+                        .unwrap();
+                    subscriber = Some(w);
+                } else {
+                    client = Some((r, s));
+                }
+            }
+            let (mut subscriber, (r, mut w)) = (subscriber, client.unwrap());
+            w.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            for line in r.lines() {
+                let Ok(line) = line else { return };
+                let env: RequestEnvelope = serde_json::from_str(&line).unwrap();
+                let resp = match env.request {
+                    Request::Scan { .. } => ResponseEnvelope::ok(
+                        env.id,
+                        &JobStarted {
+                            job_id: "j1".into(),
+                        },
+                    ),
+                    Request::ListJobs { .. } => {
+                        // The event trails behind the list.
+                        if let Some(mut w) = subscriber.take() {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(200));
+                                let done = DaemonEvent::ScanFinished(job(JobState::Finished, 1));
+                                w.write_all(&encode_line(&done).unwrap()).unwrap();
+                                std::thread::sleep(Duration::from_secs(1));
+                            });
+                        }
+                        let list: Vec<_> = listed.map(|state| job(state, 0)).into_iter().collect();
+                        ResponseEnvelope::ok(env.id, &list)
+                    }
+                    _ if listed.is_none() => ResponseEnvelope::err(
+                        env.id,
+                        IpcError::new(ErrorCode::NotFound, "analyse j1 introuvable"),
+                    ),
+                    _ => ResponseEnvelope::ok(
+                        env.id,
+                        &ScanJobDetail {
+                            summary: job(JobState::Running, 0),
+                            findings: vec![],
+                        },
+                    ),
+                };
+                if w.write_all(&encode_line(&resp).unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        let cli = Cli::try_parse_args([
+            "parabellum",
+            "--socket",
+            sock.to_str().unwrap(),
+            "scan",
+            "/x",
+        ])
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run(
+                &cli,
+                &mut Output {
+                    out: &mut out,
+                    err: &mut err,
+                    progress: false,
+                    is_root: true,
+                },
+            );
+            let _ = tx.send(code);
+        });
+        let code = rx.recv_timeout(Duration::from_secs(10));
+        h.join().unwrap();
+        code.expect("the command never ended")
     }
 
     #[test]

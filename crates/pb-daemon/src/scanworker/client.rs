@@ -839,6 +839,14 @@ pub fn work_dir_ok(dir: &Path, uid: u32) -> bool {
 /// An image the worker may have attached: inside a root of a request in flight, or inside its `mnt/`
 /// (an image found in an image).
 pub fn attach_allowed(image: &Path, roots: &[PathBuf], mount_root: &Path) -> bool {
+    use std::path::Component;
+    // `starts_with` compares components as written: only a normalised path can be trusted to it.
+    if !image
+        .components()
+        .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+    {
+        return false;
+    }
     let s = image.to_string_lossy();
     image.starts_with(mount_root) || path_allowed(&s, roots)
 }
@@ -2023,6 +2031,24 @@ fn hash_report_pinned(
     r
 }
 
+/// One line from the worker. Every score and confidence must be a finite number in 0.0 – 1.0.
+fn parse_message(line: &[u8]) -> Result<FromWorker, String> {
+    let msg: FromWorker = serde_json::from_slice(line).map_err(|e| e.to_string())?;
+    let unit = |x: f32| (0.0..=1.0).contains(&x);
+    let valid = match &msg {
+        FromWorker::Report { report, .. } | FromWorker::CachePut { report, .. } => {
+            unit(report.score) && report.detections.iter().all(|d| unit(d.confidence))
+        }
+        FromWorker::Hash { detection, .. } => detection.iter().all(|d| unit(d.confidence)),
+        _ => true,
+    };
+    if valid {
+        Ok(msg)
+    } else {
+        Err("score hors bornes".into())
+    }
+}
+
 fn reader_loop(
     stdout: std::process::ChildStdout,
     conn: std::sync::Weak<Conn>,
@@ -2042,7 +2068,7 @@ fn reader_loop(
                 break;
             }
         }
-        let msg: FromWorker = match serde_json::from_slice(&buf) {
+        let msg = match parse_message(&buf) {
             Ok(m) => m,
             Err(e) => {
                 tracing::error!(error = %e, "scan worker sent an invalid message: worker dropped");
@@ -2944,6 +2970,59 @@ mod tests {
             &[],
             mnt
         ));
+    }
+
+    #[test]
+    fn attach_refuses_non_normal_paths() {
+        let mnt = Path::new("/private/tmp/parabellum-scan-501-ab/mnt");
+        let roots = vec![PathBuf::from("/Users/q/Downloads")];
+        assert!(!attach_allowed(&mnt.join("../x.dmg"), &roots, mnt));
+        assert!(!attach_allowed(&mnt.join("img-1/../../x.dmg"), &roots, mnt));
+        assert!(!attach_allowed(
+            Path::new("/Users/q/Downloads/../x.dmg"),
+            &roots,
+            mnt
+        ));
+    }
+
+    #[test]
+    fn worker_scores_must_be_finite_and_bounded() {
+        let report = |score: &str, confidence: &str| {
+            let r = ScanReport {
+                detections: vec![Detection {
+                    engine: DetectionEngine::Yara,
+                    name: "r".into(),
+                    severity: Severity::Low,
+                    confidence: 0.25,
+                    details: None,
+                }],
+                score: 0.75,
+                ..Default::default()
+            };
+            let r = serde_json::to_string(&r)
+                .unwrap()
+                .replace("0.75", score)
+                .replace("0.25", confidence);
+            [
+                format!(r#"{{"t":"report","id":1,"report":{r}}}"#),
+                format!(r#"{{"t":"cache_put","key":"k","report":{r}}}"#),
+            ]
+        };
+        for line in report("1.0", "0.0") {
+            assert!(parse_message(line.as_bytes()).is_ok(), "{line}");
+        }
+        for (s, c) in [
+            ("1e39", "0.5"),
+            ("-0.5", "0.5"),
+            ("1.5", "0.5"),
+            ("0.5", "1e39"),
+        ] {
+            for line in report(s, c) {
+                assert!(parse_message(line.as_bytes()).is_err(), "{line}");
+            }
+        }
+        let hash = r#"{"t":"hash","id":1,"detection":{"engine":"yara","name":"r","severity":"low","confidence":1e39}}"#;
+        assert!(parse_message(hash.as_bytes()).is_err());
     }
 
     #[test]

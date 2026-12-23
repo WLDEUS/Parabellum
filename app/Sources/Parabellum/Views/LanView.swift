@@ -40,6 +40,11 @@ struct LanView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     }
+                } else if store.status == nil {
+                    DataUnavailableView {
+                        Task { await store.refresh() }
+                    }
+                    .padding(.top, 40)
                 } else {
                     ContentUnavailableView(
                         "Aucun réseau local",
