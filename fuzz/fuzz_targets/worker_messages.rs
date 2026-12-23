@@ -8,7 +8,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const ROOT: &str = "/srv/scan/root";
 const MOUNT: &str = "/srv/scan/work/mnt";
@@ -54,7 +54,14 @@ fn check_report_path(path: &str) {
 }
 
 fn check_image(image: &Path) {
-    let _ = attach_allowed(image, &[PathBuf::from(ROOT)], Path::new(MOUNT));
+    if !attach_allowed(image, &[PathBuf::from(ROOT)], Path::new(MOUNT)) {
+        return;
+    }
+    assert!(image.is_absolute(), "image relative acceptée");
+    assert!(
+        !image.components().any(|c| c == Component::ParentDir),
+        "`..` accepté"
+    );
 }
 
 fuzz_target!(|data: &[u8]| {

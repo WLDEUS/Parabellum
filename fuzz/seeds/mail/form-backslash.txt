@@ -1,0 +1,2 @@
+{"kind":"form_required","summary":"x","form_url":"https://evil.example\\.acme.example/f"}
+Merci : https://evil.example\.acme.example/f

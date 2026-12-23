@@ -6,6 +6,7 @@ use pb_privacy::agent::classify::{
     base_domain, parse_output, same_site, sanitize_summary, ClassifyInput,
 };
 use pb_privacy::agent::parse::{parse_for, MAX_BODY_CHARS};
+use pb_privacy::forms::origin_of;
 
 /// Boîtes dont les règles d'authentification diffèrent ; la taille de l'entrée choisit la boîte.
 const IMAP_HOSTS: &[&str] = &["imap.free.fr", "imap.gmail.com", "imap.mail.me.com"];
@@ -42,14 +43,12 @@ fn check_classification(raw: &str, body: &str) {
     };
     check_summary(&c.summary);
     if let Some(u) = c.form_url {
-        assert!(u.len() <= 500 && u.starts_with("https://") && body.contains(&u));
-        assert!(!u.chars().any(|c| c.is_control() || c.is_whitespace()));
-        let host = u["https://".len()..]
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or("");
-        assert!(!host.contains('@') && !host.contains(':'));
-        assert!(same_site(host, BROKER_DOMAIN));
+        // L'URL rendue est réécrite par l'analyseur d'URL : elle n'est pas forcément telle quelle dans le corps.
+        assert!(u.len() <= 500);
+        let origin = origin_of(&u).expect("URL acceptée sans origine https");
+        let host = origin.strip_prefix("https://").expect("https");
+        assert!(!host.contains(':'), "port accepté");
+        assert!(same_site(host, BROKER_DOMAIN), "hors du site : {origin}");
     }
 }
 
