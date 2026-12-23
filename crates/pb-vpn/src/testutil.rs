@@ -3,7 +3,7 @@
 use crate::sys::{CmdOutput, ProcessHandle, SshAccount, System, SSH_KEYGEN};
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,11 +30,22 @@ pub struct FakeSystem {
     pub peers: Mutex<HashMap<u16, IpAddr>>,
     /// Pretend the daemon is root and `sshd` runs as a dedicated account ([`FAKE_SSH_UID`]).
     pub dedicated: AtomicBool,
+    /// The volume is (nearly) full ([`System::free_space`]).
+    pub disk_full: AtomicBool,
+    /// [`System::local_networks`].
+    pub networks: Mutex<Vec<(Ipv4Addr, u8)>>,
+    /// Process listening on a local port ([`System::tcp_listener_pids`]); on the port of the guest proxy, by
+    /// default, that proxy.
+    pub listener_pids: Mutex<HashMap<u16, u32>>,
+    /// [`System::tcp_peer_ports`]; `None` = unknown.
+    pub peer_ports: Mutex<Option<Vec<u16>>>,
     next_pid: AtomicU32,
 }
 
 /// uid of the fake `sshd` account.
 pub const FAKE_SSH_UID: u32 = 4075;
+/// uid of the fake account of the guest proxy.
+pub const FAKE_GUEST_UID: u32 = 4076;
 /// Valid public key returned by the fake `ssh-keygen`.
 pub const FAKE_PUBLIC_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
@@ -267,12 +278,48 @@ impl System for FakeSystem {
         })
     }
 
+    fn guest_account(&self) -> Result<SshAccount, String> {
+        Ok(SshAccount {
+            name: "nobody".into(),
+            uid: FAKE_GUEST_UID,
+            gid: FAKE_GUEST_UID,
+            dedicated: self.dedicated.load(Ordering::SeqCst),
+        })
+    }
+
+    fn free_space(&self, _dir: &Path) -> Option<u64> {
+        let full = self.disk_full.load(Ordering::SeqCst);
+        Some(if full { 0 } else { u64::MAX })
+    }
+
+    fn local_networks(&self) -> Vec<(Ipv4Addr, u8)> {
+        self.networks.lock().unwrap().clone()
+    }
+
     async fn tcp_listener_uid(&self, port: u16) -> Option<u32> {
         self.listeners.lock().unwrap().get(&port).copied()
     }
 
+    async fn tcp_listener_pids(&self, port: u16) -> Option<Vec<u32>> {
+        if let Some(pid) = self.listener_pids.lock().unwrap().get(&port) {
+            return Some(vec![*pid]);
+        }
+        let guest = port == crate::vpnkey::guest::GUEST_PORT;
+        let all = self.spawned.lock().unwrap();
+        let proxies = all.iter().filter(|p| {
+            guest
+                && !p.exited.load(Ordering::SeqCst)
+                && p.args.iter().any(|a| a.ends_with("/invite/sing-box.json"))
+        });
+        Some(proxies.map(|p| p.pid).collect())
+    }
+
     async fn tcp_listener_peer(&self, port: u16, _accept_port: u16) -> Option<IpAddr> {
         self.peers.lock().unwrap().get(&port).copied()
+    }
+
+    async fn tcp_peer_ports(&self, _port: u16) -> Option<Vec<u16>> {
+        self.peer_ports.lock().unwrap().clone()
     }
 
     fn process_runs(&self, pid: i32, exe: &Path) -> bool {

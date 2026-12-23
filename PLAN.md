@@ -234,7 +234,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T75 · Clé VPN invité : naviguer à travers le Mac**
+- [x] **T75 · Clé VPN invité : naviguer à travers le Mac**
   - Goal: L'ordinateur où l'on branche une clé invité, toujours à usage unique, navigue dans une fenêtre séparée à travers le Mac et son VPN, sans pouvoir joindre le Mac ni son réseau local.
   - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-vpn/src/singbox.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/service.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`, `docs/VPN-KEY.md`
   - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key guest_key_reaches_only_the_filtered_proxy -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

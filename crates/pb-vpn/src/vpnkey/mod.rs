@@ -11,12 +11,16 @@
 //! time: without it the key counts as used, even if `keys.json` cannot be saved. The log is kept while such a
 //! key waits, and read again at startup, for a login just before a crash.
 //!
+//! A guest key goes the other way (`ssh -L`): the computer it is started on browses through [`guest::GuestProxy`], a
+//! filtered proxy on this Mac, the only thing its session can reach. It is always a one-time key and never an exit.
+//!
 //! Adding or using up a key only rewrites `authorized_keys`. A revocation, the expiry of a key that may have a
 //! session, a stop and a failure cut every session.
 //!
 //! [`KeyService`] has its own lock: it never waits for the VPN tunnel.
 
 pub mod create;
+pub mod guest;
 pub mod sshd;
 pub mod store;
 
@@ -77,6 +81,8 @@ pub struct KeyService {
     vpn_dir: PathBuf,
     /// Traversable by the `sshd` account: its configuration.
     key_dir: PathBuf,
+    /// sing-box, for the guest keys.
+    engine: std::sync::Mutex<Option<PathBuf>>,
     state: tokio::sync::Mutex<State>,
     changed: tokio::sync::Notify,
 }
@@ -113,6 +119,23 @@ struct State {
     /// The log is full while a one-time key waits: such keys are refused since then, until it can be emptied
     /// without losing a login. The sessions go on.
     draining: Option<Instant>,
+    guest: guest::GuestProxy,
+    guest_backoff: Duration,
+    guest_next_attempt: Option<Instant>,
+    /// `sshd` was told to let the guest keys reach their proxy.
+    guests_configured: bool,
+    /// Guest keys (ids) withdrawn because the log could no longer tell whether they were used.
+    unlogged: HashSet<String>,
+}
+
+/// What the kill switch must let through for the guest keys ([`KeyService::guest_access`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestAccess {
+    pub listen_port: u16,
+    /// Account of `sshd`.
+    pub uid: u32,
+    /// Guests connected right now.
+    pub peers: Vec<IpAddr>,
 }
 
 /// What the log said about one-time keys.
@@ -136,8 +159,37 @@ impl State {
         self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
     }
 
+    /// Keys that may log in: a guest key only while its proxy is ready.
+    fn active(&self, now: i64) -> impl Iterator<Item = &StoredKey> {
+        let guests = self.guest.ready;
+        (self.store.active(now)).filter(move |k| guests || !k.is_guest())
+    }
+
     fn accepted(&self, now: i64) -> BTreeSet<String> {
-        self.store.active(now).map(|k| k.id.clone()).collect()
+        self.active(now).map(|k| k.id.clone()).collect()
+    }
+
+    fn accepts_guests(&self, now: i64) -> bool {
+        self.active(now).any(StoredKey::is_guest)
+    }
+
+    /// A guest key waits for its login, whether its proxy is ready or not.
+    fn guest_waiting(&self, now: i64) -> bool {
+        self.store.active(now).any(StoredKey::is_guest)
+    }
+
+    /// Guests that may still be connected.
+    fn open_guests(&self) -> impl Iterator<Item = &Option<SocketAddr>> {
+        (self.open.iter())
+            .filter(|(id, _)| self.store.get(id).is_some_and(StoredKey::is_guest))
+            .map(|(_, peer)| peer)
+    }
+
+    fn guest_failed(&mut self, message: String) {
+        tracing::warn!(error = %message, "guest proxy");
+        self.guest.message = Some(message);
+        self.guest_next_attempt = Some(Instant::now() + self.guest_backoff);
+        self.guest_backoff = (self.guest_backoff * 2).min(BACKOFF_MAX);
     }
 
     /// No login of a waiting key can be missing from the log any more.
@@ -193,6 +245,21 @@ fn unproven_use() -> VpnError {
     )
 }
 
+fn guest_needs_engine(why: &str) -> VpnError {
+    VpnError::Unavailable(format!(
+        "une clé invité a besoin de sing-box ({why}) : installez-le avec « parabellum components install \
+         sing-box », puis recommencez"
+    ))
+}
+
+fn guest_no_space() -> VpnError {
+    VpnError::Unavailable(
+        "disque presque plein : une clé invité ne peut pas être acceptée, Parabellum ne pourrait pas noter \
+         qu'elle a servi"
+            .into(),
+    )
+}
+
 fn unknown_key() -> VpnError {
     VpnError::NotFound("clé VPN inconnue".into())
 }
@@ -203,6 +270,7 @@ impl KeyService {
             sys,
             vpn_dir: vpn_dir.to_path_buf(),
             key_dir: key_dir.to_path_buf(),
+            engine: std::sync::Mutex::new(None),
             state: tokio::sync::Mutex::new(State {
                 store: KeyStore::default(),
                 loaded: false,
@@ -223,6 +291,11 @@ impl KeyService {
                 unsaved_revocation: false,
                 unproven: BTreeSet::new(),
                 draining: None,
+                guest: guest::GuestProxy::default(),
+                guest_backoff: BACKOFF_MIN,
+                guest_next_attempt: None,
+                guests_configured: false,
+                unlogged: HashSet::new(),
             }),
             changed: tokio::sync::Notify::new(),
         }
@@ -258,6 +331,18 @@ impl KeyService {
         st
     }
 
+    /// sing-box to run for the guest keys, as checked and installed for the tunnel.
+    pub fn set_engine(&self, binary: PathBuf) {
+        *self.engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(binary);
+    }
+
+    fn engine(&self) -> Option<PathBuf> {
+        self.engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     fn log_path(&self) -> PathBuf {
         self.vpn_dir.join(sshd::LOG_FILE)
     }
@@ -284,6 +369,7 @@ impl KeyService {
     pub async fn recover(&self) {
         let mut st = self.lock().await;
         create::remove_stale_scratch(&self.vpn_dir);
+        guest::stop_stale(self.sys.as_ref(), &self.vpn_dir, &self.key_dir).await;
         if std::fs::symlink_metadata(&self.key_dir).is_err() {
             return;
         }
@@ -337,6 +423,7 @@ impl KeyService {
             self.drain_log(&mut st, now).await;
             self.forget_ended(&mut st).await;
         }
+        self.tend_guests(&mut st, now).await;
         self.reconcile(&mut st, now).await;
         self.drop_used(&mut st, now);
     }
@@ -371,6 +458,7 @@ impl KeyService {
         for id in &done {
             st.store.remove(id);
             st.reused.remove(id);
+            st.unlogged.remove(id);
             let _ = store::disarm(&self.vpn_dir, id);
         }
         if let Err(e) = self.save(st) {
@@ -386,6 +474,7 @@ impl KeyService {
         if let Err(e) = self.close_access(&mut st, pb_core::now_ts()).await {
             tracing::warn!(error = %e, "VPN key listener at shutdown");
         }
+        st.guest.stop(&self.vpn_dir).await;
     }
 
     fn save(&self, st: &mut State) -> std::io::Result<()> {
@@ -442,12 +531,12 @@ impl KeyService {
             let _ = self.close_access(st, now).await;
             return Err(unproven_use());
         }
-        if st.store.active(now).count() == 0 {
+        if st.accepted(now).is_empty() {
             return self.close_access(st, now).await;
         }
         // Keys first: from here on a withdrawn key cannot log in again.
         let written = match self.write_access(st, now) {
-            Ok(()) => self.write_config(st.store.listen_port),
+            Ok(()) => self.write_config(st, now),
             e => e,
         };
         if written.is_err() {
@@ -466,10 +555,13 @@ impl KeyService {
         let ready = match read {
             _ if !st.unproven.is_empty() => Err(unproven_use()),
             Err(e) if st.waiting(now) => Err(e),
-            _ if rewrite => self.write_access(st, now),
+            _ if rewrite => match self.write_access(st, now) {
+                Ok(()) => self.write_config(st, now),
+                e => e,
+            },
             _ => Ok(()),
         };
-        if ready.is_err() || st.store.active(now).count() == 0 {
+        if ready.is_err() || st.accepted(now).is_empty() {
             let closed = self.close_access(st, now).await;
             return ready.and(closed);
         }
@@ -481,7 +573,7 @@ impl KeyService {
     fn write_access(&self, st: &State, now: i64) -> Result<(), VpnError> {
         let account = self.account()?;
         sshd::ensure_dir(&self.key_dir)?;
-        let accepted = (st.store.active(now)).filter(|k| !k.once || st.draining.is_none());
+        let accepted = (st.active(now)).filter(|k| !k.once || st.draining.is_none());
         let content = sshd::authorized_keys(accepted);
         sshd::write_for_sshd(
             &self.key_dir.join(sshd::AUTHORIZED_KEYS),
@@ -490,11 +582,41 @@ impl KeyService {
         )
     }
 
-    fn write_config(&self, port: u16) -> Result<(), VpnError> {
+    fn write_config(&self, st: &mut State, now: i64) -> Result<(), VpnError> {
         let account = self.account()?;
-        let config = sshd::config(&self.key_dir, &account.name, port)
+        let guests = st.accepts_guests(now);
+        let config = sshd::config(&self.key_dir, &account.name, st.store.listen_port, guests)
             .ok_or_else(|| VpnError::Failed("chemin d'installation non géré par sshd".into()))?;
-        sshd::write_file(&self.key_dir.join(sshd::CONFIG), &config, 0o444, None)
+        sshd::write_file(&self.key_dir.join(sshd::CONFIG), &config, 0o444, None)?;
+        st.guests_configured = guests;
+        Ok(())
+    }
+
+    /// Open or close the way to the proxy of the guests for the next logins. On SIGHUP the listener starts afresh
+    /// with its new configuration (same process); its sessions go on.
+    async fn configure_guests(&self, st: &mut State, now: i64) -> Result<(), VpnError> {
+        if st.accepts_guests(now) == st.guests_configured {
+            return Ok(());
+        }
+        self.write_config(st, now)?;
+        if let Some(pid) = st.listener.as_ref().and_then(|p| p.pid()) {
+            self.sys.signal(pid as i32, libc::SIGHUP);
+            tokio::time::sleep(START_CHECK).await;
+            self.check_exit(st).await;
+        }
+        Ok(())
+    }
+
+    /// Both in the order that never leaves a key with more rights than its own.
+    async fn write_both(&self, st: &mut State, now: i64) -> Result<(), VpnError> {
+        if st.accepts_guests(now) {
+            // A guest key has a single login: `sshd` must be ready for it.
+            self.configure_guests(st, now).await?;
+            self.write_access(st, now)
+        } else {
+            self.write_access(st, now)?;
+            self.configure_guests(st, now).await
+        }
     }
 
     /// Add the new keys and withdraw the used ones without touching the open sessions. If that fails, nobody
@@ -504,7 +626,9 @@ impl KeyService {
         let State { applied, store, .. } = &mut *st;
         if let Some(applied) = applied {
             // An expired key stays: its session is still to be cut.
-            applied.retain(|id| store.get(id).is_some_and(|k| k.used_at.is_none()));
+            applied.retain(|id| {
+                (store.get(id)).is_some_and(|k| k.used_at.is_none() && k.expired(now))
+            });
             applied.extend(accepted);
         } else if st.listener.is_none() {
             // Closed. After a cut that failed, on the contrary, `sshd` runs while everything is still to be
@@ -512,7 +636,7 @@ impl KeyService {
             return;
         }
         let written = if st.unproven.is_empty() {
-            self.write_access(st, now)
+            self.write_both(st, now).await
         } else {
             Err(unproven_use())
         };
@@ -647,6 +771,124 @@ impl KeyService {
     }
 
     // -----------------------------------------------------------------------------------------
+    // Proxy of the guests
+    // -----------------------------------------------------------------------------------------
+
+    /// Run the proxy while a guest key may connect or is connected, and accept such keys only while it is ready.
+    async fn tend_guests(&self, st: &mut State, now: i64) {
+        if st.closed {
+            return;
+        }
+        let waiting = st.guest_waiting(now);
+        let was_ready = st.guest.ready;
+        if !waiting && st.open_guests().next().is_none() {
+            st.guest.ready = false;
+            if was_ready {
+                self.refresh_access(st, now).await;
+            }
+            if st.guest.is_running() {
+                st.guest.stop(&self.vpn_dir).await;
+            }
+            st.guest.message = None;
+            st.guest_backoff = BACKOFF_MIN;
+            st.guest_next_attempt = None;
+            return;
+        }
+        if waiting && !guest::log_is_reliable(self.sys.as_ref(), &self.vpn_dir) {
+            // With a guest connected, the proxy must still be looked after.
+            if was_ready || st.open_guests().next().is_some() {
+                self.withdraw_unlogged(st, now).await;
+            } else {
+                st.guest.message = Some(guest_no_space().to_string());
+            }
+            return;
+        }
+        let foreign = self.check_guest_proxy(st).await;
+        if st.guest.ready != was_ready {
+            self.refresh_access(st, now).await;
+        }
+        if foreign && st.open_guests().next().is_some() {
+            // The guest would now talk to somebody else's program.
+            let _ = self.apply(st, now).await;
+        }
+    }
+
+    /// Update `st.guest.ready`, (re)starting the proxy if needed. Returns true when another program holds its port.
+    async fn check_guest_proxy(&self, st: &mut State) -> bool {
+        let sys = self.sys.as_ref();
+        if let Some(reason) = st.guest.exited(&self.vpn_dir).await {
+            st.guest_failed(format!(
+                "le mandataire des clés invité s'est arrêté : {reason}"
+            ));
+        }
+        let recent = (st.guest.checked).is_some_and(|t| t.elapsed() < ACTIVE_PERIOD);
+        if st.guest.ready && recent {
+            return false;
+        }
+        st.guest.checked = Some(Instant::now());
+        let refused = guest::own_ranges(sys, &self.vpn_dir);
+        if st.guest.is_outdated(&refused) {
+            tracing::info!("addresses of this Mac changed: restarting the guest proxy");
+            st.guest.stop(&self.vpn_dir).await;
+        }
+        let due = st.guest_next_attempt.is_none_or(|t| Instant::now() >= t);
+        if !st.guest.is_running() && due {
+            let started = match self.engine() {
+                Some(engine) => {
+                    (st.guest)
+                        .start(sys, &engine, &self.vpn_dir, &self.key_dir, refused)
+                        .await
+                }
+                None => Err(VpnError::Unavailable("sing-box est absent".into())),
+            };
+            match started {
+                Ok(()) => {}
+                Err(e) => st.guest_failed(format!(
+                    "clés invité refusées, leur mandataire ne démarre pas : {e}"
+                )),
+            }
+        }
+        let port = st.guest.port(sys).await;
+        st.guest.ready = st.guest.is_running() && port == guest::Port::Ours;
+        if st.guest.ready {
+            st.guest_next_attempt = None;
+            st.guest.message = None;
+        }
+        port == guest::Port::Foreign
+    }
+
+    /// A guest opens no port here: only the log tells that its key was used. Once the disk is too full for `sshd` to
+    /// write it, the waiting guest keys count as used.
+    async fn withdraw_unlogged(&self, st: &mut State, now: i64) {
+        let ids: Vec<String> = (st.store.active(now))
+            .filter(|k| k.is_guest())
+            .map(|k| k.id.clone())
+            .collect();
+        for id in &ids {
+            // In doubt it is connected, until no session is left; cut like any other when the key expires.
+            st.use_up(id, None, now);
+            st.unlogged.insert(id.clone());
+        }
+        self.save_use(st, ids);
+        self.refresh_access(st, now).await;
+    }
+
+    /// `None` when no guest key may connect or is connected.
+    pub async fn guest_access(&self) -> Option<GuestAccess> {
+        let st = self.lock().await;
+        let account = self.account().ok()?;
+        let peers: Vec<_> = st.open_guests().collect();
+        let used = !peers.is_empty() || st.accepts_guests(pb_core::now_ts());
+        (used && st.listener.is_some() && account.uid != 0).then(|| GuestAccess {
+            listen_port: st.store.listen_port,
+            uid: account.uid,
+            peers: (peers.iter().copied().flatten())
+                .map(|p| p.ip().to_canonical())
+                .collect(),
+        })
+    }
+
+    // -----------------------------------------------------------------------------------------
     // Sessions
     // -----------------------------------------------------------------------------------------
 
@@ -704,7 +946,7 @@ impl KeyService {
                     self.seen(st, &id, now);
                 }
             } else if k.used_at.is_none() {
-                st.use_up(&id, Some(peer), now);
+                st.use_up(&id, peer, now);
                 just_used.insert(id);
             } else if !replay || just_used.contains(&id) {
                 tracing::warn!(%id, "one-time VPN key used twice");
@@ -750,7 +992,8 @@ impl KeyService {
         }
     }
 
-    /// Waiting one-time keys whose local port is open: they logged in.
+    /// Waiting one-time keys whose local port is open: they logged in. A guest key has none
+    /// ([`KeyService::withdraw_unlogged`]).
     async fn held_ports(&self, st: &mut State, now: i64) -> Vec<String> {
         let mut held = Vec::new();
         let Ok(account) = self.account() else {
@@ -763,7 +1006,7 @@ impl KeyService {
             return held;
         }
         st.ports_checked = Some(Instant::now());
-        for k in st.store.keys.iter().filter(|k| k.waiting(now)) {
+        for k in (st.store.keys.iter()).filter(|k| k.waiting(now) && !k.is_guest()) {
             // Also while a failed cut is retried. A port kept by a former key uses this one up for nothing,
             // which is the safe side.
             if self.sys.tcp_listener_uid(k.socks_port).await == Some(account.uid) {
@@ -800,8 +1043,19 @@ impl KeyService {
         if st.open.is_empty() {
             return;
         }
+        // The connection tells for a guest, whose proxy must not outlive its session.
+        if st.open_guests().any(Option::is_some) {
+            if let Some(ports) = self.sys.tcp_peer_ports(st.store.listen_port).await {
+                let State { open, store, .. } = &mut *st;
+                open.retain(|id, peer| {
+                    let guest = store.get(id).is_some_and(StoredKey::is_guest);
+                    !guest || peer.is_none_or(|p| ports.contains(&p.port()))
+                });
+            }
+        }
         for id in st.open.keys() {
-            let port = st.store.get(id).map(|k| k.socks_port);
+            let key = st.store.get(id).filter(|k| !k.is_guest());
+            let port = key.map(|k| k.socks_port);
             if let Some(port) = port {
                 if self.sys.tcp_listener_uid(port).await == Some(account.uid) {
                     return;
@@ -841,6 +1095,10 @@ impl KeyService {
         if key.expired(now) {
             return Proxy::Down;
         }
+        if key.is_guest() {
+            let up = st.listener.is_some() && st.open.contains_key(&key.id);
+            return if up { Proxy::Up } else { Proxy::Down };
+        }
         let accepted = (st.applied.as_ref())
             .is_some_and(|a| a.contains(&key.id) || st.open.contains_key(&key.id));
         match self.sys.tcp_listener_uid(key.socks_port).await {
@@ -854,6 +1112,10 @@ impl KeyService {
     /// Address of the session that holds the port, not of the latest login: a second computer logging in with
     /// the same key gets no port and must not pass for the exit.
     async fn peer(&self, st: &State, key: &StoredKey) -> Option<IpAddr> {
+        if key.is_guest() {
+            let peer = st.open.get(&key.id).copied().flatten();
+            return peer.map(|p| p.ip().to_canonical());
+        }
         self.sys
             .tcp_listener_peer(key.socks_port, st.store.listen_port)
             .await
@@ -886,6 +1148,14 @@ impl KeyService {
                 "la clé à usage unique « {} » a servi deux fois : toutes les connexions ont été coupées et \
                  elle est refusée. Si vous ne l'avez pas lancée deux fois, quelqu'un d'autre a cette clé et \
                  son code",
+                k.label
+            ));
+        }
+        messages.extend(st.guest.message.clone());
+        for k in (st.store.keys.iter()).filter(|k| st.unlogged.contains(&k.id)) {
+            messages.push(format!(
+                "la clé invité « {} » a été retirée : le disque est presque plein et Parabellum ne pourrait plus \
+                 savoir si elle a servi. Libérez de l'espace, puis créez une autre clé",
                 k.label
             ));
         }
@@ -992,10 +1262,10 @@ impl KeyService {
         options: KeyOptions,
     ) -> Result<VpnKeyBundle, VpnError> {
         let KeyOptions { days, kind, once } = options;
-        if kind == VpnKeyKind::Guest {
-            return Err(VpnError::Unavailable(
-                "les clés invité ne sont pas encore disponibles".into(),
-            ));
+        let guest = kind == VpnKeyKind::Guest;
+        let once = once || guest;
+        if guest && self.engine().is_none() {
+            return Err(guest_needs_engine("il est absent"));
         }
         let label = store::clean_label(label).ok_or_else(|| {
             VpnError::Invalid(
@@ -1017,7 +1287,11 @@ impl KeyService {
             return Err(VpnError::Unavailable("Parabellum s'arrête".into()));
         }
         let addresses = create::parse_addresses(addresses, st.store.listen_port)?;
-        let socks_port = match st.store.free_port() {
+        if guest && !guest::log_is_reliable(self.sys.as_ref(), &self.vpn_dir) {
+            return Err(guest_no_space());
+        }
+        let free_port = if guest { Some(0) } else { st.store.free_port() };
+        let socks_port = match free_port {
             Some(p) if st.store.keys.len() < store::MAX_KEYS => p,
             _ => {
                 return Err(VpnError::Invalid(format!(
@@ -1058,6 +1332,11 @@ impl KeyService {
             return Err(save_error(e));
         }
         st.reset_backoff();
+        if guest {
+            st.guest_next_attempt = None;
+            st.guest_backoff = BACKOFF_MIN;
+            self.tend_guests(&mut st, now).await;
+        }
         // The key exists: a listener problem is reported by the status and retried.
         if self.check_exit(&mut st).await && st.applied.is_some() && !st.must_cut(now) {
             self.refresh_access(&mut st, now).await;
@@ -1067,15 +1346,20 @@ impl KeyService {
         drop(st);
         self.changed.notify_one();
         tracing::info!(id = %key.id, "VPN key created");
-        Ok(VpnKeyBundle {
-            files: create::usb_files(
+        let files = if guest {
+            create::guest_files(&generated, &host, &addresses, &account.name)
+        } else {
+            create::usb_files(
                 &generated,
                 &host,
                 &addresses,
                 socks_port,
                 &account.name,
                 once,
-            ),
+            )
+        };
+        Ok(VpnKeyBundle {
+            files,
             key: key.info(false),
             passphrase,
             addresses: addresses.iter().map(ToString::to_string).collect(),
@@ -1116,6 +1400,7 @@ impl KeyService {
             return Err(unknown_key());
         }
         st.reused.remove(id);
+        st.unlogged.remove(id);
         // For a one-time key, enough to refuse it even if the list cannot be saved.
         let _ = store::disarm(&self.vpn_dir, id);
         // Cut it now even if the list cannot be saved.
@@ -1128,7 +1413,10 @@ impl KeyService {
             ))
         });
         st.reset_backoff();
-        let applied = self.apply(&mut st, pb_core::now_ts()).await;
+        let now = pb_core::now_ts();
+        let applied = self.apply(&mut st, now).await;
+        // The proxy of the guests may have become useless.
+        self.tend_guests(&mut st, now).await;
         drop(st);
         self.changed.notify_one();
         tracing::info!(%id, "VPN key revoked");
@@ -1147,11 +1435,23 @@ impl VpnService {
         addresses: &[String],
         options: KeyOptions,
     ) -> Result<VpnKeyBundle, VpnError> {
-        if !addresses.is_empty() {
-            return self.keys.create_with(label, addresses, options).await;
+        let guest = options.kind == VpnKeyKind::Guest;
+        if guest {
+            let engine = self.hooks.ensure_singbox().await;
+            self.keys
+                .set_engine(engine.map_err(|e| guest_needs_engine(&e.to_string()))?);
         }
-        let home: Vec<String> = self.home_address().await.into_iter().collect();
-        self.keys.create_with(label, &home, options).await
+        let bundle = if addresses.is_empty() {
+            let home: Vec<String> = self.home_address().await.into_iter().collect();
+            self.keys.create_with(label, &home, options).await
+        } else {
+            self.keys.create_with(label, addresses, options).await
+        };
+        if guest {
+            // The kill switch must let the guest in.
+            self.wake.notify_one();
+        }
+        bundle
     }
 }
 

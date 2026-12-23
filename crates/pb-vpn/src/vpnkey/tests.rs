@@ -651,7 +651,7 @@ async fn login_missing_from_the_log_uses_the_key_up() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn guest_keys_are_not_available_yet() {
+async fn guest_key_needs_sing_box() {
     let now = now_ts();
     let mut g = once("0000000a", 17080, now + 999);
     g.kind = VpnKeyKind::Guest;
@@ -829,4 +829,269 @@ async fn filling_the_log_cuts_no_session() {
     assert_eq!(size(), 0);
     assert_eq!((f.listeners().len(), f.cuts()), (1, 0));
     assert!(f.keys.status().await.keys[0].connected);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Guest keys
+// ---------------------------------------------------------------------------------------------
+
+const ENGINE: &str = "/pb/sing-box";
+
+impl Fixture {
+    fn with_engine(self) -> Self {
+        self.keys.set_engine(ENGINE.into());
+        self
+    }
+
+    /// Process holding the port of the proxy, if not the proxy itself.
+    fn guest_port(&self, other: Option<u32>) {
+        let mut l = self.sys.listener_pids.lock().unwrap();
+        l.remove(&guest::GUEST_PORT);
+        l.extend(other.map(|pid| (guest::GUEST_PORT, pid)));
+    }
+
+    fn proxies(&self) -> Vec<Arc<FakeProcess>> {
+        let mut l = self.listeners();
+        l.retain(|p| p.program == Path::new(crate::sys::SANDBOX_EXEC));
+        l
+    }
+
+    fn sshds(&self) -> Vec<Arc<FakeProcess>> {
+        let mut l = self.listeners();
+        l.retain(|p| p.program == Path::new(SSHD));
+        l
+    }
+
+    async fn create_guest(&self) -> Result<VpnKeyBundle, VpnError> {
+        let options = KeyOptions {
+            kind: VpnKeyKind::Guest,
+            ..Default::default()
+        };
+        let a = ["192.0.2.1".to_string()];
+        self.keys.create_with("Invité", &a, options).await
+    }
+
+    fn accepts_guests(&self) -> bool {
+        let access = self.file("k/authorized_keys");
+        let key = access.contains("permitopen=\"127.0.0.1:17090\"");
+        let config = self.file("k/sshd_config");
+        assert_eq!(key, config.contains("AllowTcpForwarding yes"), "{config}");
+        assert_eq!(key, config.contains("PermitOpen 127.0.0.1:17090"));
+        key
+    }
+}
+
+fn running(l: &[Arc<FakeProcess>]) -> usize {
+    l.iter()
+        .filter(|p| !p.exited.load(Ordering::SeqCst))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn guest_key_opens_the_proxy_only_and_cuts_nobody() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![other("0000000b", 17081, now + 9999)], None).with_engine();
+    f.keys.tick().await;
+    assert!(f.proxies().is_empty() && !f.accepts_guests());
+    assert!(f.keys.guest_access().await.is_none());
+
+    let k = f.create_guest().await.unwrap().key;
+    assert!(k.once && k.kind == VpnKeyKind::Guest && k.socks_port == 0);
+    assert_eq!(k.expires_at - k.created_at, 86_400);
+    assert!(f.accepts_guests());
+    let access = f.file("k/authorized_keys");
+    for l in access.lines() {
+        // Whatever `sshd_config` permits, each key has one thing to open.
+        assert!(
+            l.contains("permitlisten=") && l.contains("permitopen="),
+            "{l}"
+        );
+        assert_ne!(l.contains(":17081\""), l.contains(":17090\""), "{l}");
+    }
+    let sshd = f.sshds()[0].pid as i32;
+    assert_eq!(f.signals(), [(sshd, libc::SIGHUP)]);
+    let args = f.proxies()[0].args.join(" ");
+    assert!(args.ends_with("/k/invite"), "{args}");
+    assert!(args.contains(&format!(" {ENGINE} --disable-color run -c ")));
+    assert!(args.starts_with("-p ") && args.contains("(deny default)"));
+    assert!(args.contains(&format!(" -D ENGINE={ENGINE} -D DIR=/")));
+    let files: Vec<_> = std::fs::read_dir(f.root.path().join("k/invite"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["sing-box.json"]);
+    let rules = f.keys.guest_access().await.unwrap();
+    assert_eq!((rules.uid, rules.peers.len()), (FAKE_SSH_UID, 0));
+    assert!(f.keys.select(Some(&k.id)).await.is_err());
+
+    // Used up: refused, the way is closed to newcomers, the session and its proxy go on.
+    f.log(&accepted());
+    f.keys.tick().await;
+    assert!(!f.accepts_guests());
+    let info = f.keys.status().await.keys.pop().unwrap();
+    assert!(info.connected && info.used_at.is_some());
+    assert_eq!(info.peer_ip.as_deref(), Some("192.0.2.9"));
+    let rules = f.keys.guest_access().await.unwrap();
+    assert_eq!(rules.peers, ["192.0.2.9".parse::<IpAddr>().unwrap()]);
+    assert_eq!(running(&f.proxies()), 1);
+
+    // A lost connection leaves no line.
+    *f.sys.peer_ports.lock().unwrap() = Some(vec![5555, 6]);
+    f.keys.tick().await;
+    assert_eq!(running(&f.proxies()), 1);
+    *f.sys.peer_ports.lock().unwrap() = Some(vec![6]);
+    f.keys.tick().await;
+    assert_eq!((f.proxies().len(), running(&f.proxies())), (1, 0));
+    assert_eq!((f.sshds().len(), running(&f.sshds())), (1, 1));
+    assert!(f.keys.guest_access().await.is_none());
+    assert_eq!(f.keys.status().await.message, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn guest_key_is_refused_without_its_proxy() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![other("0000000b", 17081, now + 9999)], None).with_engine();
+    f.keys.tick().await;
+    // Somebody else's program on the port before ours, whatever its account (`nobody` is shared).
+    f.sys
+        .listeners
+        .lock()
+        .unwrap()
+        .insert(guest::GUEST_PORT, crate::testutil::FAKE_GUEST_UID);
+    f.guest_port(Some(9));
+    f.create_guest().await.unwrap();
+    assert!(f.proxies().is_empty() && !f.accepts_guests());
+    let s = f.keys.status().await;
+    let m = s.message.unwrap();
+    assert!(m.contains("17090 est occupé"), "{m}");
+    assert!(s.listening, "the other keys work");
+
+    f.guest_port(None);
+    tokio::time::sleep(BACKOFF_MAX).await;
+    f.keys.tick().await;
+    assert!(f.accepts_guests());
+    assert_eq!(f.keys.status().await.message, None);
+
+    // The proxy dies: refused until it runs again. Nobody is cut.
+    f.proxies()[0].exited.store(true, Ordering::SeqCst);
+    f.keys.tick().await;
+    assert!(!f.accepts_guests());
+    tokio::time::sleep(BACKOFF_MAX).await;
+    f.keys.tick().await;
+    assert!(f.accepts_guests());
+    assert_eq!((f.proxies().len(), f.sshds().len()), (2, 1));
+
+    // During a session, another program takes the port: cut.
+    f.log(&accepted());
+    f.keys.tick().await;
+    f.guest_port(Some(9));
+    tokio::time::sleep(ACTIVE_PERIOD).await;
+    f.keys.tick().await;
+    assert_eq!((f.sshds().len(), running(&f.sshds())), (2, 1));
+    f.keys.tick().await;
+    assert_eq!(running(&f.proxies()), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn guest_key_is_withdrawn_when_its_use_could_go_unnoticed() {
+    let f = Fixture::new().with_engine();
+    f.sys.disk_full.store(true, Ordering::SeqCst);
+    let e = f.create_guest().await.unwrap_err().to_string();
+    assert!(e.contains("disque presque plein"), "{e}");
+    f.sys.disk_full.store(false, Ordering::SeqCst);
+    let k = f.create_guest().await.unwrap().key;
+    assert!(f.accepts_guests());
+
+    f.sys.disk_full.store(true, Ordering::SeqCst);
+    f.keys.tick().await;
+    assert!(!f.accepts_guests());
+    assert!(f.stored(&k.id).await.used_at.is_some());
+    assert!(!store::is_armed(&f.root.path().join("vpn"), &k.id));
+    let m = f.keys.status().await.message.unwrap();
+    assert!(m.contains("a été retirée"), "{m}");
+    f.sys.disk_full.store(false, Ordering::SeqCst);
+    f.keys.tick().await;
+    assert!(!f.accepts_guests());
+    f.keys.revoke(&k.id).await.unwrap();
+    assert_eq!(f.keys.status().await.message, None);
+    assert_eq!(running(&f.listeners()), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn guest_keys_after_a_crash_and_a_second_login() {
+    let f = Fixture::new().with_engine();
+    let k = f.create_guest().await.unwrap().key;
+    let pid = f.proxies()[0].pid as i32;
+    let vpn = f.root.path().join("vpn");
+    let record = std::fs::read_to_string(vpn.join("guest-proxy.pid")).unwrap();
+    assert!(record.contains(&pid.to_string()));
+    f.log(&accepted());
+
+    // The proxy left behind is stopped, and the login noticed.
+    let f = f.crash().with_engine();
+    let config = f.root.path().join("k/invite/sing-box.json");
+    let ps = format!(
+        "{} {ENGINE} run -c {} -D x\n",
+        crate::testutil::FAKE_GUEST_UID,
+        config.display()
+    );
+    let pid_text = pid.to_string();
+    f.sys.respond(PS, &["-p", &pid_text], 0, &ps, "");
+    f.keys.recover().await;
+    assert!(f.signals().contains(&(pid, libc::SIGKILL)));
+    f.sys.respond(PS, &["-p", &pid_text], 1, "", "");
+    f.keys.tick().await;
+    assert!(f.stored(&k.id).await.used_at.is_some());
+    assert!(!f.file("k/authorized_keys").contains("ssh-ed25519"));
+
+    // Two logins with the same guest key: everything is cut, the proxy stops.
+    let f = Fixture::new().with_engine();
+    f.create_guest().await.unwrap();
+    f.log(&(accepted() + &accepted().replace("192.0.2.9", "203.0.113.66")));
+    f.keys.tick().await;
+    assert_eq!(running(&f.listeners()), 0);
+    let m = f.keys.status().await.message.unwrap();
+    assert!(m.contains("a servi deux fois"), "{m}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_address_of_the_mac_restarts_the_guest_proxy() {
+    let f = Fixture::new().with_engine();
+    f.create_guest().await.unwrap();
+    f.sys
+        .networks
+        .lock()
+        .unwrap()
+        .push(("9.9.8.0".parse().unwrap(), 23));
+    tokio::time::sleep(ACTIVE_PERIOD).await;
+    f.keys.tick().await;
+    assert_eq!((f.proxies().len(), running(&f.proxies())), (2, 1));
+    assert!(f.file("k/invite/sing-box.json").contains("9.9.8.0/23"));
+    assert!(f.accepts_guests());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unlogged_guest_is_cut_at_expiry_while_another_one_browses() {
+    let now = now_ts();
+    let guest = |mut k: StoredKey| {
+        (k.kind, k.once, k.socks_port) = (VpnKeyKind::Guest, true, 0);
+        k
+    };
+    let a = guest(key("0000000a", 0, now + 999));
+    let b = guest(other("0000000b", 0, now + 100));
+    let f = Fixture::with_store(vec![a, b], None).with_engine();
+    f.keys.tick_at(now).await;
+    f.log(&accepted());
+    *f.sys.peer_ports.lock().unwrap() = Some(vec![5555, 6]);
+    f.keys.tick_at(now + 1).await;
+    f.sys.disk_full.store(true, Ordering::SeqCst);
+    f.keys.tick_at(now + 2).await;
+    f.sys.disk_full.store(false, Ordering::SeqCst);
+    f.keys.tick_at(now + 99).await;
+    assert!(f.stored("0000000b").await.used_at.is_some());
+    assert_eq!(f.keys.lock().await.open.len(), 2);
+    assert_eq!(running(&f.sshds()), 1);
+    f.keys.tick_at(now + 100).await;
+    assert_eq!(running(&f.sshds()), 0, "both sessions are cut");
+    assert!(f.keys.lock().await.open.is_empty());
 }

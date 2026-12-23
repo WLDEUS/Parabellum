@@ -40,6 +40,60 @@ PB="/Library/Application Support/Parabellum/bin/parabellum"
 
 Pour arrêter, côté distant : Ctrl-C ou fermer la fenêtre. Sur macOS et Linux, retirer la clé suffit aussi.
 
+## Clé à usage unique
+
+Une clé de sortie peut être créée à usage unique ; une clé invité l'est toujours. Validité par défaut : 1 jour.
+
+- La première connexion réussie consomme la clé : elle est refusée ensuite, même avec son code. La connexion en cours
+  continue jusqu'à sa fin, la révocation ou l'expiration de la clé. Le lanceur ne se reconnecte pas : une connexion
+  perdue demande une nouvelle clé.
+- L'utilisation est lue dans le journal du `sshd` dédié, une fois par seconde tant qu'une clé attend. Elle est notée
+  de deux façons (liste des clés et fichier marqueur) : une seule suffit pour que la clé reste refusée après un
+  plantage. Si aucune des deux n'est possible, l'accès de toutes les clés est fermé.
+- Deux connexions avec la même clé avant son retrait (vol, copie) : toutes les connexions sont coupées, la clé est
+  consommée et l'état le signale.
+- Une clé utilisée reste dans la liste jusqu'à son expiration, puis disparaît seule.
+- **Révoquer une clé coupe toutes les connexions, donc aussi la session à usage unique d'une autre clé**, qui ne peut
+  pas revenir. L'expiration d'une clé encore connectée et l'arrêt de Parabellum font de même. Créer une clé, ou en
+  utiliser une, ne coupe personne.
+
+## Clé invité
+
+Dans l'autre sens : l'ordinateur où l'on branche la clé navigue **à travers le Mac**, dans une fenêtre de navigateur à
+part, sans pouvoir joindre le Mac ni son réseau local.
+
+```
+ordinateur de l'invité                                  Mac (Parabellum)
+navigateur à part -> 127.0.0.1:xxxxx == ssh -L ==> sshd dédié -> 127.0.0.1:17090 (mandataire filtré)
+                                                                          -> VPN s'il est connecté, sinon connexion du Mac
+```
+
+- La clé ne permet qu'une chose : se connecter au mandataire `127.0.0.1:17090`. Ni terminal, ni commande, ni port
+  ouvert sur le Mac, ni autre destination. Une clé de sortie, elle, ne peut pas joindre ce mandataire. En dehors de la
+  validité d'une clé invité, `sshd` refuse toute connexion vers le Mac.
+- Le mandataire est une seconde instance de sing-box, sans privilèges, sous un compte différent de celui de `sshd`
+  (`nobody`). Il ne tourne que tant qu'une clé invité peut se connecter ou est connectée. Sans sing-box, la création
+  de la clé échoue et dit quoi installer.
+- Il résout les noms sur le Mac, puis refuse toute adresse qui n'est pas publique (le Mac, le réseau local, lien
+  local, 100.64.0.0/10, multidiffusion…), ainsi que les adresses publiques connues du Mac. Le filtre porte sur
+  l'adresse réellement jointe : un nom qui change d'adresse entre-temps ne le contourne pas.
+- **IPv6 est refusé en entier** : le Mac et les appareils de la maison y ont souvent une adresse publique.
+- UDP est refusé.
+- Le mandataire ne note rien des sites visités. Mais les noms sont résolus par le Mac : avec le filtrage DNS de
+  Parabellum, les noms bloqués sont écrits dans son journal (`blocked.log`), et tous les noms demandés passent par le
+  daemon, qui les garde en mémoire comme ceux du Mac.
+- Sur macOS, il est enfermé dans un bac à sable Seatbelt (`crates/pb-vpn/src/vpnkey/invite.sb`) : aucune écriture, aucun
+  autre programme, aucun service du Mac par `localhost` à part la résolution de noms. Si le profil est refusé, il ne démarre pas et la
+  clé invité n'est pas acceptée. Seatbelt ne sait pas désigner le réseau local, ni donc le Mac par son adresse de
+  réseau local : c'est la configuration de sing-box, seule, qui les refuse.
+- Le trafic suit la route du Mac : par le VPN quand il est connecté, bloqué par le coupe-circuit quand le VPN tombe. La
+  connexion SSH de l'invité, elle, reste permise par le coupe-circuit.
+
+Sur l'ordinateur de l'invité, le lanceur explique ce qui va se passer, demande « oui » puis le code, et ouvre Chrome,
+Edge, Brave, Chromium ou Firefox avec un **profil temporaire** : jamais le profil habituel. Sans navigateur utilisable
+(ceux installés par snap ne le sont pas), il affiche les réglages à saisir. Navigateur quitté, Ctrl-C, clé retirée ou
+connexion perdue : tout s'arrête et le profil est effacé.
+
 ## Clé perdue ou volée
 
 Ce que contient la clé :
@@ -59,6 +113,11 @@ on en crée une autre.
 
 Avec la clé **et** son code, un voleur peut se faire passer pour l'ordinateur de sortie jusqu'à la révocation : il
 verrait les sites visités par le Mac (pas le contenu HTTPS). Il n'obtient aucun accès au Mac ni au trafic passé.
+
+**Clé à usage unique ou invité perdue** : déjà utilisée, elle ne vaut plus rien. Pas encore utilisée, la révoquer. Avec
+le code, un voleur aurait une seule connexion : celui d'une clé invité naviguerait avec l'adresse Internet du Mac, sans
+accès au Mac ni au réseau local. Si la personne prévue trouve sa clé « déjà utilisée », quelqu'un d'autre s'en est
+servi : révoquer la clé coupe cette connexion.
 
 ## Limites
 
@@ -80,3 +139,27 @@ verrait les sites visités par le Mac (pas le contenu HTTPS). Il n'obtient aucun
   de toutes les connexions entrantes (mode Voyage) empêchent la clé de se connecter.
 - Windows : retirer la clé n'arrête pas le partage, il faut fermer la fenêtre, et le code est redemandé à
   chaque reconnexion.
+
+Clés invité :
+
+- **Le trafic de l'invité apparaît comme venant du propriétaire du Mac**, qui en répond. Sans VPN connecté, il sort par
+  la connexion du domicile. N'en donner qu'à une personne de confiance.
+- Le propriétaire du Mac, son fournisseur d'accès ou son VPN voient les sites visités (pas le contenu HTTPS).
+- Le réseau local et les services du Mac ne sont refusés que par sing-box : si l'invité y trouvait une faille, il
+  pourrait les joindre, comme un appareil de la maison.
+- Seule la fenêtre ouverte par le lanceur est couverte ; les autres programmes gardent leur connexion habituelle. Un
+  navigateur géré par une entreprise peut imposer son propre mandataire et ignorer celui de la clé.
+- Tant que la session dure, tout programme de l'ordinateur de l'invité peut utiliser le port local du lanceur, et tout
+  programme du Mac le port 17090 (sans rien y gagner).
+- Les sites accessibles seulement en IPv6 ne s'ouvrent pas ; sur un réseau sans IPv4, rien ne s'ouvre.
+- Course : une copie de la clé, avec son code, peut se connecter dans la seconde qui sépare la première connexion du
+  retrait. Tout est alors coupé.
+- Un invité n'ouvre aucun port sur le Mac : seul le journal prouve qu'il est venu. Si le disque est presque plein
+  (moins de 64 Mo libres), la clé en attente est donc retirée et comptée comme utilisée.
+- Si l'adresse publique du Mac n'est pas encore connue (jamais mesurée sur ce réseau), elle n'est pas refusée : l'invité
+  peut alors joindre ce que la box expose déjà à tout Internet.
+- Windows : fermer la fenêtre du lanceur coupe la connexion mais laisse le navigateur ouvert, sans accès ; son profil est
+  effacé au prochain lancement d'une clé.
+- **Pas vérifié sur un vrai Mac** : quand le VPN est actif sur le Mac, les réponses de `sshd` à l'invité doivent
+  repartir par la connexion d'origine et non par le tunnel. Si l'invité ne se connecte pas dans ce cas, couper le VPN
+  le temps de sa session, ou se connecter depuis le même réseau local.
