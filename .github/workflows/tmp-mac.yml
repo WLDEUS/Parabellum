@@ -1,0 +1,76 @@
+name: tmp-mac
+on:
+  push:
+    branches: [claude/safe-documents-mac]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  ANNOTATE_PY: |
+    import glob, os, re
+    ws = os.environ.get("GITHUB_WORKSPACE", "").rstrip("/") + "/"
+    def esc(s): return s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    def prop(s): return esc(s).replace(",", "%2C").replace(":", "%3A")
+    def rel(p): return p[len(ws):] if p.startswith(ws) else p.lstrip("./")
+    rust_hdr = re.compile(r"^error(\[E\d+\])?: (.+)$")
+    rust_loc = re.compile(r"^\s*--> ([^:\s]+):(\d+):(\d+)")
+    panic = re.compile(r"panicked at ([^:\s]+\.rs):(\d+):(\d+)")
+    swift = re.compile(r"^(\S+\.swift):(\d+):(?:(\d+):)? (?:fatal )?error: (.+)$")
+    pyerr = re.compile(r"^(\S+\.py):(\d+): (\w+(?:Error|Exception))$")
+    logs = sorted(glob.glob("ci-logs/*.log"), key=os.path.getmtime)
+    found, seen = [], set()
+    for log in reversed(logs):
+        pending = None
+        for line in open(log, errors="replace").read().splitlines():
+            m = swift.match(line)
+            if m:
+                found.append((rel(m[1]), m[2], m[3] or "1", m[4], os.path.basename(log)))
+                continue
+            m = rust_hdr.match(line)
+            if m:
+                pending = m[2]
+                continue
+            m = rust_loc.match(line)
+            if m and pending:
+                found.append((rel(m[1]), m[2], m[3], pending, os.path.basename(log)))
+                pending = None
+                continue
+            m = panic.search(line)
+            if m:
+                found.append((rel(m[1]), m[2], m[3], line.strip(), os.path.basename(log)))
+                continue
+            m = pyerr.match(line)
+            if m:
+                found.append((rel(m[1]), m[2], "1", m[3], os.path.basename(log)))
+    count = 0
+    for f, ln, col, msg, log in found:
+        if (f, ln, msg) in seen or count >= 10:
+            continue
+        seen.add((f, ln, msg))
+        count += 1
+        print(f"::error file={prop(f)},line={ln},col={col},title={prop(log)}::{esc(msg[:1000])}")
+    if count == 0 and logs:
+        tail = open(logs[-1], errors="replace").read().splitlines()[-40:]
+        print(f"::error title={prop(os.path.basename(logs[-1]))}::{esc(chr(10).join(tail)[-3500:])}")
+
+jobs:
+  doc:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - run: mkdir -p ci-logs
+      - run: cargo test --locked --release --target aarch64-apple-darwin -p pb-cli --test document_sandbox -- --test-threads=1 2>&1 | tee ci-logs/document-sandbox.log
+      - run: cargo test --locked --release --target aarch64-apple-darwin -p pb-cli --lib document 2>&1 | tee ci-logs/document-lib.log
+      - name: Annotate errors
+        if: failure()
+        run: python3 -c "$ANNOTATE_PY"
