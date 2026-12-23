@@ -281,6 +281,20 @@ async fn key_info(vpn: &VpnService, id: &str) -> VpnKeyInfo {
     s.keys.into_iter().find(|k| k.id == id).unwrap()
 }
 
+/// The dedicated `sshd` accepts connections; otherwise say why (its log is not kept by the CI).
+async fn wait_listening(vpn: &VpnService, port: u16, paths: &Paths) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(
+            Instant::now() < end,
+            "sshd does not listen: {:?}\n{}",
+            vpn.key_status().await.message,
+            std::fs::read_to_string(paths.vpn_dir().join("key-sshd.log")).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     let have = |p: &str, a: &str| Command::new(p).arg(a).output().is_ok();
@@ -339,6 +353,7 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
         after.split(' ').next().unwrap().to_string()
     };
 
+    wait_listening(&vpn, port, &paths).await;
     assert_files(&paths.vpn_key_dir());
     #[cfg(target_os = "linux")]
     assert_unprivileged(&config);

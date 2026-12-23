@@ -1,0 +1,25 @@
+# Temporaire (diagnostic du sshd d'Apple sous `_sshd`), retiré avant la relecture.
+name: tmp-vpn-key
+on:
+  pull_request:
+    types: [synchronize]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - shell: bash
+        run: |
+          dscl . -read /Users/_sshd; ls -ld /private/var/db /usr/sbin/sshd /usr/libexec/sshd*; /usr/bin/ssh -V
+          D="/private/var/db/pb vpn"; sudo mkdir -m 755 "$D"; sudo ssh-keygen -q -t ed25519 -N '' -f "$D/hote"
+          sudo chown root:_sshd "$D/hote"; sudo chmod 440 "$D/hote"
+          printf 'Port 18822\nHostKey "%s/hote"\nPidFile none\nUsePAM no\nAllowUsers _sshd\n' "$D" | sudo tee "$D/conf"
+          sudo chmod 444 "$D/conf"
+          try() { echo "=== $*"; "$@" > out.txt 2>&1 & sleep 3; nc -z 127.0.0.1 18822 && echo LISTENS; sudo pkill -f 'sshd.*pb vpn'; sleep 1; tail -25 out.txt; }
+          G=$(id -g _sshd)
+          try sudo -u _sshd -g "#$G" /usr/sbin/sshd -D -e -ddd -f "$D/conf"
+          sudo chown _sshd "$D/hote"; sudo chmod 400 "$D/hote"
+          try sudo -u _sshd /usr/sbin/sshd -D -e -ddd -f "$D/conf"
+          sudo log show --last 1m --predicate 'process == "sshd" or eventMessage contains "sshd"' --style compact 2>/dev/null | tail -30
