@@ -278,6 +278,36 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
+## Clé VPN (docs/VPN-KEY.md)
+
+- [x] **T70 · Clé VPN : magasin, contenu de la clé USB, écoute sur le Mac**
+  - Goal: Parabellum crée, liste, révoque et fait expirer des clés VPN, produit les fichiers à copier sur la clé USB et tient un `sshd` dédié, sans privilèges, qui n'accepte que ces clés et rien d'autre qu'un mandataire SOCKS local.
+  - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-vpn/src/lib.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/src/paths.rs`
+  - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key 2>&1 | grep -qE 'test result: ok. [1-9][0-9]* passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T71 · Clé VPN : tunnel et coupe-circuit à travers la clé**
+  - Goal: Quand une clé est choisie comme sortie, le VPN sing-box passe par son mandataire local, exclut l'adresse de l'ordinateur distant, attend la clé sans couper Internet et s'arrête quand elle part.
+  - Files: `crates/pb-vpn/src/service.rs`, `crates/pb-vpn/src/service/tests.rs`, `crates/pb-vpn/src/singbox.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/profile.rs`, `crates/pb-vpn/src/lib.rs`
+  - Done test: `cargo test -p pb-vpn --lib service::tests::vpn_key_is_used_as_exit -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T72 · Clé VPN : commandes du daemon et de la CLI**
+  - Goal: `parabellum vpn key` liste, crée (fichiers écrits sur le support choisi), choisit et révoque une clé, avec approbation administrateur côté daemon.
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/protect.rs`
+  - Done test: `cargo test -p pb-cli --lib protect::tests::vpn_key_files_are_written -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [x] **T73 · Clé VPN : écran de l'app**
+  - Goal: L'écran VPN permet de créer une clé sur un support choisi, d'afficher son code une seule fois, de voir si elle est branchée, de l'utiliser comme sortie et de la révoquer.
+  - Files: `app/Sources/ParabellumKit/VpnKeyModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/Views/VpnKeyView.swift`, `app/Sources/Parabellum/Views/VpnView.swift`, `app/Tests/ParabellumKitTests/VpnKeyTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q VpnKeySection app/Sources/Parabellum/Views/VpnView.swift`
+  - Model: sonnet
+  - Security review: non
+
 ## Traces qui identifient le Mac (docs/IDENTITY.md)
 
 - [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**

@@ -9,6 +9,9 @@
 //!   (or the WireGuard profile's own DNS, inside the tunnel).
 //! - IPv6: the TUN always carries an IPv6 address so IPv6 traffic is captured; without `vpn.tunnel_ipv6` it
 //!   is rejected (fast fallback to IPv4) instead of leaking around the tunnel.
+//! - VPN key ([`build_key_config`]): the exit is the local SOCKS5 proxy opened by the key's SSH session. TCP only
+//!   (UDP is refused), and the remote computer's address stays outside the TUN: the SSH replies would
+//!   otherwise loop into the tunnel they carry.
 //! - LAN (`vpn.allow_lan`): private ranges are excluded from the TUN routes and sent direct.
 
 use crate::profile::{Protocol, Tls, Transport, VpnProfile};
@@ -39,7 +42,7 @@ pub const REMOTE_DOH: &str = "1.1.1.1";
 /// Inputs besides the profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SingBoxOptions {
-    /// Pre-resolved server address used by the outbound.
+    /// Pre-resolved server address used by the outbound (VPN key: address of the remote computer).
     pub server_ip: IpAddr,
     pub tunnel_ipv6: bool,
     pub allow_lan: bool,
@@ -253,8 +256,44 @@ pub fn wireguard_endpoint(profile: &VpnProfile, server_ip: IpAddr) -> Option<Val
     Some(e)
 }
 
-/// The full configuration.
+/// The full configuration for an imported profile.
 pub fn build_config(profile: &VpnProfile, opts: &SingBoxOptions) -> Value {
+    config(&Exit::Profile(profile), opts)
+}
+
+/// The full configuration for a VPN key: SOCKS5 proxy on 127.0.0.1:`socks_port`, remote computer at
+/// `opts.server_ip`.
+pub fn build_key_config(socks_port: u16, opts: &SingBoxOptions) -> Value {
+    config(&Exit::Key { socks_port }, opts)
+}
+
+/// Not a [`Protocol`]: a key must be neither importable from a link nor stored as a profile.
+enum Exit<'a> {
+    Profile(&'a VpnProfile),
+    Key { socks_port: u16 },
+}
+
+fn config(exit: &Exit, opts: &SingBoxOptions) -> Value {
+    let (proxy, endpoint, wg_dns) = match exit {
+        Exit::Profile(p) => (
+            outbound(p, opts.server_ip),
+            wireguard_endpoint(p, opts.server_ip),
+            match &p.protocol {
+                Protocol::Wireguard(w) => w.dns.first().cloned(),
+                _ => None,
+            },
+        ),
+        Exit::Key { socks_port } => (
+            Some(json!({
+                "type": "socks", "tag": PROXY_TAG,
+                "server": "127.0.0.1", "server_port": socks_port, "version": "5",
+                "bind_interface": "lo0",
+            })),
+            None,
+            None,
+        ),
+    };
+    let is_key = matches!(exit, Exit::Key { .. });
     // DNS
     let (servers, final_dns) = match opts.local_dns {
         Some(addr) => (
@@ -265,26 +304,20 @@ pub fn build_config(profile: &VpnProfile, opts: &SingBoxOptions) -> Value {
             })],
             "dns-local",
         ),
-        None => {
-            let wg_dns = match &profile.protocol {
-                Protocol::Wireguard(w) => w.dns.first().cloned(),
-                _ => None,
-            };
-            match wg_dns {
-                Some(ip) => (
-                    vec![
-                        json!({"type": "udp", "tag": "dns-tunnel", "server": ip, "detour": PROXY_TAG}),
-                    ],
-                    "dns-tunnel",
-                ),
-                None => (
-                    vec![
-                        json!({"type": "https", "tag": "dns-remote", "server": REMOTE_DOH, "detour": PROXY_TAG}),
-                    ],
-                    "dns-remote",
-                ),
-            }
-        }
+        None => match wg_dns {
+            Some(ip) => (
+                vec![
+                    json!({"type": "udp", "tag": "dns-tunnel", "server": ip, "detour": PROXY_TAG}),
+                ],
+                "dns-tunnel",
+            ),
+            None => (
+                vec![
+                    json!({"type": "https", "tag": "dns-remote", "server": REMOTE_DOH, "detour": PROXY_TAG}),
+                ],
+                "dns-remote",
+            ),
+        },
     };
     let mut dns = json!({"servers": servers, "final": final_dns});
     if !opts.tunnel_ipv6 {
@@ -299,13 +332,17 @@ pub fn build_config(profile: &VpnProfile, opts: &SingBoxOptions) -> Value {
         "auto_route": true,
         "strict_route": true,
     });
+    let mut excluded: Vec<String> = Vec::new();
     if opts.allow_lan {
-        let excl: Vec<&str> = LAN_RANGES_V4
-            .iter()
-            .chain(LAN_RANGES_V6.iter())
-            .copied()
-            .collect();
-        tun["route_exclude_address"] = json!(excl);
+        let ranges = LAN_RANGES_V4.iter().chain(LAN_RANGES_V6);
+        excluded.extend(ranges.map(|r| r.to_string()));
+    }
+    if is_key {
+        let bits = if opts.server_ip.is_ipv4() { 32 } else { 128 };
+        excluded.push(format!("{}/{bits}", opts.server_ip));
+    }
+    if !excluded.is_empty() {
+        tun["route_exclude_address"] = json!(excluded);
     }
 
     // Route
@@ -313,11 +350,21 @@ pub fn build_config(profile: &VpnProfile, opts: &SingBoxOptions) -> Value {
         json!({"action": "sniff"}),
         json!({"protocol": "dns", "action": "hijack-dns"}),
     ];
+    if is_key {
+        rules.push(json!({"network": "udp", "action": "reject"}));
+    }
     if !opts.tunnel_ipv6 {
         rules.push(json!({"ip_version": 6, "action": "reject"}));
     }
     if opts.allow_lan {
         rules.push(json!({"ip_is_private": true, "outbound": "direct"}));
+    } else if is_key {
+        // Never reach the remote computer's own LAN by accident.
+        rules.push(json!({"ip_is_private": true, "action": "reject"}));
+    }
+    if is_key {
+        // Shared address space (carrier NAT, overlay networks): not private for sing-box, not public either.
+        rules.push(json!({"ip_cidr": ["100.64.0.0/10"], "action": "reject"}));
     }
 
     let mut cfg = json!({
@@ -332,12 +379,10 @@ pub fn build_config(profile: &VpnProfile, opts: &SingBoxOptions) -> Value {
         },
     });
     let mut outbounds = Vec::new();
-    if let Some(o) = outbound(profile, opts.server_ip) {
-        outbounds.push(o);
-    }
+    outbounds.extend(proxy);
     outbounds.push(json!({"type": "direct", "tag": "direct"}));
     cfg["outbounds"] = json!(outbounds);
-    if let Some(e) = wireguard_endpoint(profile, opts.server_ip) {
+    if let Some(e) = endpoint {
         cfg["endpoints"] = json!([e]);
     }
     cfg
@@ -455,6 +500,57 @@ mod tests {
         assert_eq!(h["server_ports"][0], "1000:2000");
         // The TUN always has an IPv6 address so IPv6 never bypasses the tunnel.
         assert_eq!(c["inbounds"][0]["address"][1], TUN_ADDRESS_V6);
+    }
+
+    #[test]
+    fn vpn_key_config() {
+        let mut o = opts(true);
+        let c = build_key_config(17081, &o);
+        assert_eq!(
+            c["outbounds"],
+            json!([
+                {"type": "socks", "tag": PROXY_TAG, "server": "127.0.0.1", "server_port": 17081,
+                 "version": "5", "bind_interface": "lo0"},
+                {"type": "direct", "tag": "direct"},
+            ])
+        );
+        assert!(c.get("endpoints").is_none());
+        let excluded = c["inbounds"][0]["route_exclude_address"]
+            .as_array()
+            .unwrap();
+        assert!(excluded.contains(&json!("203.0.113.9/32")));
+        assert!(excluded.contains(&json!("192.168.0.0/16")));
+        assert_eq!(
+            c["route"]["rules"],
+            json!([
+                {"action": "sniff"},
+                {"protocol": "dns", "action": "hijack-dns"},
+                {"network": "udp", "action": "reject"},
+                {"ip_is_private": true, "outbound": "direct"},
+                {"ip_cidr": ["100.64.0.0/10"], "action": "reject"},
+            ])
+        );
+        assert_eq!(c["route"]["final"], PROXY_TAG);
+        assert_eq!(c["dns"]["final"], "dns-local");
+
+        o.allow_lan = false;
+        o.local_dns = None;
+        o.server_ip = "2001:db8::9".parse().unwrap();
+        let c = build_key_config(17081, &o);
+        assert_eq!(
+            c["inbounds"][0]["route_exclude_address"],
+            json!(["2001:db8::9/128"])
+        );
+        let rules = c["route"]["rules"].as_array().unwrap();
+        assert_eq!(
+            rules[rules.len() - 2..],
+            [
+                json!({"ip_is_private": true, "action": "reject"}),
+                json!({"ip_cidr": ["100.64.0.0/10"], "action": "reject"}),
+            ]
+        );
+        assert_eq!(c["dns"]["final"], "dns-remote");
+        assert_eq!(c["dns"]["servers"][0]["detour"], PROXY_TAG);
     }
 
     #[test]

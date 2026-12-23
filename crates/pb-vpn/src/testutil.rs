@@ -1,6 +1,6 @@
 //! Scripted [`System`] for unit tests.
 
-use crate::sys::{CmdOutput, ProcessHandle, System};
+use crate::sys::{CmdOutput, ProcessHandle, SshAccount, System, SSH_KEYGEN};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -24,8 +24,21 @@ pub struct FakeSystem {
     pub spawn_error: Mutex<Option<String>>,
     pub running_pids: Mutex<Vec<(i32, PathBuf)>>,
     pub signals: Mutex<Vec<(i32, i32)>>,
+    /// uid of the listener of each local port ([`System::tcp_listener_uid`]).
+    pub listeners: Mutex<HashMap<u16, u32>>,
+    /// Remote address of the session holding each local port ([`System::tcp_listener_peer`]).
+    pub peers: Mutex<HashMap<u16, IpAddr>>,
+    /// Pretend the daemon is root and `sshd` runs as a dedicated account ([`FAKE_SSH_UID`]).
+    pub dedicated: AtomicBool,
     next_pid: AtomicU32,
 }
+
+/// uid of the fake `sshd` account.
+pub const FAKE_SSH_UID: u32 = 4075;
+/// Valid public key returned by the fake `ssh-keygen`.
+pub const FAKE_PUBLIC_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+pub const FAKE_FINGERPRINT: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 impl FakeSystem {
     pub fn macos() -> Arc<Self> {
@@ -145,6 +158,40 @@ impl System for FakeSystem {
         self.lookup(program, args)
     }
 
+    /// `ssh-keygen` is emulated (unless a response is registered); anything else is a plain [`run`].
+    ///
+    /// [`run`]: System::run
+    async fn run_with_env(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        _t: Duration,
+    ) -> Result<CmdOutput, String> {
+        let scripted = self.lookup(program, args);
+        if scripted.is_ok() || program != SSH_KEYGEN {
+            return scripted;
+        }
+        let file = args.last().copied().unwrap_or_default();
+        let (status, stdout) = match args.first().copied() {
+            Some("-l") => (0, format!("256 {FAKE_FINGERPRINT} no comment (ED25519)\n")),
+            // `-y -P ''`: the key must be encrypted; `-y` with the passphrase in `env`: public key.
+            Some("-y") if env.is_empty() && !file.ends_with("hote") => (255, String::new()),
+            Some("-y") => (0, format!("{FAKE_PUBLIC_KEY}\n")),
+            _ => {
+                std::fs::write(file, "PRIVATE\n").map_err(|e| e.to_string())?;
+                std::fs::write(format!("{file}.pub"), format!("{FAKE_PUBLIC_KEY}\n"))
+                    .map_err(|e| e.to_string())?;
+                (0, String::new())
+            }
+        };
+        Ok(CmdOutput {
+            status: Some(status),
+            stdout,
+            stderr: String::new(),
+        })
+    }
+
     async fn run_as_console_user(
         &self,
         program: &str,
@@ -199,6 +246,33 @@ impl System for FakeSystem {
         let pending: Vec<Response> = self.after_spawn.lock().unwrap().drain(..).collect();
         self.responses.lock().unwrap().extend(pending);
         Ok(Box::new(SharedProcess(p)))
+    }
+
+    async fn spawn_as(
+        &self,
+        program: &Path,
+        args: &[String],
+        log: &Path,
+        _account: &SshAccount,
+    ) -> Result<Box<dyn ProcessHandle>, String> {
+        self.spawn(program, args, log).await
+    }
+
+    fn ssh_account(&self) -> Result<SshAccount, String> {
+        Ok(SshAccount {
+            name: "_sshd".into(),
+            uid: FAKE_SSH_UID,
+            gid: FAKE_SSH_UID,
+            dedicated: self.dedicated.load(Ordering::SeqCst),
+        })
+    }
+
+    async fn tcp_listener_uid(&self, port: u16) -> Option<u32> {
+        self.listeners.lock().unwrap().get(&port).copied()
+    }
+
+    async fn tcp_listener_peer(&self, port: u16, _accept_port: u16) -> Option<IpAddr> {
+        self.peers.lock().unwrap().get(&port).copied()
     }
 
     fn process_runs(&self, pid: i32, exe: &Path) -> bool {

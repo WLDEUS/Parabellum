@@ -585,6 +585,14 @@ pub fn event_is_sensitive(ev: &DaemonEvent) -> bool {
     )
 }
 
+/// What an untrusted subscriber gets of an event that is not dropped altogether.
+fn redact_event(ev: DaemonEvent) -> DaemonEvent {
+    match ev {
+        DaemonEvent::Vpn(s) => DaemonEvent::Vpn(pb_core::ipc::hide_vpn_status(s)),
+        other => other,
+    }
+}
+
 fn spawn_forwarder(
     mut rx: broadcast::Receiver<DaemonEvent>,
     out: mpsc::Sender<Vec<u8>>,
@@ -595,7 +603,8 @@ fn spawn_forwarder(
         loop {
             match rx.recv().await {
                 Ok(ev) if !trusted && event_is_sensitive(&ev) => {}
-                Ok(ev) => match out.try_send(line_of(&ev)) {
+                Ok(ev) => match out.try_send(line_of(&if trusted { ev } else { redact_event(ev) }))
+                {
                     Ok(()) => {}
                     Err(mpsc::error::TrySendError::Full(_)) => {
                         kill.notify_one();
@@ -900,6 +909,24 @@ mod tests {
             tx.send(comp).unwrap();
             let first = String::from_utf8(out_rx.recv().await.unwrap()).unwrap();
             assert_eq!(first.starts_with(r#"{"event":"lan""#), trusted, "{first}");
+            f.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn untrusted_subscribers_do_not_get_vpn_key_names() {
+        for trusted in [false, true] {
+            let (tx, rx) = broadcast::channel(8);
+            let (out_tx, mut out_rx) = mpsc::channel(8);
+            let f = spawn_forwarder(rx, out_tx, Arc::new(Notify::new()), trusted);
+            tx.send(DaemonEvent::Vpn(pb_core::model::VpnStatus {
+                message: Some("en attente de la clé VPN « Chez Alice »".into()),
+                ..Default::default()
+            }))
+            .unwrap();
+            let line = String::from_utf8(out_rx.recv().await.unwrap()).unwrap();
+            assert!(line.starts_with(r#"{"event":"vpn""#), "{line}");
+            assert_eq!(line.contains("Alice"), trusted, "{line}");
             f.abort();
         }
     }

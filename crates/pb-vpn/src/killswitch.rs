@@ -11,6 +11,11 @@
 //! link-local and multicast ranges; everything else is refused (`block return`: applications fail fast
 //! instead of hanging).
 //!
+//! VPN key ([`render_key_rules`]): the remote computer calls this Mac, from an address that may change. Incoming
+//! connections to the key listener open a state that lets their replies out; the only outbound rule covers
+//! the listener port towards the current remote computer, for a session opened before the rules were loaded.
+//! Both only match sockets of the `sshd` account (`user`): another program holding the port gets nothing.
+//!
 //! DHCP (audit VPN-1): "any address, port 67" let any program that binds port 68 talk to an Internet host
 //! outside the tunnel. Renewal by unicast reaches a server on a private, link-local or CGNAT address; with
 //! a server on a public address that unicast is refused and the client rebinds by broadcast before the
@@ -85,8 +90,42 @@ fn valid_ifname(s: &str) -> bool {
         && s.as_bytes()[0].is_ascii_alphabetic()
 }
 
+/// What a VPN key used as exit needs instead of the server rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyRules {
+    /// Port of the dedicated `sshd`, which must be running.
+    pub listen_port: u16,
+    /// Account `sshd` runs as.
+    pub uid: u32,
+    /// Remote computer, while connected.
+    pub peer: Option<IpAddr>,
+}
+
 /// Render the anchor rules (pure).
 pub fn render_rules(r: &KillSwitchRules) -> String {
+    render(r, None)
+}
+
+/// Same for a VPN key (pure): `r.server_ips` and `r.server_ports` are ignored.
+pub fn render_key_rules(r: &KillSwitchRules, key: KeyRules) -> String {
+    render(r, Some(key))
+}
+
+fn push_key_rules(out: &mut String, key: KeyRules) {
+    let (port, uid) = (key.listen_port, key.uid);
+    out.push_str(&format!(
+        "pass in quick proto tcp from any to any port {port} user {uid} flags S/SA keep state\n"
+    ));
+    if let Some(ip) = key.peer {
+        let fam = if ip.is_ipv4() { "inet" } else { "inet6" };
+        // `no state`: a state created in the middle of a connection lacks its window scaling and stalls it.
+        out.push_str(&format!(
+            "pass out quick {fam} proto tcp from any port {port} to {ip} user {uid} flags any no state\n"
+        ));
+    }
+}
+
+fn render(r: &KillSwitchRules, key: Option<KeyRules>) -> String {
     let mut out = String::from(
         "# Parabellum kill switch (generated; removed when the VPN is not wanted)\n\
          pass quick on lo0 all\n",
@@ -108,7 +147,13 @@ pub fn render_rules(r: &KillSwitchRules) -> String {
          pass in quick inet6 proto udp from any port 547 to any port 546 no state\n\
          pass quick inet6 proto icmp6 all icmp6-type { routersol, routeradv, neighbrsol, neighbradv, redir }\n",
     );
-    let mut ips = r.server_ips.clone();
+    let mut ips = match key {
+        Some(key) => {
+            push_key_rules(&mut out, key);
+            vec![]
+        }
+        None => r.server_ips.clone(),
+    };
     ips.sort();
     ips.dedup();
     let mut ports = r.server_ports.clone();
@@ -434,6 +479,47 @@ mod tests {
         assert!(render_rules(&r).contains("pass out quick inet from any to 203.0.113.7\n"));
     }
 
+    #[test]
+    fn key_rules_text() {
+        let r = KillSwitchRules {
+            tunnel_interfaces: vec!["utun4".into()],
+            // Left over from an imported profile: not reachable while a key is used.
+            server_ips: vec!["203.0.113.7".parse().unwrap()],
+            server_ports: vec![],
+            allow_lan: false,
+        };
+        let key = |peer: Option<&str>| KeyRules {
+            listen_port: 8822,
+            uid: 75,
+            peer: peer.map(|p| p.parse().unwrap()),
+        };
+        // Everything but the key's own lines is the common part of the rules.
+        let common = render_rules(&KillSwitchRules {
+            server_ips: vec![],
+            ..r.clone()
+        });
+        let end = "block return out quick all\n";
+        let head = common.strip_suffix(end).unwrap();
+        let incoming =
+            "pass in quick proto tcp from any to any port 8822 user 75 flags S/SA keep state\n";
+        assert_eq!(
+            render_key_rules(&r, key(None)),
+            format!("{head}{incoming}{end}")
+        );
+        assert_eq!(
+            render_key_rules(&r, key(Some("192.0.2.9"))),
+            format!(
+                "{head}{incoming}pass out quick inet proto tcp from any port 8822 to 192.0.2.9 user 75 flags any no state\n{end}"
+            )
+        );
+        assert_eq!(
+            render_key_rules(&r, key(Some("2001:db8::9"))),
+            format!(
+                "{head}{incoming}pass out quick inet6 proto tcp from any port 8822 to 2001:db8::9 user 75 flags any no state\n{end}"
+            )
+        );
+    }
+
     /// The real `pfctl` reads the generated rules (`-n`: parsed, never loaded). It needs root to open
     /// `/dev/pf`, hence `sudo -n`, on the macOS CI runners only.
     #[cfg(target_os = "macos")]
@@ -444,8 +530,19 @@ mod tests {
         }
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("rules.pf");
+        let key = |peer: &str| {
+            let peer = Some(peer.parse().unwrap());
+            let (listen_port, uid) = (8822, 75);
+            let key = KeyRules {
+                listen_port,
+                uid,
+                peer,
+            };
+            render_key_rules(&Default::default(), key)
+        };
+        let mut all = vec![key("192.0.2.9"), key("2001:db8::9")];
         for server_ports in [vec![], vec![(443, 443), (2000, 3000)]] {
-            let rules = render_rules(&KillSwitchRules {
+            all.push(render_rules(&KillSwitchRules {
                 tunnel_interfaces: vec!["utun4".into()],
                 server_ips: vec![
                     "203.0.113.7".parse().unwrap(),
@@ -453,7 +550,9 @@ mod tests {
                 ],
                 server_ports,
                 allow_lan: true,
-            });
+            }));
+        }
+        for rules in all {
             std::fs::write(&f, &rules).unwrap();
             let out = std::process::Command::new("/usr/bin/sudo")
                 .args(["-n", PFCTL, "-n", "-a", ANCHOR, "-f"])

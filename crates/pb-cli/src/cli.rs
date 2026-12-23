@@ -577,6 +577,44 @@ pub enum VpnCmd {
         #[arg(value_enum)]
         state: OnOff,
     },
+    /// Clés VPN : une clé USB qui fait d'un autre ordinateur la sortie Internet du Mac (sudo).
+    Key {
+        #[command(subcommand)]
+        action: Option<VpnKeyCmd>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum VpnKeyCmd {
+    /// Clés existantes et leur état (défaut, sudo).
+    List,
+    /// Créer une clé et l'écrire sur un support (sudo). Le code n'est affiché qu'une fois.
+    Create {
+        /// Nom de la clé (reste sur ce Mac).
+        #[arg(value_name = "NOM")]
+        label: String,
+        /// Dossier de destination, par exemple /Volumes/MACLE.
+        #[arg(long = "to", value_name = "DOSSIER")]
+        to: PathBuf,
+        /// Adresse où l'autre ordinateur joint ce Mac (répétable ; défaut : adresse du domicile).
+        #[arg(long = "address", value_name = "HÔTE[:PORT]")]
+        addresses: Vec<String>,
+        /// Durée de validité en jours (défaut 90, au plus 365).
+        #[arg(long, value_name = "N")]
+        days: Option<u32>,
+    },
+    /// Utiliser une clé comme sortie du VPN (sudo).
+    Use {
+        /// Identifiant de la clé (parabellum vpn key).
+        id: String,
+    },
+    /// Ne plus utiliser de clé comme sortie (sudo).
+    Off,
+    /// Révoquer une clé : elle est refusée et sa connexion coupée (sudo).
+    Revoke {
+        /// Identifiant de la clé.
+        id: String,
+    },
 }
 
 /// `export-alerts --format`.
