@@ -3816,6 +3816,12 @@ mod tests {
         let mnt = Path::new("/private/tmp/parabellum-scan-501-ab/mnt");
         let roots = vec![PathBuf::from("/Users/q/Downloads")];
         assert!(!attach_allowed(&mnt.join("../x.dmg"), &roots, mnt));
+        // Un dossier voisin dont le nom prolonge celui de la racine n'est pas dans la racine.
+        assert!(!attach_allowed(
+            Path::new("/Users/q/Downloads!/x.dmg"),
+            &roots,
+            mnt
+        ));
         assert!(!attach_allowed(&mnt.join("img-1/../../x.dmg"), &roots, mnt));
         assert!(!attach_allowed(
             Path::new("/Users/q/Downloads/../x.dmg"),
