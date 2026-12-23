@@ -1,0 +1,124 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:82:1
+   |
+82 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:79:1
+   |
+79 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:80:1
+   |
+80 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:49:1
+   |
+49 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling libc v0.2.191
+   Compiling smallvec v1.16.4
+   Compiling stable_deref_trait v1.2.1
+   Compiling yoke v0.8.4
+   Compiling zerovec v0.11.9
+   Compiling displaydoc v0.2.7
+   Compiling serde_core v1.0.230
+   Compiling tinystr v0.8.5
+   Compiling icu_locale_core v2.4.0
+   Compiling errno v0.3.14
+   Compiling parking_lot_core v0.9.12
+   Compiling parking_lot v0.12.5
+   Compiling signal-hook-registry v1.4.8
+   Compiling mio v1.2.4
+   Compiling socket2 v0.6.5
+   Compiling zerotrie v0.2.5
+   Compiling tokio v1.54.1
+   Compiling potential_utf v0.1.6
+   Compiling futures-io v0.3.34
+   Compiling icu_collections v2.4.0
+   Compiling futures-util v0.3.34
+   Compiling icu_provider v2.4.0
+   Compiling crc32fast v1.5.3
+   Compiling zeroize v1.9.1
+   Compiling rustls-pki-types v1.15.1
+   Compiling getrandom v0.2.17
+   Compiling simd-adler32 v0.3.10
+   Compiling miniz_oxide v0.9.1
+   Compiling ring v0.17.14
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling syn v2.0.119
+   Compiling serde v1.0.230
+   Compiling rustls v0.23.46
+   Compiling flate2 v1.1.10
+   Compiling idna_adapter v1.2.2
+   Compiling rustls-webpki v0.103.16
+   Compiling tracing-core v0.1.36
+   Compiling subtle v2.6.1
+   Compiling serde_json v1.0.157
+   Compiling bitflags v2.13.2
+   Compiling compression-codecs v0.4.46
+   Compiling hyper v1.12.0
+   Compiling tracing-attributes v0.1.31
+   Compiling tracing v0.1.44
+   Compiling idna v1.1.0
+   Compiling tower v0.5.3
+   Compiling url v2.5.9
+   Compiling hyper-util v0.1.21
+   Compiling tokio-rustls v0.26.6
+   Compiling async-compression v0.4.51
+   Compiling tokio-util v0.7.20
+   Compiling webpki-roots v1.0.11
+   Compiling serde_spanned v1.1.2
+   Compiling toml_datetime v0.7.5+spec-1.1.0
+   Compiling aho-corasick v1.1.5
+   Compiling getrandom v0.4.3
+   Compiling serde_urlencoded v0.7.1
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling regex-automata v0.4.18
+   Compiling rustix v1.1.6
+   Compiling hyper-rustls v0.27.10
+   Compiling tower-http v0.6.11
+   Compiling futures-executor v0.3.34
+   Compiling log v0.4.34
+   Compiling reqwest v0.12.28
+   Compiling futures v0.3.34
+   Compiling pb-core v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-core)
+   Compiling regex v1.13.1
+   Compiling tempfile v3.27.0
+   Compiling pb-vpn v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-vpn)
+    Finished `release` profile [optimized] target(s) in 1m 00s
+     Running tests/vpn_key.rs (target/aarch64-apple-darwin/release/build/pb-vpn/78000555ce5acd1f/out/vpn_key-78000555ce5acd1f)
+
+running 1 test
+test usb_key_shares_the_connection_until_removed_or_revoked ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.48s
+
