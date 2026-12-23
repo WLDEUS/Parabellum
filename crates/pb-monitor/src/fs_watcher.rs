@@ -559,7 +559,9 @@ mod tests {
         std::fs::write(watched.join("x.crdownload"), b"x").unwrap();
         std::fs::write(watched.join("payload.bin"), b"hello").unwrap();
 
-        let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        // Apple's fseventsd delivers late on a busy machine (over 5 s seen once on a CI runner). A lost event
+        // still fails.
+        let ev = tokio::time::timeout(Duration::from_secs(30), rx.recv())
             .await
             .unwrap()
             .unwrap();
