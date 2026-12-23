@@ -172,10 +172,16 @@
   `Message-ID` dans `In-Reply-To`, ou le domaine du courtier s'il est sans ambiguïté ; un échec DKIM/DMARC chez le
   fournisseur l'écarte. Ollama (épinglé dans la base signée, signature Apple Team ID `3MU9H2V9Y9` vérifiée avec
   `codesign` + Gatekeeper) démarre seulement quand le Mac est inactif et qu'un message doit être étiqueté, en
-  `nobody`, sur un port loopback aléatoire, et s'arrête dès que tu reprends la main. Le modèle (`qwen3:4b` par
+  `nobody`, sur un port loopback aléatoire, et s'arrête dès que tu reprends la main. Le modèle (`qwen3:4b-instruct` par
   défaut) ne fait que **classer** dans un schéma JSON à énumération fermée ; un tableau de décision fixe met à jour
-  la demande. L'agent n'envoie jamais de mail et ne répond jamais à ta place : pièce d'identité, informations,
-  formulaire → statut « à toi de répondre » + alerte. Notes Obsidian (tableau de bord, une note par organisme,
+  la demande. Notre propre courrier cité dans la réponse est retiré avant la lecture. Un effacement, une absence de
+  données ou un refus ne compte que si le modèle cite une phrase réellement présente dans le message, puis le
+  confirme à une seconde question ; sinon la réponse est « à lire ». L'agent n'envoie jamais de mail et ne répond
+  jamais à ta place : pièce d'identité, informations, formulaire → statut « à toi de répondre » + alerte. Pour une
+  pièce d'identité, des informations ou un refus, `privacy_draft` prépare une réponse à texte fixe
+  (`pb-privacy/src/replies.rs`), que tu relis et envoies : le message reçu ne fait que choisir entre des phrases
+  écrites d'avance et donner le numéro de dossier (vérifié) ; destinataire = l'adresse connue de l'organisme, jamais
+  celle du message ; ton nom est la seule donnée d'identité reprise. Notes Obsidian (tableau de bord, une note par organisme,
   journal ; section « Mes notes » conservée) écrites par la CLI **en ton nom** ; la base root reste la source de
   vérité, modifier les notes ne peut pas influencer l'agent.
 - **Formulaires web des courtiers (`pb-privacy/src/forms.rs`)** : un formulaire n'est rempli que sur une origine
