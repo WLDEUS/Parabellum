@@ -9,6 +9,8 @@
 //!   pf enabled with a reference token (`pfctl -E` / `pfctl -X`), never touching `/etc/pf.conf`.
 //! - Leak test: public IPv4/IPv6 through the default route vs. the network's "home" IP, system DNS servers,
 //!   kill-switch state.
+//! - VPN keys ([`vpnkey`]): a USB key makes a consenting person's computer the Internet exit, through a
+//!   dedicated unprivileged `sshd`.
 //! - Network guard: network fingerprint `gw:<router MAC>` (no Location permission needed), router MAC change
 //!   while on the same network (ARP spoofing), another IP claiming the router's MAC, a known Wi-Fi name that is
 //!   now open (evil twin); drives the `untrusted_networks` VPN mode.
@@ -39,11 +41,13 @@ pub mod store;
 pub mod sys;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod vpnkey;
 
 use async_trait::async_trait;
 use pb_core::config::Config;
 use pb_core::model::{
-    ExternalVpnService, LeakTestResult, NetworkInfo, Severity, VpnProfileInfo, VpnStatus,
+    ExternalVpnService, LeakTestResult, NetworkInfo, Severity, VpnKeyBundle, VpnKeyStatus,
+    VpnProfileInfo, VpnStatus,
 };
 use pb_core::paths::Paths;
 use std::path::PathBuf;
@@ -136,6 +140,7 @@ pub struct VpnService {
     rt: tokio::sync::Mutex<Runtime>,
     wake: tokio::sync::Notify,
     killswitch: killswitch::KillSwitch,
+    keys: vpnkey::KeyService,
     /// speed: last network list computed, served while a tick holds `rt` (probes, tunnel start and leak
     /// tests keep it for seconds).
     networks_snapshot: std::sync::Mutex<Option<Vec<NetworkInfo>>>,
@@ -157,6 +162,7 @@ impl VpnService {
         let dir = paths.vpn_dir();
         Arc::new(Self {
             killswitch: killswitch::KillSwitch::new(sys.clone(), &dir),
+            keys: vpnkey::KeyService::new(sys.clone(), &dir, &paths.vpn_key_dir()),
             rt: tokio::sync::Mutex::new(Runtime::new(sys.clone(), &dir)),
             paths,
             hooks,
@@ -172,7 +178,8 @@ impl VpnService {
     /// Crash recovery: a kill switch or sing-box left by a previous run is removed / stopped (the main loop
     /// re-applies what the configuration wants).
     pub async fn recover_on_startup(&self) {
-        self.recover().await
+        self.recover().await;
+        self.keys.recover().await
     }
 
     /// Main loop until shutdown: follows the configuration, network changes (polling every
@@ -183,7 +190,12 @@ impl VpnService {
         config: watch::Receiver<Arc<Config>>,
         shutdown: watch::Receiver<bool>,
     ) {
-        self.run_loop(config, shutdown).await
+        // Side by side: VPN steps can take tens of seconds, a key must expire on time.
+        tokio::select! {
+            _ = self.clone().run_loop(config, shutdown) => {}
+            _ = self.keys.run() => {}
+        }
+        self.keys.shutdown().await
     }
 
     pub async fn status(&self) -> VpnStatus {
@@ -273,7 +285,44 @@ impl VpnService {
 
     /// Daemon stop: stop sing-box, remove the kill switch (fail open), restore anything changed.
     pub async fn shutdown(&self) {
-        self.do_shutdown().await
+        tokio::join!(self.do_shutdown(), self.keys.shutdown());
+    }
+
+    /// VPN keys known to this Mac and state of their listener.
+    pub async fn key_status(&self) -> VpnKeyStatus {
+        self.keys.status().await
+    }
+
+    /// Create a VPN key valid for `days` (default 90). `addresses`: where the remote computer reaches this Mac
+    /// (`host`, `host:port`, `[v6]:port`); empty = public IPv4 of the current network, when known.
+    pub async fn key_create(
+        &self,
+        label: &str,
+        addresses: &[String],
+        days: Option<u32>,
+    ) -> Result<VpnKeyBundle, VpnError> {
+        if !addresses.is_empty() {
+            return self.keys.create(label, addresses, days).await;
+        }
+        let home: Vec<String> = self.home_address().await.into_iter().collect();
+        self.keys.create(label, &home, days).await
+    }
+
+    /// Forget a VPN key and cut its session; an error says so when the session could not be cut.
+    pub async fn key_revoke(&self, id: &str) -> Result<(), VpnError> {
+        self.keys.revoke(id).await
+    }
+
+    /// Public IPv4 (without VPN) of the current network, from `networks.json`.
+    async fn home_address(&self) -> Option<String> {
+        let current = self.networks().await.into_iter().find(|n| n.current)?;
+        let ip = store::NetworksFile::load(&self.dir)
+            .get(&current.id)?
+            .home_ipv4
+            .clone()?;
+        ip.parse::<std::net::Ipv4Addr>()
+            .ok()
+            .map(|ip| ip.to_string())
     }
 
     fn cfg(&self) -> Arc<Config> {

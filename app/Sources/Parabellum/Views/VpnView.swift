@@ -24,6 +24,7 @@ struct VpnView: View {
                 } else {
                     ContentUnavailableView("État du VPN indisponible", systemImage: "lock.shield")
                 }
+                VpnKeySection()
                 NetworksCard()
             }
             .padding(20)

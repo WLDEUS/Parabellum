@@ -118,6 +118,16 @@ public enum Request: Sendable, Equatable {
     /// Trusting needs admin. → `NetworkInfo`
     case setNetworkTrust(networkId: String, trusted: Bool)
 
+    // VPN keys (the key is `key_id` on the wire: `id` is the envelope's request number)
+    /// → `VpnKeyStatus`
+    case vpnKeyStatus
+    /// Admin. → `VpnKeyBundle`
+    case vpnKeyCreate(label: String, addresses: [String], expiresDays: Int? = nil)
+    /// Admin. → `null`
+    case vpnKeyRevoke(id: String)
+    /// Exit through this key; nil = back to the imported VPN profile. Admin. → `VpnStatus`
+    case vpnKeyUse(id: String? = nil)
+
     // Behaviour guard & snapshots
     /// → `GuardStatus`
     case guardStatus
@@ -268,6 +278,10 @@ public enum Request: Sendable, Equatable {
         case .vpnListServices: return "vpn_list_services"
         case .listNetworks: return "list_networks"
         case .setNetworkTrust: return "set_network_trust"
+        case .vpnKeyStatus: return "vpn_key_status"
+        case .vpnKeyCreate: return "vpn_key_create"
+        case .vpnKeyRevoke: return "vpn_key_revoke"
+        case .vpnKeyUse: return "vpn_key_use"
         case .guardStatus: return "guard_status"
         case .listSnapshots: return "list_snapshots"
         case .createSnapshot: return "create_snapshot"
@@ -353,6 +367,8 @@ public enum Request: Sendable, Equatable {
             return enabled
         case .intelAllowDomain, .intelMarkNormal, .intelResetBaseline:
             return true
+        case .vpnKeyCreate, .vpnKeyRevoke, .vpnKeyUse:
+            return true
         // Travel mode
         case .travelDisable:
             return true
@@ -411,6 +427,16 @@ public enum Request: Sendable, Equatable {
             break
         case let .vpnImportProfile(profile):
             o["profile"] = .string(profile)
+        case .vpnKeyStatus:
+            break
+        case let .vpnKeyCreate(label, addresses, expiresDays):
+            o["label"] = .string(label)
+            o["addresses"] = .array(addresses.map { JSONValue.string($0) })
+            if let expiresDays { o["expires_days"] = .int(Int64(expiresDays)) }
+        case let .vpnKeyRevoke(id):
+            o["key_id"] = .string(id)
+        case let .vpnKeyUse(id):
+            if let id { o["key_id"] = .string(id) }
         case let .setNetworkTrust(networkId, trusted):
             o["network_id"] = .string(networkId)
             o["trusted"] = .bool(trusted)
