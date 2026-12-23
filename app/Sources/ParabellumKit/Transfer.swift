@@ -85,16 +85,52 @@ public enum TransferScan: Equatable, Sendable {
 
 public struct TransferReceived: Equatable, Sendable {
     public var folder: String
-    /// Relative to `folder`. Names chosen by the sender.
+    /// Relative to `folder`. Names chosen by the sender. The CLI may cut a long list: see `count`.
     public var files: [String]
+    /// Real number of files.
+    public var count: Int
     public var bytes: Int
     public var scan: TransferScan
 
-    public init(folder: String, files: [String], bytes: Int, scan: TransferScan = .unavailable) {
+    /// Without `count` (older CLI), or with one that cannot be true, the names are counted.
+    public init(folder: String, files: [String], count: Int? = nil, bytes: Int, scan: TransferScan = .unavailable) {
         self.folder = folder
         self.files = files
+        self.count = max(count ?? 0, files.count)
         self.bytes = bytes
         self.scan = scan
+    }
+}
+
+/// What the daemon's scan job says about the received files.
+public enum TransferScanVerdict: Equatable, Sendable {
+    case running
+    case threats
+    /// Every received file was scanned, without threat nor error.
+    case clean
+    /// Stopped, failed, errors, or fewer files scanned than received.
+    case incomplete
+    /// The job is about something else than the received folder: it proves nothing.
+    case unrelated
+
+    /// `job` is nil until the daemon tells about it.
+    public static func of(_ job: ScanJobSummary?, for received: TransferReceived) -> TransferScanVerdict {
+        guard let job else { return .running }
+        guard job.paths.count == 1, normalized(job.paths[0]) == normalized(received.folder) else { return .unrelated }
+        if job.state.isActive { return .running }
+        if job.threats > 0 { return .threats }
+        guard job.state == .finished, job.errors == 0, job.filesScanned >= received.count else { return .incomplete }
+        return .clean
+    }
+
+    /// `/var`, `/tmp` and `/etc` are links into `/private`: both spellings name the same folder.
+    static func normalized(_ path: String) -> String {
+        var path = path
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        for root in ["/var", "/tmp", "/etc"] where path == "/private" + root || path.hasPrefix("/private" + root + "/") {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 }
 
@@ -191,7 +227,8 @@ public enum TransferEvent: Equatable, Sendable {
                 scan = .started(jobId: jobId)
             }
             return .received(TransferReceived(
-                folder: folder, files: json.texts("files"), bytes: json.count("bytes"), scan: scan
+                folder: folder, files: json.texts("files"), count: json.count("count"),
+                bytes: json.count("bytes"), scan: scan
             ))
         case "error":
             let code = json.text("code") ?? ""
@@ -462,6 +499,28 @@ public struct TransferState: Equatable, Sendable {
     }
 }
 
+// MARK: - Link opened from outside
+
+/// What to do with a `parabellum://receive` link opened by another app or a web page: it must never erase
+/// what the user typed or the result of a reception by itself.
+public enum TransferLinkOpening: Equatable, Sendable {
+    /// Nothing to lose: fill the form in.
+    case fill
+    /// Already the link of the form: show the form as it is.
+    case keep
+    /// Ask before replacing.
+    case confirm
+    /// A reception is running.
+    case busy
+
+    public static func decide(link: String, typedLink: String, hasFile: Bool, receiving: TransferState) -> TransferLinkOpening {
+        if receiving.isRunning { return .busy }
+        if case .received = receiving.phase { return .confirm }
+        if typedLink == link { return .keep }
+        return typedLink.isEmpty && !hasFile ? .fill : .confirm
+    }
+}
+
 // MARK: - Process
 
 /// A running `parabellum --json transfer …`. Its stdin stays open for the whole operation: closing it (or
@@ -507,10 +566,28 @@ public final class TransferProcess: @unchecked Sendable {
         events = stream.stream
         continuation = stream.continuation
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["--json"] + command.arguments
+        process.arguments = Self.arguments(command, socketPath: DaemonProtocol.socketPath)
+        process.environment = Self.environment(from: ProcessInfo.processInfo.environment)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
+    }
+
+    /// The CLI honours `$PARABELLUM_SOCKET`, which any process can set for the app (see
+    /// `DaemonProtocol.socketPath`): the socket is always given. `--socket` is a global option, placed after
+    /// `transfer <subcommand>` and before the `--` that starts the file names.
+    static func arguments(_ command: TransferCommand, socketPath: String) -> [String] {
+        var arguments = command.arguments
+        arguments.insert(contentsOf: ["--socket", socketPath], at: 2)
+        return ["--json"] + arguments
+    }
+
+    /// Only what the CLI needs, for the same reason (`PARABELLUM_*`, proxies, `DYLD_*`…).
+    static func environment(from inherited: [String: String]) -> [String: String] {
+        let kept: Set<String> = ["HOME", "TMPDIR", "USER", "LOGNAME", "LANG"]
+        var environment = inherited.filter { kept.contains($0.key) || $0.key.hasPrefix("LC_") }
+        environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        return environment
     }
 
     /// `text` as one line of stdin, nil when it would span several.

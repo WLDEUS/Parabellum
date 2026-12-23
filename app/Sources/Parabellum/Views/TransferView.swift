@@ -191,8 +191,8 @@ private struct TransferOptionsCard: View {
                     .frame(maxWidth: 260)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Retirer les métadonnées (photos, documents Office)", isOn: $store.cleanMetadata)
-                    note(String(localized: "Position, auteur, appareil… Les PDF et les vidéos ne sont pas nettoyés. Vos originaux ne changent pas."))
+                    Toggle("Retirer les métadonnées reconnues (photos, documents Office)", isOn: $store.cleanMetadata)
+                    note(String(localized: "Position, auteur, appareil… dans les JPEG, PNG, WebP et documents Office. Il peut en rester : vérifiez un fichier sensible avant de l'envoyer. Les PDF et les vidéos ne sont pas nettoyés. Vos originaux ne changent pas."))
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     SecureField("Mot de passe (facultatif)", text: $store.password)
@@ -348,7 +348,7 @@ private struct TransferSealedSummary: View {
             Text("Fichiers chiffrés : \(sealed.files) (\(PBFormat.bytes(sealed.bytes)))")
                 .foregroundStyle(.secondary)
             if !sealed.cleaned.isEmpty {
-                Text("Métadonnées retirées : \(names(sealed.cleaned))")
+                Text("Métadonnées reconnues et retirées : \(names(sealed.cleaned))")
                     .foregroundStyle(.secondary)
             }
             if !sealed.notCleaned.isEmpty {
@@ -434,6 +434,10 @@ private struct TransferReceiveSection: View {
     @ObservedObject var store: TransferStore
 
     var body: some View {
+        // Hidden meanwhile: a running reception cannot be replaced.
+        if store.proposedLink != nil, !store.receiving.isRunning {
+            TransferProposedLinkCard(store: store)
+        }
         switch store.receiving.phase {
         case .idle:
             TransferConsentCard(store: store)
@@ -464,6 +468,31 @@ private struct TransferReceiveSection: View {
         TransferOutcomeCard(title: title, message: message, symbol: "exclamationmark.triangle.fill", tint: .orange) {
             Button("Nouvelle réception") { store.newReception() }
         }
+    }
+}
+
+/// A link opened from outside never replaces what the screen holds by itself.
+private struct TransferProposedLinkCard: View {
+    @ObservedObject var store: TransferStore
+
+    private var consequence: String {
+        if case .received = store.receiving.phase {
+            return String(localized: "L'utiliser ferme l'écran « Fichiers reçus » et le résultat de l'analyse. Les fichiers restent dans leur dossier.")
+        }
+        return String(localized: "L'utiliser remplace le lien ou le fichier déjà choisi.")
+    }
+
+    var body: some View {
+        Card(title: String(localized: "Un autre lien de transfert a été ouvert"), symbol: "arrow.up.forward.app", content: {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(consequence)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Utiliser ce lien") { store.acceptProposedLink() }
+                    Button("Ignorer") { store.ignoreProposedLink() }
+                }
+            }
+        }, tint: .orange)
     }
 }
 
@@ -594,7 +623,7 @@ private struct TransferReceivedCard: View {
     var body: some View {
         Card(title: String(localized: "Fichiers reçus"), symbol: "checkmark.circle.fill", content: {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Nombre de fichiers : \(received.files.count) (\(PBFormat.bytes(received.bytes)))")
+                Text("Nombre de fichiers : \(received.count) (\(PBFormat.bytes(received.bytes)))")
                 Text((received.folder as NSString).abbreviatingWithTildeInPath)
                     .font(.system(.callout, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -632,19 +661,21 @@ private struct TransferScanStatus: View {
                 }
             }
         case .started(let jobId):
-            let job = model.recentJobs.first { $0.jobId == jobId }
+            let verdict = TransferScanVerdict.of(model.recentJobs.first { $0.jobId == jobId }, for: received)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
-                    if let job, !job.state.isActive {
-                        finished(job)
-                    } else {
-                        ProgressView().controlSize(.small)
-                        Text("Analyse en cours")
+                    result(verdict)
+                    if verdict != .unrelated {
+                        Button("Voir l'analyse") { store.showScan(jobId: jobId) }
+                            .buttonStyle(.link)
                     }
-                    Button("Voir l'analyse") { store.showScan(jobId: jobId) }
-                        .buttonStyle(.link)
+                    if verdict == .unrelated || verdict == .incomplete {
+                        Button("Analyser") {
+                            Task { await store.scan(received) }
+                        }
+                    }
                 }
-                if job?.state.isActive ?? true {
+                if verdict == .running {
                     Text("Pas encore ouvert ? Attendez la fin de l'analyse.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -654,16 +685,23 @@ private struct TransferScanStatus: View {
     }
 
     @ViewBuilder
-    private func finished(_ job: ScanJobSummary) -> some View {
-        if job.threats > 0 {
+    private func result(_ verdict: TransferScanVerdict) -> some View {
+        switch verdict {
+        case .running:
+            ProgressView().controlSize(.small)
+            Text("Analyse en cours")
+        case .threats:
             Label("Analyse terminée : fichiers suspects trouvés. N'ouvrez rien avant d'avoir vu le détail.", systemImage: "xmark.octagon.fill")
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
-        } else if job.state == .finished && job.errors == 0 {
+        case .clean:
             Label("Analyse terminée : aucune menace trouvée", systemImage: "checkmark.seal.fill")
                 .foregroundStyle(.green)
-        } else {
+        case .incomplete:
             Label("Analyse incomplète", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+        case .unrelated:
+            Label("Ce dossier n'a pas été analysé", systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
         }
     }

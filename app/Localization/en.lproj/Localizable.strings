@@ -1861,8 +1861,8 @@
 "Parabellum écrit un fichier chiffré que vous mettez où vous voulez. L'hébergeur voit votre compte et votre adresse IP, pas le contenu." = "Parabellum writes an encrypted file that you put wherever you want. The host sees your account and your IP address, not the content.";
 "Lien valable" = "Link valid for";
 "%lld heures" = "%lld hours";
-"Retirer les métadonnées (photos, documents Office)" = "Remove metadata (photos, Office documents)";
-"Position, auteur, appareil… Les PDF et les vidéos ne sont pas nettoyés. Vos originaux ne changent pas." = "Location, author, device… PDFs and videos are not cleaned. Your originals do not change.";
+"Retirer les métadonnées reconnues (photos, documents Office)" = "Remove recognized metadata (photos, Office documents)";
+"Position, auteur, appareil… dans les JPEG, PNG, WebP et documents Office. Il peut en rester : vérifiez un fichier sensible avant de l'envoyer. Les PDF et les vidéos ne sont pas nettoyés. Vos originaux ne changent pas." = "Location, author, device… in JPEG, PNG, WebP and Office documents. Some may remain: check a sensitive file before sending it. PDFs and videos are not cleaned. Your originals do not change.";
 "Mot de passe (facultatif)" = "Password (optional)";
 "Donnez-le par un autre canal que le lien (de vive voix, au téléphone) : il protège les fichiers si le lien est intercepté." = "Give it through another channel than the link (in person, by phone): it protects the files if the link is intercepted.";
 "Créer le lien" = "Create the link";
@@ -1879,7 +1879,7 @@
 "Copier le lien sans adresse" = "Copy the link without address";
 "Ces liens contiennent la clé et ne sont pas enregistrés : copiez celui qu'il vous faut avant un nouvel envoi." = "These links contain the key and are not saved: copy the one you need before a new transfer.";
 "Fichiers chiffrés : %lld (%@)" = "Encrypted files: %lld (%@)";
-"Métadonnées retirées : %@" = "Metadata removed: %@";
+"Métadonnées reconnues et retirées : %@" = "Metadata recognized and removed: %@";
 "Métadonnées non retirées : %@" = "Metadata not removed: %@";
 "Non envoyés : %@" = "Not sent: %@";
 "Copier le lien" = "Copy the link";
@@ -1912,6 +1912,11 @@
 "Analyse terminée : fichiers suspects trouvés. N'ouvrez rien avant d'avoir vu le détail." = "Scan finished: suspicious files found. Do not open anything before checking the details.";
 "Analyse terminée : aucune menace trouvée" = "Scan finished: no threat found";
 "Analyse incomplète" = "Incomplete scan";
+"Ce dossier n'a pas été analysé" = "This folder was not scanned";
+"Un autre lien de transfert a été ouvert" = "Another transfer link was opened";
+"L'utiliser ferme l'écran « Fichiers reçus » et le résultat de l'analyse. Les fichiers restent dans leur dossier." = "Using it closes the “Files received” screen and the scan result. The files stay in their folder.";
+"L'utiliser remplace le lien ou le fichier déjà choisi." = "Using it replaces the link or file already chosen.";
+"Utiliser ce lien" = "Use this link";
 "Préparation…" = "Preparing…";
 "Chiffrement des fichiers…" = "Encrypting the files…";
 "Connexion à Tor… %@" = "Connecting to Tor… %@";

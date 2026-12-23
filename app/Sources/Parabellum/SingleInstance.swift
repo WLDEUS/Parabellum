@@ -66,11 +66,8 @@ enum SingleInstance {
     /// A duplicate keeps what it was launched for instead of acting on it.
     static func deferIfSecondary(_ url: URL) -> Bool {
         guard isSecondary else { return false }
-        // A transfer link holds the key of the files and any program can read a distributed notification:
-        // drop it, the user opens the link again (or pastes it).
-        if url.scheme?.lowercased() == ParabellumURL.scheme, url.host?.lowercased() == "receive" {
-            return true
-        }
+        // A transfer link is dropped: the user opens it again (or pastes it).
+        guard ParabellumURL.isForwardable(url) else { return true }
         if pending.count < maxForwarded {
             pending.append(url)
         }

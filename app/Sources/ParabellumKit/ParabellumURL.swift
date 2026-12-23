@@ -219,6 +219,17 @@ public enum ParabellumURL {
         }
     }
 
+    /// May `url` go through a distributed notification, which any program can read? Never a transfer link: it
+    /// holds the key of the files. `parabellum:receive#…` may have no fragment for Foundation, so the text
+    /// itself is checked. (In a file URL a `#` of the name is escaped.)
+    public static func isForwardable(_ url: URL) -> Bool {
+        if url.isFileURL { return true }
+        let text = url.absoluteString.lowercased()
+        let decoded = text.removingPercentEncoding ?? text
+        return url.host?.lowercased() != "receive" && !text.hasPrefix("parabellum:receive") && !text.contains("#")
+            && !text.contains("age-secret-key") && !decoded.lowercased().contains("age-secret-key")
+    }
+
     /// Longest transfer link, in bytes (same as the CLI).
     public static let maxTransferLinkLength = 4096
     /// Same text whatever is wrong, so that no part of the link (it holds a key) is ever repeated.

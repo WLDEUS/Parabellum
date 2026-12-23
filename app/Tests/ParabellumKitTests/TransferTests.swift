@@ -54,6 +54,42 @@ final class TransferTests: XCTestCase {
         }
     }
 
+    func testReceivedCount() {
+        for (count, expected) in [(#""count":5000,"#, 5000), ("", 2), (#""count":"?","#, 2), (#""count":1,"#, 2)] {
+            let json = #"{"event":"received","folder":"/d","files":["a","b"],"# + count + #""bytes":9}"#
+            guard case .received(let received)? = event(json) else { return XCTFail(json) }
+            XCTAssertEqual(received.count, expected, json)
+        }
+    }
+
+    private func job(
+        _ paths: [String], _ state: JobState = .finished, scanned: Int = 3, threats: Int = 0, errors: Int = 0
+    ) -> ScanJobSummary {
+        ScanJobSummary(
+            jobId: "j", origin: .manual, paths: paths, state: state, startedAt: 1, finishedAt: nil,
+            filesScanned: scanned, bytesScanned: 0, threats: threats, errors: errors, currentPath: nil
+        )
+    }
+
+    func testScanVerdict() {
+        // The list of names is cut: `count` is what must have been scanned.
+        let received = TransferReceived(folder: "/var/d", files: ["a"], count: 3, bytes: 1, scan: .started(jobId: "j"))
+        func verdict(_ job: ScanJobSummary?) -> TransferScanVerdict { .of(job, for: received) }
+        XCTAssertEqual(verdict(nil), .running)
+        XCTAssertEqual(verdict(job(["/var/d"], .queued, scanned: 0)), .running)
+        XCTAssertEqual(verdict(job(["/var/d"])), .clean)
+        XCTAssertEqual(verdict(job(["/private/var/d/"], scanned: 9)), .clean)
+        XCTAssertEqual(verdict(job(["/var/d"], scanned: 2)), .incomplete)
+        XCTAssertEqual(verdict(job(["/var/d"], errors: 1)), .incomplete)
+        XCTAssertEqual(verdict(job(["/var/d"], .cancelled)), .incomplete)
+        XCTAssertEqual(verdict(job(["/var/d"], .unknown)), .incomplete)
+        XCTAssertEqual(verdict(job(["/var/d"], .cancelled, threats: 1)), .threats)
+        for paths in [[], ["/var"], ["/var/d/a"], ["/var/d", "/x"], ["/private/d"], ["/VAR/d"]] {
+            XCTAssertEqual(verdict(job(paths)), .unrelated, "\(paths)")
+            XCTAssertEqual(verdict(job(paths, .running)), .unrelated, "\(paths)")
+        }
+    }
+
     func testDecodingIsTolerant() {
         XCTAssertNil(event(""))
         XCTAssertNil(event("not json"))
@@ -116,6 +152,25 @@ final class TransferTests: XCTestCase {
         )
         XCTAssertEqual(TransferCommand.receive(file: nil).arguments, ["transfer", "receive"])
         XCTAssertEqual(TransferCommand.receive(file: "/t.age").arguments, ["transfer", "receive", "--file", "/t.age"])
+    }
+
+    func testProcessArgumentsNameTheSocket() {
+        XCTAssertEqual(
+            TransferProcess.arguments(.send(paths: ["/a"], hours: 6, cleanMetadata: false), socketPath: "/s"),
+            ["--json", "transfer", "send", "--socket", "/s", "--hours", "6", "--", "/a"]
+        )
+        XCTAssertEqual(TransferProcess.arguments(.link, socketPath: "/s"), ["--json", "transfer", "link", "--socket", "/s"])
+    }
+
+    func testProcessEnvironmentIsReduced() {
+        let kept = ["HOME": "/Users/moi", "TMPDIR": "/t", "USER": "moi", "LOGNAME": "moi", "LANG": "fr_FR.UTF-8", "LC_ALL": "C"]
+        var inherited = kept
+        for name in ["PARABELLUM_SOCKET", "PARABELLUM_ROOT", "PATH", "DYLD_INSERT_LIBRARIES", "ALL_PROXY", "home"] {
+            inherited[name] = "/evil"
+        }
+        var expected = kept
+        expected["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        XCTAssertEqual(TransferProcess.environment(from: inherited), expected)
     }
 
     func testStdinLine() {
@@ -228,6 +283,44 @@ final class TransferTests: XCTestCase {
     }
 
     // MARK: Links
+
+    func testLinkOpenedFromOutsideNeverErasesAnything() {
+        func decide(_ typed: String, file: Bool = false, _ events: [TransferEvent]? = nil) -> TransferLinkOpening {
+            var state = TransferState()
+            if let events {
+                state = .started()
+                for event in events { state.apply(event) }
+            }
+            return .decide(link: onionLink, typedLink: typed, hasFile: file, receiving: state)
+        }
+        let received = TransferEvent.received(TransferReceived(folder: "/d", files: ["a"], bytes: 1))
+        XCTAssertEqual(decide(""), .fill)
+        XCTAssertEqual(decide("", [.cancelled]), .fill)
+        XCTAssertEqual(decide("other"), .confirm)
+        XCTAssertEqual(decide("", file: true), .confirm)
+        XCTAssertEqual(decide("", [received]), .confirm)
+        XCTAssertEqual(decide(onionLink, [received]), .confirm)
+        XCTAssertEqual(decide("other", [.cancelled]), .confirm)
+        XCTAssertEqual(decide(onionLink, file: true), .keep)
+        XCTAssertEqual(decide(onionLink, []), .busy)
+    }
+
+    func testTransferLinksAreNeverForwarded() throws {
+        let kept = [
+            onionLink, "PARABELLUM://Receive#v=1", "parabellum:receive#v=1&k=\(key)", "parabellum:receive#x",
+            "parabellum://recieve/\(key)", "parabellum://scan?path=/\(key.lowercased())",
+            "parabellum://x?k=age%2Dsecret%2Dkey-1", "parabellum://receive?k=x", "parabellum://resume#x",
+        ]
+        for text in kept {
+            // An address Foundation refuses never reaches the app.
+            guard let url = URL(string: text) else { continue }
+            XCTAssertFalse(ParabellumURL.isForwardable(url), text)
+        }
+        for text in ["parabellum://resume", "parabellum://scan?path=/tmp/a%23b"] {
+            XCTAssertTrue(ParabellumURL.isForwardable(try XCTUnwrap(URL(string: text))), text)
+        }
+        XCTAssertTrue(ParabellumURL.isForwardable(URL(fileURLWithPath: "/tmp/a#b.coffre")))
+    }
 
     private func parse(_ text: String) -> Result<ParabellumURLAction, ParabellumURLError> {
         guard let url = URL(string: text) else { return .failure(ParabellumURL.invalidTransferLink) }

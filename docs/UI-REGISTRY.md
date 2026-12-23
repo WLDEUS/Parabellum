@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 248, ipc 90, screen 19, sheet 12, tab 18, view 162
+Compteurs : action 251, ipc 90, screen 19, sheet 12, tab 18, view 163
 
 ## Écrans (ordre de la barre latérale)
 
@@ -160,23 +160,24 @@ Compteurs : action 248, ipc 90, screen 19, sheet 12, tab 18, view 162
 | `view:StringListEditor` | app/Sources/Parabellum/Views/CommonViews.swift:242 | `view:IdentityEditor` | — |
 | `view:SuspendedCard` | app/Sources/Parabellum/Views/GuardView.swift:100 | `view:GuardView` | Card |
 | `view:TopListChart` | app/Sources/Parabellum/Views/ReportCharts.swift:127 | `view:ReportView` | — |
-| `view:TransferActivity` | app/Sources/Parabellum/Views/TransferView.swift:675 | `view:TransferReceiveSection` | — |
-| `view:TransferConsentCard` | app/Sources/Parabellum/Views/TransferView.swift:471 | `view:TransferReceiveSection` | Card |
+| `view:TransferActivity` | app/Sources/Parabellum/Views/TransferView.swift:713 | `view:TransferReceiveSection` | — |
+| `view:TransferConsentCard` | app/Sources/Parabellum/Views/TransferView.swift:500 | `view:TransferReceiveSection` | Card |
 | `view:TransferCopyButton` | app/Sources/Parabellum/Views/TransferView.swift:399 | `view:TransferLinkBox` | — |
 | `view:TransferDropZone` | app/Sources/Parabellum/Views/TransferView.swift:115 | `view:TransferFilesCard` | — |
 | `view:TransferFilesCard` | app/Sources/Parabellum/Views/TransferView.swift:84 | `view:TransferSendSection` | Card, TransferDropZone |
 | `view:TransferLinkBox` | app/Sources/Parabellum/Views/TransferView.swift:375 | `view:TransferPackedCard` | TransferCopyButton |
 | `view:TransferOptionsCard` | app/Sources/Parabellum/Views/TransferView.swift:162 | `view:TransferSendSection` | Card |
-| `view:TransferOutcomeCard` | app/Sources/Parabellum/Views/TransferView.swift:736 | `view:TransferReceiveSection` | Card |
+| `view:TransferOutcomeCard` | app/Sources/Parabellum/Views/TransferView.swift:774 | `view:TransferReceiveSection` | Card |
 | `view:TransferPackedCard` | app/Sources/Parabellum/Views/TransferView.swift:275 | `view:TransferSendSection` | Card, TransferSealedSummary, TransferLinkBox, TransferCopyButton |
-| `view:TransferPasswordCard` | app/Sources/Parabellum/Views/TransferView.swift:552 | `view:TransferReceiveSection` | Card, TransferStopButton |
-| `view:TransferReceiveSection` | app/Sources/Parabellum/Views/TransferView.swift:433 | `view:TransferView` | TransferConsentCard, Card, TransferActivity, TransferStopButton, TransferPasswordCard, TransferReceivedCard, TransferOutcomeCard |
-| `view:TransferReceivedCard` | app/Sources/Parabellum/Views/TransferView.swift:590 | `view:TransferReceiveSection` | Card, TransferScanStatus |
-| `view:TransferScanStatus` | app/Sources/Parabellum/Views/TransferView.swift:618 | `view:TransferReceivedCard` | — |
+| `view:TransferPasswordCard` | app/Sources/Parabellum/Views/TransferView.swift:581 | `view:TransferReceiveSection` | Card, TransferStopButton |
+| `view:TransferProposedLinkCard` | app/Sources/Parabellum/Views/TransferView.swift:475 | `view:TransferReceiveSection` | Card |
+| `view:TransferReceiveSection` | app/Sources/Parabellum/Views/TransferView.swift:433 | `view:TransferView` | TransferProposedLinkCard, TransferConsentCard, Card, TransferActivity, TransferStopButton, TransferPasswordCard, TransferReceivedCard, TransferOutcomeCard |
+| `view:TransferReceivedCard` | app/Sources/Parabellum/Views/TransferView.swift:619 | `view:TransferReceiveSection` | Card, TransferScanStatus |
+| `view:TransferScanStatus` | app/Sources/Parabellum/Views/TransferView.swift:647 | `view:TransferReceivedCard` | — |
 | `view:TransferSealedSummary` | app/Sources/Parabellum/Views/TransferView.swift:343 | `view:TransferPackedCard` | — |
 | `view:TransferSendProgressCard` | app/Sources/Parabellum/Views/TransferView.swift:245 | `view:TransferSendSection` | Card, TransferActivity, TransferSealedSummary, TransferLinkBox, TransferStopButton |
 | `view:TransferSendSection` | app/Sources/Parabellum/Views/TransferView.swift:39 | `view:TransferView` | TransferFilesCard, TransferOptionsCard, TransferSendProgressCard, TransferPackedCard, TransferOutcomeCard |
-| `view:TransferStopButton` | app/Sources/Parabellum/Views/TransferView.swift:717 | `view:TransferPasswordCard` | — |
+| `view:TransferStopButton` | app/Sources/Parabellum/Views/TransferView.swift:755 | `view:TransferPasswordCard` | — |
 | `view:TransferView` | app/Sources/Parabellum/Views/TransferView.swift:8 | `screen:transfer` | TransferSendSection, TransferReceiveSection |
 | `view:TravelCard` | app/Sources/Parabellum/Views/TravelViews.swift:92 | `view:VpnView` | Card, Pill |
 | `view:TravelDashboardTile` | app/Sources/Parabellum/Views/TravelViews.swift:70 | `view:DashboardView` | StatTile |

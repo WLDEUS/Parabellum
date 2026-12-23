@@ -52,6 +52,8 @@ final class TransferStore: ObservableObject {
     }
     /// The link was opened from another app or a web page, not pasted here.
     @Published private(set) var linkCameFromOutside = false
+    /// Link opened from outside while the screen already held something: waits for the user's choice. Secret.
+    @Published private(set) var proposedLink: String?
     /// Encrypted file the user already has.
     @Published private(set) var incomingFile: URL?
     @Published private(set) var receiving = TransferState()
@@ -151,10 +153,33 @@ final class TransferStore: ObservableObject {
     /// `parabellum://receive#…`: any app or web page can open one, so it is only filled in.
     func open(link: String) {
         direction = .receive
-        guard !receiving.isRunning else {
+        switch TransferLinkOpening.decide(
+            link: link, typedLink: incomingLink, hasFile: incomingFile != nil, receiving: receiving
+        ) {
+        case .busy:
             model.banner = Banner(message: String(localized: "Une réception est déjà en cours : terminez-la avant d'ouvrir un autre lien."), isError: true)
-            return
+        case .confirm:
+            proposedLink = link
+        case .keep:
+            proposedLink = nil
+            receiving = TransferState()
+        case .fill:
+            fill(link)
         }
+    }
+
+    /// The user agreed to replace what the screen holds.
+    func acceptProposedLink() {
+        guard let link = proposedLink, !receiving.isRunning else { return }
+        fill(link)
+    }
+
+    func ignoreProposedLink() {
+        proposedLink = nil
+    }
+
+    private func fill(_ link: String) {
+        proposedLink = nil
         receiving = TransferState()
         incomingFile = nil
         incomingLink = link
