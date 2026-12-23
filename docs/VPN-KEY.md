@@ -30,7 +30,7 @@ Le port d'écoute (8822 par défaut) n'est ouvert que s'il existe au moins une c
 2. `sudo parabellum vpn key create Bureau --to /Volumes/MACLE`, ou l'écran VPN de l'app. Noter le code : il
    n'est affiché qu'une fois. Le transmettre séparément de la clé.
 3. Sur l'autre ordinateur, ouvrir le dossier `Cle-VPN` et lancer le fichier de démarrage de son système.
-4. `sudo parabellum vpn key use <id>` puis `parabellum vpn connect`.
+4. `sudo parabellum vpn key` montre si la clé est branchée ; `sudo parabellum vpn key use <id>` puis `parabellum vpn connect`.
 
 Pour arrêter, côté distant : Ctrl-C ou fermer la fenêtre. Sur macOS et Linux, retirer la clé suffit aussi.
 
@@ -59,7 +59,15 @@ verrait les sites visités par le Mac (pas le contenu HTTPS). Il n'obtient aucun
 - **La sortie voit la destination du trafic**, comme tout serveur VPN, et l'adresse du Mac est connue d'elle. Ce
   n'est pas un outil d'anonymat à lui seul : les sites voient l'adresse de l'ordinateur distant, dont le
   propriétaire est facile à retrouver. C'est lui qui répond de ce qui sort de chez lui.
-- Le Mac peut joindre le réseau local de l'ordinateur distant. Le lanceur l'annonce avant de démarrer.
+- Le Mac peut joindre le réseau local de l'ordinateur distant et les services de cet ordinateur lui-même, même
+  ceux qui n'écoutent que chez lui. Le lanceur l'annonce avant de démarrer. À travers le VPN, Parabellum refuse
+  ces adresses privées ; le mandataire utilisé directement ne les refuse pas.
+- Le mandataire local n'a pas de mot de passe : tout programme du Mac peut s'en servir tant que la clé est
+  branchée. À l'inverse, un programme malveillant déjà présent sur le Mac peut occuper son port quand la clé part
+  et recevoir ce qui était destiné à la clé (sites visités, pas le contenu HTTPS). Parabellum vérifie le compte
+  qui tient le port toutes les 5 secondes, coupe alors le tunnel et le signale.
+- Si la clé ne s'est pas connectée dans les 45 s qui suivent l'activation du coupe-circuit, celui-ci est retiré
+  avec une alerte et le trafic sort normalement, sans la clé, jusqu'à son retour.
 - TCP seulement : l'UDP est refusé, et les navigateurs repassent de HTTP/3 à HTTP/2. Les appels vidéo et les
   jeux peuvent ne pas fonctionner. Avec le blocage DNS, seuls les serveurs DNS en DoH fonctionnent.
 - Le Mac doit être joignable : une box sans redirection de port, un partage de connexion mobile ou le blocage

@@ -6,7 +6,8 @@ CLÉ VPN PARABELLUM
 Ce que fait cette clé
   Démarrée sur votre ordinateur, avec votre accord, elle partage votre connexion
   Internet avec le propriétaire de la clé : ses visites apparaissent comme venant
-  de chez vous, et il peut joindre les appareils de votre réseau local.
+  de chez vous. Il peut aussi joindre les appareils de votre réseau local et les
+  services de cet ordinateur, même ceux qui n'écoutent que sur localhost.
   N'acceptez que si vous connaissez cette personne et si l'ordinateur est à vous.
 
 Démarrer (il faut le code de la clé, donné par son propriétaire)
@@ -22,6 +23,9 @@ Arrêter
   sous Windows, retirer la clé ne suffit pas.
 
 Rien n'est installé : tout s'arrête avec la fenêtre.
+  Sous Windows, fermer la fenêtre laisse le fichier chiffré de la clé dans le
+  dossier temporaire jusqu'au prochain démarrage de la clé ; il est inutilisable
+  sans le code.
 
 Clé perdue ou volée
   Prévenez tout de suite son propriétaire : il peut la révoquer à distance.
@@ -34,7 +38,8 @@ PARABELLUM VPN KEY
 What this key does
   Started on your computer, with your consent, it shares your Internet connection
   with the owner of the key: their visits appear to come from you, and they can
-  reach the devices on your local network.
+  also reach the devices on your local network and the services of this computer,
+  even those listening only on localhost.
   Accept only if you know this person and the computer is yours.
 
 Start (you need the passphrase, given by the owner of the key)
@@ -50,6 +55,8 @@ Stop
   on Windows, removing the key is not enough.
 
 Nothing gets installed: everything stops with the window.
+  On Windows, closing the window leaves the encrypted key file in the temporary
+  folder until the key is next started; it is unusable without the passphrase.
 
 Lost or stolen key
   Tell its owner right away: they can revoke it remotely.

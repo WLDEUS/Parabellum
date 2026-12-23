@@ -40,6 +40,8 @@ impl StoredKey {
             && parse_public_key(&self.public_key).as_deref() == Some(self.public_key.as_str())
             && is_fingerprint(&self.fingerprint)
             && SOCKS_PORTS.contains(&self.socks_port)
+            // Until the year 9999: written with 4 digits in `authorized_keys`.
+            && (0..253_402_300_800).contains(&self.expires_at)
     }
 
     pub fn info(&self, in_use: bool) -> VpnKeyInfo {

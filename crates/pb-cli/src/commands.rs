@@ -36,10 +36,21 @@ pub enum CliError {
     Io(#[from] std::io::Error),
 }
 
+/// `sudo` followed by the installed CLI: what messages tell the user to type, never a bare name that
+/// a PATH lookup would resolve.
+macro_rules! sudo_cli {
+    () => {
+        "sudo \"/Library/Application Support/Parabellum/bin/parabellum\""
+    };
+}
+pub const SUDO_CLI: &str = sudo_cli!();
+
 /// Shown when a protection-weakening command is run without root.
-pub const SUDO_MESSAGE: &str = "Commande protégée : relancez-la avec sudo et le chemin complet \
-     (sudo \"/Library/Application Support/Parabellum/bin/parabellum\" …), jamais un « parabellum » \
-     trouvé dans le PATH";
+pub const SUDO_MESSAGE: &str = concat!(
+    "Commande protégée : relancez-la avec sudo et le chemin complet (",
+    sudo_cli!(),
+    " …), jamais un « parabellum » trouvé dans le PATH"
+);
 
 /// Where output goes.
 pub struct Output<'a> {

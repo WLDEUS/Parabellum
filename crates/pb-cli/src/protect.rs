@@ -1,8 +1,8 @@
 //! `vpn`, `guard` and `privacy` commands (execution + French output).
 
 use crate::cli::*;
-use crate::client::Client;
-use crate::commands::{CliError, Output, EXIT_OK, EXIT_THREATS};
+use crate::client::{Client, ClientError};
+use crate::commands::{CliError, Output, EXIT_OK, EXIT_THREATS, SUDO_CLI};
 use crate::format::{table, ts};
 use pb_core::config::{Config, VpnBackend, VpnMode};
 use pb_core::ipc::Request;
@@ -46,6 +46,19 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
             VpnCmd::Disconnect => Request::VpnDisconnect,
             VpnCmd::Import { .. } => Request::VpnImportProfile { profile: s() },
             VpnCmd::Remove => Request::VpnRemoveProfile,
+            VpnCmd::Key {
+                action: Some(VpnKeyCmd::Create { .. }),
+            } => Request::VpnKeyCreate {
+                label: s(),
+                addresses: Vec::new(),
+                expires_days: None,
+            },
+            VpnCmd::Key {
+                action: Some(VpnKeyCmd::Revoke { .. }),
+            } => Request::VpnKeyRevoke { key_id: s() },
+            VpnCmd::Key {
+                action: Some(VpnKeyCmd::Use { .. } | VpnKeyCmd::Off),
+            } => Request::VpnKeyUse { key_id: None },
             VpnCmd::Trust { .. } => Request::SetNetworkTrust {
                 network_id: s(),
                 trusted: true,
@@ -456,8 +469,320 @@ pub fn vpn(
                 )
             })?;
         }
+        VpnCmd::Key { action } => vpn_key(cli, io, c, action.as_ref())?,
     }
     Ok(EXIT_OK)
+}
+
+// ---------------------------------------------------------------------------------------------
+// VPN keys
+// ---------------------------------------------------------------------------------------------
+
+/// The daemon generates the key with several `ssh-keygen` runs, each allowed 60 s.
+const KEY_CREATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Only directory of the destination that a key is written to.
+const KEY_DIR: &str = "Cle-VPN";
+
+fn vpn_key(
+    cli: &Cli,
+    io: &mut Output<'_>,
+    c: &mut Client,
+    action: Option<&VpnKeyCmd>,
+) -> Result<(), CliError> {
+    match action.unwrap_or(&VpnKeyCmd::List) {
+        VpnKeyCmd::List => {
+            let s: VpnKeyStatus = c.call(Request::VpnKeyStatus)?;
+            emit(cli, io, &s, |s| vpn_keys(s, pb_core::now_ts()))?;
+        }
+        VpnKeyCmd::Create {
+            label,
+            to,
+            addresses,
+            days,
+        } => vpn_key_create(cli, io, c, label, to, addresses, *days)?,
+        VpnKeyCmd::Use { id } => {
+            let s: VpnStatus = c.call(Request::VpnKeyUse {
+                key_id: Some(id.clone()),
+            })?;
+            emit(cli, io, &s, vpn_status)?;
+        }
+        VpnKeyCmd::Off => {
+            let s: VpnStatus = c.call(Request::VpnKeyUse { key_id: None })?;
+            emit(cli, io, &s, vpn_status)?;
+        }
+        VpnKeyCmd::Revoke { id } => {
+            c.call_raw(Request::VpnKeyRevoke { key_id: id.clone() })?;
+            if !cli.json {
+                writeln!(io.out, "Clé {id} révoquée.")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn vpn_keys(s: &VpnKeyStatus, now: i64) -> String {
+    let mut o = String::new();
+    if s.keys.is_empty() {
+        o.push_str("Aucune clé VPN.\n");
+    } else {
+        let rows: Vec<Vec<String>> = s
+            .keys
+            .iter()
+            .map(|k| {
+                vec![
+                    k.id.clone(),
+                    k.label.clone(),
+                    match (k.connected, &k.peer_ip) {
+                        (true, Some(ip)) => ip.clone(),
+                        (true, None) => "oui".into(),
+                        (false, _) => "non".into(),
+                    },
+                    if k.expires_at <= now {
+                        "expirée".into()
+                    } else {
+                        ts(k.expires_at)
+                    },
+                    format!("127.0.0.1:{}", k.socks_port),
+                    if k.in_use { "oui" } else { "non" }.into(),
+                ]
+            })
+            .collect();
+        o.push_str(&table(
+            &["ID", "NOM", "CONNECTÉE", "EXPIRE", "MANDATAIRE", "SORTIE"],
+            &rows,
+        ));
+        if s.listening {
+            o.push_str(&format!("Écoute sur le port TCP {}.\n", s.listen_port));
+        } else {
+            o.push_str("Écoute arrêtée.\n");
+        }
+    }
+    if let Some(m) = &s.message {
+        // May quote the SSH server's log: no control characters on a terminal.
+        let m: String = m.chars().filter(|c| !c.is_control()).collect();
+        o.push_str(&format!("{m}\n"));
+    }
+    o
+}
+
+/// The destination must be a directory with no `Cle-VPN` entry (checked before a key is created).
+fn check_key_destination(to: &Path) -> Result<(), CliError> {
+    let refuse = |why: &str| Err(CliError::Usage(format!("{} : {why}", to.display())));
+    if !std::fs::metadata(to).is_ok_and(|m| m.is_dir()) {
+        return refuse("ce n'est pas un dossier existant");
+    }
+    match std::fs::symlink_metadata(to.join(KEY_DIR)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => refuse(&e.to_string()),
+        Ok(_) => refuse("Cle-VPN existe déjà ; retirez-le ou choisissez un autre support"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn vpn_key_create(
+    cli: &Cli,
+    io: &mut Output<'_>,
+    c: &mut Client,
+    label: &str,
+    to: &Path,
+    addresses: &[String],
+    days: Option<u32>,
+) -> Result<(), CliError> {
+    check_key_destination(to)?;
+    // Asked before creating: once the key exists, the only request left is its revocation.
+    let port = c.call::<VpnKeyStatus>(Request::VpnKeyStatus)?.listen_port;
+    let usual = std::time::Duration::from_secs(cli.timeout.max(1));
+    c.set_timeout(Some(usual.max(KEY_CREATE_TIMEOUT)))?;
+    let created = c.call(Request::VpnKeyCreate {
+        label: label.to_string(),
+        addresses: addresses.to_vec(),
+        expires_days: days,
+    });
+    let bundle: VpnKeyBundle = match created {
+        Ok(b) => b,
+        Err(e) => {
+            // Without an answer from the daemon, the key may exist all the same.
+            if !matches!(e, ClientError::Daemon(_)) {
+                writeln!(
+                    io.err,
+                    "attention : une clé a peut-être été créée, sans que rien soit écrit sur le support. \
+                     Listez les clés ({SUDO_CLI} vpn key) puis révoquez-la \
+                     ({SUDO_CLI} vpn key revoke <id>)."
+                )?;
+            }
+            return Err(e.into());
+        }
+    };
+    c.set_timeout(Some(usual))?;
+    // The files belong to the user who ran sudo. The daemon read this connection's credentials when it
+    // was opened, so a revocation is still accepted afterwards.
+    let written = drop_root_to_sudo_user().and_then(|()| write_key_files(to, &bundle.files));
+    if let Err(e) = written {
+        let id = &bundle.key.id;
+        let revoked = match c.call_raw(Request::VpnKeyRevoke { key_id: id.clone() }) {
+            Ok(_) => "la clé créée a été révoquée".to_string(),
+            Err(r) => format!(
+                "la clé créée n'a PAS pu être révoquée ({r}) : {SUDO_CLI} vpn key revoke {id}"
+            ),
+        };
+        return Err(CliError::Usage(format!(
+            "écriture sur {} impossible : {e} ; {revoked}",
+            to.display()
+        )));
+    }
+    if cli.json {
+        // Like the other commands, the daemon's data, minus the file contents already written.
+        let files: Vec<&str> = bundle.files.iter().map(|f| f.path.as_str()).collect();
+        let v = serde_json::json!({
+            "key": bundle.key,
+            "passphrase": bundle.passphrase,
+            "addresses": bundle.addresses,
+            "listen_port": port,
+            "files": files,
+        });
+        let s = serde_json::to_string_pretty(&v).map_err(|e| CliError::Usage(e.to_string()))?;
+        writeln!(io.out, "{s}")?;
+    } else {
+        writeln!(
+            io.out,
+            "Clé « {} » ({}) écrite dans {}, valable jusqu'au {}.\n\n\
+             Code de la clé : {}\n\
+             Notez-le maintenant : il n'est conservé nulle part et ne sera plus affiché.\n\
+             Transmettez-le séparément de la clé.\n\n\
+             Adresses inscrites sur la clé : {}\n\
+             Si l'autre ordinateur est hors de votre réseau, la box doit rediriger le port TCP {port} vers ce Mac.\n\
+             Éjectez le support avant de le retirer.",
+            bundle.key.label,
+            bundle.key.id,
+            to.join(KEY_DIR).display(),
+            ts(bundle.key.expires_at),
+            bundle.passphrase,
+            bundle.addresses.join(", "),
+        )?;
+    }
+    Ok(())
+}
+
+/// Write the files of a new key below `to`, which an unprivileged program may be changing meanwhile:
+/// every folder is created then opened without following links, everything is created relative to
+/// those descriptors and nothing existing is reused. On failure, what was created is removed.
+fn write_key_files(to: &Path, files: &[VpnKeyFile]) -> std::io::Result<()> {
+    // Every path is checked before anything is created.
+    let mut paths = Vec::with_capacity(files.len());
+    for f in files {
+        let parts: Vec<&str> = f.path.split('/').collect();
+        let bad = parts.len() < 2
+            || parts[0] != KEY_DIR
+            || parts
+                .iter()
+                .any(|p| matches!(*p, "" | "." | "..") || p.contains(['\\', '\0']));
+        if bad {
+            return Err(std::io::Error::other(format!(
+                "chemin refusé : {:?}",
+                f.path
+            )));
+        }
+        paths.push(parts);
+    }
+    let root = std::fs::File::open(to)?;
+    let mut dirs = Vec::new();
+    let mut created = Vec::new();
+    let result = paths
+        .iter()
+        .zip(files)
+        .try_for_each(|(parts, f)| write_key_file(&root, &mut dirs, &mut created, parts, f));
+    if result.is_err() {
+        // Best effort, newest first: files, then the folders that held them.
+        for (parent, name, flags) in created.iter().rev() {
+            let at = parent_fd(&root, &dirs, *parent);
+            // SAFETY: `at` is an open directory and `name` a NUL-terminated string.
+            unsafe { libc::unlinkat(at, name.as_ptr(), *flags) };
+        }
+    }
+    result
+}
+
+/// Folders created so far: path below the destination and open descriptor.
+type KeyDirs = Vec<(String, std::fs::File)>;
+/// Entries created so far: parent (index in [`KeyDirs`], `None` = destination), name, `unlinkat` flags.
+type Created = Vec<(Option<usize>, std::ffi::CString, libc::c_int)>;
+
+fn parent_fd(root: &std::fs::File, dirs: &KeyDirs, i: Option<usize>) -> libc::c_int {
+    use std::os::fd::AsRawFd;
+    i.and_then(|i| dirs.get(i))
+        .map_or(root.as_raw_fd(), |(_, d)| d.as_raw_fd())
+}
+
+/// `openat` without following a link in `name`.
+fn open_at(
+    at: libc::c_int,
+    name: &std::ffi::CStr,
+    flags: libc::c_int,
+    mode: libc::c_uint,
+) -> std::io::Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+    let flags = flags | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `name` is NUL-terminated and outlives the call.
+    let fd = unsafe { libc::openat(at, name.as_ptr(), flags, mode) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+fn write_key_file(
+    root: &std::fs::File,
+    dirs: &mut KeyDirs,
+    created: &mut Created,
+    parts: &[&str],
+    f: &VpnKeyFile,
+) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let cstr = |s: &str| std::ffi::CString::new(s).map_err(std::io::Error::other);
+    let mut parent = None;
+    for depth in 1..parts.len() {
+        let path = parts[..depth].join("/");
+        if let Some(i) = dirs.iter().position(|(p, _)| *p == path) {
+            parent = Some(i);
+            continue;
+        }
+        let name = cstr(parts[depth - 1])?;
+        let at = parent_fd(root, dirs, parent);
+        // SAFETY: `at` is an open directory and `name` a NUL-terminated string.
+        if unsafe { libc::mkdirat(at, name.as_ptr(), 0o755) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        created.push((parent, name.clone(), libc::AT_REMOVEDIR));
+        let dir = open_at(at, &name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+        dirs.push((path, dir));
+        parent = Some(dirs.len() - 1);
+    }
+    let name = cstr(parts[parts.len() - 1])?;
+    let mode: libc::mode_t = if f.executable { 0o755 } else { 0o600 };
+    let mut file = open_at(
+        parent_fd(root, dirs, parent),
+        &name,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        libc::c_uint::from(mode),
+    )?;
+    created.push((parent, name, 0));
+    // Against a strict umask; FAT and exFAT may refuse, which leaves the mode of the mount.
+    // SAFETY: an open descriptor.
+    unsafe { libc::fchmod(file.as_raw_fd(), mode) };
+    file.write_all(f.content.as_bytes())?;
+    match file.sync_all() {
+        Err(e)
+            if !matches!(
+                e.raw_os_error(),
+                Some(libc::ENOTSUP | libc::ENOTTY | libc::EINVAL)
+            ) =>
+        {
+            Err(e)
+        }
+        _ => Ok(()),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -876,7 +1201,7 @@ fn drop_root_to_sudo_user() -> std::io::Result<()> {
     // SAFETY: no preconditions.
     if !ok || unsafe { libc::geteuid() } != uid || unsafe { libc::setuid(0) } == 0 {
         return Err(std::io::Error::other(
-            "impossible de quitter les droits root avant d'écrire les e-mails",
+            "impossible de quitter les droits root avant d'écrire les fichiers",
         ));
     }
     Ok(())
@@ -1240,6 +1565,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vpn_key_files_are_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = |path: &str, executable| VpnKeyFile {
+            path: path.into(),
+            content: format!("contenu de {path}"),
+            executable,
+        };
+        let files = [
+            file("Cle-VPN/demarrer-linux.sh", true),
+            file("Cle-VPN/donnees/cle", false),
+            file("Cle-VPN/donnees/cle.pub", false),
+        ];
+        let d = tempfile::tempdir().unwrap();
+        check_key_destination(d.path()).unwrap();
+        write_key_files(d.path(), &files).unwrap();
+        for f in &files {
+            let p = d.path().join(&f.path);
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), f.content);
+            let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, if f.executable { 0o755 } else { 0o600 }, "{}", f.path);
+        }
+        // An existing key folder is neither reused nor removed.
+        assert!(check_key_destination(d.path()).is_err());
+        assert!(write_key_files(d.path(), &files).is_err());
+        assert!(d.path().join("Cle-VPN/donnees/cle").is_file());
+
+        // A link in its place is not followed.
+        let d = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), d.path().join("Cle-VPN")).unwrap();
+        assert!(check_key_destination(d.path()).is_err());
+        assert!(write_key_files(d.path(), &files).is_err());
+        assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+
+        // Bad paths: nothing is created.
+        let d = tempfile::tempdir().unwrap();
+        for bad in [
+            "/etc/x",
+            "autre/x",
+            "Cle-VPN",
+            "Cle-VPN/../x",
+            "Cle-VPN//x",
+            "Cle-VPN/./x",
+            "Cle-VPN/a\\b",
+        ] {
+            let l = [files[0].clone(), file(bad, false)];
+            assert!(write_key_files(d.path(), &l).is_err(), "{bad}");
+            assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "{bad}");
+        }
+        // A failure halfway removes what was written.
+        let twice = [files[0].clone(), files[1].clone(), files[1].clone()];
+        assert!(write_key_files(d.path(), &twice).is_err());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+        assert!(check_key_destination(&d.path().join("absent")).is_err());
+    }
+
+    #[test]
     fn draft_files_never_follow_links() {
         let d = tempfile::tempdir().unwrap();
         let victim = d.path().join("victim");
@@ -1299,6 +1681,10 @@ mod tests {
         assert!(!needs(&["vpn", "connect"]));
         assert!(!needs(&["vpn", "untrust", "gw:00:11:22:33:44:55"]));
         assert!(needs(&["vpn", "trust", "gw:00:11:22:33:44:55"]));
+        assert!(needs(&["vpn", "key", "create", "b", "--to", "/tmp"]));
+        assert!(needs(&["vpn", "key", "use", "0123abcd"]));
+        assert!(needs(&["vpn", "key", "off"]));
+        assert!(needs(&["vpn", "key", "revoke", "0123abcd"]));
         assert!(needs(&["guard", "restore", "s", "/Users/q/a"]));
         assert!(!needs(&["guard", "snapshot"]));
         assert!(needs(&["privacy", "profile", "show", "--reveal"]));

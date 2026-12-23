@@ -71,6 +71,14 @@ async fn settle_orphan(ctx: &Arc<Ctx>, s: ScanJobSummary) -> Result<ScanJobSumma
     Ok(s)
 }
 
+fn vpn_status_json(peer: &Peer, s: VpnStatus) -> Result<Value, IpcError> {
+    if peer.sees_sensitive() {
+        json(&s)
+    } else {
+        json(&hide_vpn_status(s))
+    }
+}
+
 fn json<T: Serialize>(v: &T) -> Result<Value, IpcError> {
     serde_json::to_value(v).map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))
 }
@@ -495,15 +503,17 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::Posture { refresh } => json(&crate::posture::get(ctx, refresh).await?),
 
         // ----- VPN & networks -----
-        Request::VpnStatus => json(&crate::vpn::service(ctx)?.status().await),
-        Request::VpnConnect => json(
-            &crate::vpn::service(ctx)?
+        Request::VpnStatus => vpn_status_json(peer, crate::vpn::service(ctx)?.status().await),
+        Request::VpnConnect => vpn_status_json(
+            peer,
+            crate::vpn::service(ctx)?
                 .connect()
                 .await
                 .map_err(crate::vpn::err)?,
         ),
-        Request::VpnDisconnect => json(
-            &crate::vpn::service(ctx)?
+        Request::VpnDisconnect => vpn_status_json(
+            peer,
+            crate::vpn::service(ctx)?
                 .disconnect()
                 .await
                 .map_err(crate::vpn::err)?,
@@ -533,6 +543,32 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 .map_err(crate::vpn::err)?,
         ),
         Request::VpnListServices => json(&crate::vpn::service(ctx)?.list_services().await),
+        Request::VpnKeyStatus => json(&crate::vpn::service(ctx)?.key_status().await),
+        // The answer holds the passphrase and the private key: serialised for the peer, never logged.
+        Request::VpnKeyCreate {
+            label,
+            addresses,
+            expires_days,
+        } => json(
+            &crate::vpn::service(ctx)?
+                .key_create(&label, &addresses, expires_days)
+                .await
+                .map_err(crate::vpn::err)?,
+        ),
+        Request::VpnKeyRevoke { key_id } => {
+            crate::vpn::service(ctx)?
+                .key_revoke(&key_id)
+                .await
+                .map_err(crate::vpn::err)?;
+            Ok(Value::Null)
+        }
+        Request::VpnKeyUse { key_id } => vpn_status_json(
+            peer,
+            crate::vpn::service(ctx)?
+                .key_use(key_id.as_deref())
+                .await
+                .map_err(crate::vpn::err)?,
+        ),
         Request::ListNetworks => json(&crate::vpn::service(ctx)?.networks().await),
         Request::SetNetworkTrust {
             network_id,

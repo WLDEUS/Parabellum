@@ -26,6 +26,8 @@ pub struct FakeSystem {
     pub signals: Mutex<Vec<(i32, i32)>>,
     /// uid of the listener of each local port ([`System::tcp_listener_uid`]).
     pub listeners: Mutex<HashMap<u16, u32>>,
+    /// Remote address of the session holding each local port ([`System::tcp_listener_peer`]).
+    pub peers: Mutex<HashMap<u16, IpAddr>>,
     /// Pretend the daemon is root and `sshd` runs as a dedicated account ([`FAKE_SSH_UID`]).
     pub dedicated: AtomicBool,
     next_pid: AtomicU32,
@@ -267,6 +269,10 @@ impl System for FakeSystem {
 
     async fn tcp_listener_uid(&self, port: u16) -> Option<u32> {
         self.listeners.lock().unwrap().get(&port).copied()
+    }
+
+    async fn tcp_listener_peer(&self, port: u16, _accept_port: u16) -> Option<IpAddr> {
+        self.peers.lock().unwrap().get(&port).copied()
     }
 
     fn process_runs(&self, pid: i32, exe: &Path) -> bool {

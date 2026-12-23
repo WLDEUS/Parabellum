@@ -44,13 +44,13 @@ pub fn ensure_dir(dir: &Path) -> Result<(), VpnError> {
     res.map_err(|e| file_error(dir, e))
 }
 
-/// Atomic write (new file, then rename: a link at `path` is replaced, never followed), given to `owner`
-/// when the daemon is root.
+/// Atomic write (new file, then rename: a link at `path` is replaced, never followed). `reader`: group that
+/// may read it, the owner staying the daemon.
 pub fn write_file(
     path: &Path,
     content: &str,
     mode: u32,
-    owner: Option<&SshAccount>,
+    reader: Option<u32>,
 ) -> Result<(), VpnError> {
     let tmp = path.with_extension("tmp");
     let res = (|| {
@@ -61,8 +61,8 @@ pub fn write_file(
             .mode(0o600)
             .open(&tmp)?;
         f.write_all(content.as_bytes())?;
-        if let Some(a) = owner.filter(|a| a.dedicated && euid() == 0) {
-            std::os::unix::fs::fchown(&f, Some(a.uid), Some(a.gid))?;
+        if let Some(gid) = reader {
+            std::os::unix::fs::fchown(&f, None, Some(gid))?;
         }
         f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.sync_all()?;
@@ -74,12 +74,46 @@ pub fn write_file(
     })
 }
 
-/// One line per accepted key: nothing but the forward of its own local port.
+/// A file only `sshd` reads (host key, accepted keys). As root it stays ours, so that a compromised `sshd`
+/// cannot change who gets in, and the account's group reads it.
+pub fn write_for_sshd(path: &Path, content: &str, account: &SshAccount) -> Result<(), VpnError> {
+    if account.dedicated && euid() == 0 {
+        write_file(path, content, 0o440, Some(account.gid))
+    } else {
+        write_file(path, content, 0o400, None)
+    }
+}
+
+/// `YYYYMMDDHHMMSSZ` (UTC), for `expiry-time`.
+fn utc_stamp(ts: i64) -> String {
+    let (days, secs) = (ts.div_euclid(86_400), ts.rem_euclid(86_400));
+    // Gregorian date from a day count (years starting in March, 400-year eras).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}{:02}{:02}{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+/// One line per accepted key: nothing but the forward of its own local port. `sshd` checks the expiry too, in
+/// case the daemon is late (sleep, crash).
 pub fn authorized_keys<'a>(keys: impl Iterator<Item = &'a StoredKey>) -> String {
     keys.map(|k| {
         format!(
-            "restrict,port-forwarding,permitlisten=\"127.0.0.1:{}\",command=\"/usr/bin/false\" {}\n",
-            k.socks_port, k.public_key
+            "restrict,port-forwarding,permitlisten=\"127.0.0.1:{}\",expiry-time=\"{}\",command=\"/usr/bin/false\" {}\n",
+            k.socks_port,
+            utc_stamp(k.expires_at),
+            k.public_key
         )
     })
     .collect()
@@ -339,9 +373,9 @@ impl LogFollower {
 
 const ACCEPTED: &str = "Accepted publickey for ";
 
-/// `(fingerprint, peer address)` of a successful login. The whole line must match: other messages quote
+/// Fingerprint of the key of a successful login. The whole line must match: other messages quote
 /// names chosen by the client.
-pub fn parse_accepted(line: &str, account: &str) -> Option<(String, IpAddr)> {
+pub fn parse_accepted(line: &str, account: &str) -> Option<String> {
     let rest = line
         .strip_prefix(ACCEPTED)?
         .strip_prefix(account)?
@@ -351,8 +385,8 @@ pub fn parse_accepted(line: &str, account: &str) -> Option<(String, IpAddr)> {
         return None;
     };
     port.parse::<u16>().ok()?;
-    super::create::is_fingerprint(fingerprint)
-        .then_some((fingerprint.to_string(), ip.parse().ok()?))
+    ip.parse::<IpAddr>().ok()?;
+    super::create::is_fingerprint(fingerprint).then(|| fingerprint.to_string())
 }
 
 /// Why `sshd` stopped, from the end of its log.
@@ -394,7 +428,7 @@ mod tests {
         assert_eq!(
             authorized_keys([&k].into_iter()),
             format!(
-                "restrict,port-forwarding,permitlisten=\"127.0.0.1:17081\",command=\"/usr/bin/false\" {FAKE_PUBLIC_KEY}\n"
+                "restrict,port-forwarding,permitlisten=\"127.0.0.1:17081\",expiry-time=\"19700101000009Z\",command=\"/usr/bin/false\" {FAKE_PUBLIC_KEY}\n"
             )
         );
         let c = config(Path::new("/a b/100%"), "_sshd", 8822, &[17080, 17081]).unwrap();
@@ -410,6 +444,20 @@ mod tests {
         }
         assert_eq!(config(Path::new("/a\"b"), "_sshd", 1, &[]), None);
         assert_eq!(config(Path::new("/a\nb"), "_sshd", 1, &[]), None);
+    }
+
+    #[test]
+    fn utc_stamps() {
+        for (ts, want) in [
+            (0, "19700101000000Z"),
+            (951_782_399, "20000228235959Z"),
+            (951_782_400, "20000229000000Z"),
+            (1_798_761_599, "20261231235959Z"),
+            (4_107_542_400, "21000301000000Z"),
+            (253_402_300_799, "99991231235959Z"),
+        ] {
+            assert_eq!(utc_stamp(ts), want);
+        }
     }
 
     #[test]
@@ -440,7 +488,7 @@ mod tests {
         );
         assert_eq!(
             parse_accepted(&format!("{ok}\r"), "_sshd"),
-            Some((FAKE_FINGERPRINT.into(), "192.0.2.9".parse().unwrap()))
+            Some(FAKE_FINGERPRINT.into())
         );
         assert_eq!(parse_accepted(&ok, "root"), None);
         assert_eq!(parse_accepted(&format!("x {ok}"), "_sshd"), None);

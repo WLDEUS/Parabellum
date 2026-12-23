@@ -172,7 +172,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 - [ ] **T50 · Clé VPN : magasin, contenu de la clé USB, écoute sur le Mac**
   - Goal: Parabellum crée, liste, révoque et fait expirer des clés VPN, produit les fichiers à copier sur la clé USB et tient un `sshd` dédié, sans privilèges, qui n'accepte que ces clés et rien d'autre qu'un mandataire SOCKS local.
   - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-vpn/src/lib.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/src/paths.rs`
-  - Done test: `cargo test -p pb-vpn --test vpn_key 2>&1 | grep -qE 'test result: ok. [1-9][0-9]* passed'`
+  - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key 2>&1 | grep -qE 'test result: ok. [1-9][0-9]* passed'`
   - Model: opus
   - Security review: oui
 

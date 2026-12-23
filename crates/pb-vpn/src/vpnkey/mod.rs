@@ -15,7 +15,7 @@ pub mod store;
 use crate::sys::{ProcessHandle, SshAccount, System, SSHD};
 use crate::{fsutil, VpnError};
 use pb_core::model::{VpnKeyBundle, VpnKeyStatus};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -74,8 +74,8 @@ struct State {
     next_attempt: Option<Instant>,
     message: Option<String>,
     log: sshd::LogFollower,
-    /// Last accepted address of each fingerprint, since the listener started.
-    peers: HashMap<String, IpAddr>,
+    /// A revocation is missing from `keys.json` (why): saved again at every step.
+    unsaved: Option<String>,
 }
 
 impl State {
@@ -100,6 +100,16 @@ fn save_error(e: std::io::Error) -> VpnError {
     VpnError::Failed(format!("enregistrement des clés VPN : {e}"))
 }
 
+/// Who holds the local port of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Proxy {
+    Down,
+    /// Our `sshd`, for a session of this key.
+    Up,
+    /// Another user's program.
+    Foreign,
+}
+
 fn unknown_key() -> VpnError {
     VpnError::NotFound("clé VPN inconnue".into())
 }
@@ -122,7 +132,7 @@ impl KeyService {
                 next_attempt: None,
                 message: None,
                 log: sshd::LogFollower::default(),
-                peers: HashMap::new(),
+                unsaved: None,
             }),
             changed: tokio::sync::Notify::new(),
         }
@@ -177,11 +187,12 @@ impl KeyService {
     pub async fn run(&self) {
         loop {
             self.tick().await;
-            let period = if self.lock().await.store.active(pb_core::now_ts()).count() > 0 {
-                ACTIVE_PERIOD
-            } else {
-                IDLE_PERIOD
+            let busy = {
+                let st = self.lock().await;
+                let active = st.store.active(pb_core::now_ts()).count() > 0;
+                active || st.unsaved.is_some()
             };
+            let period = if busy { ACTIVE_PERIOD } else { IDLE_PERIOD };
             tokio::select! {
                 _ = self.changed.notified() => {}
                 _ = tokio::time::sleep(period) => {}
@@ -199,6 +210,7 @@ impl KeyService {
         if st.closed {
             return;
         }
+        self.retry_save(&mut st);
         let active: Vec<String> = st.store.active(now).map(|k| k.id.clone()).collect();
         if st.applied.as_ref() != Some(&active) {
             // Never delay the withdrawal of an expired key; retries of a failure wait.
@@ -219,8 +231,25 @@ impl KeyService {
     pub async fn shutdown(&self) {
         let mut st = self.lock().await;
         st.closed = true;
+        self.retry_save(&mut st);
         if let Err(e) = self.close_access(&mut st).await {
             tracing::warn!(error = %e, "VPN key listener at shutdown");
+        }
+    }
+
+    fn save(&self, st: &mut State) -> std::io::Result<()> {
+        st.store.save(&self.vpn_dir)?;
+        st.unsaved = None;
+        Ok(())
+    }
+
+    fn retry_save(&self, st: &mut State) {
+        if st.unsaved.is_none() {
+            return;
+        }
+        match self.save(st) {
+            Ok(()) => tracing::info!("VPN key revocation saved"),
+            Err(e) => st.unsaved = Some(e.to_string()),
         }
     }
 
@@ -265,7 +294,7 @@ impl KeyService {
         // Keys first: from here on a withdrawn key cannot log in again.
         let path = self.key_dir.join(sshd::AUTHORIZED_KEYS);
         let content = sshd::authorized_keys(keys.iter());
-        sshd::write_file(&path, &content, 0o400, Some(&account))?;
+        sshd::write_for_sshd(&path, &content, &account)?;
         let ports: Vec<u16> = keys.iter().map(|k| k.socks_port).collect();
         let config = sshd::config(&self.key_dir, &account.name, port, &ports)
             .ok_or_else(|| VpnError::Failed("chemin d'installation non géré par sshd".into()))?;
@@ -288,7 +317,6 @@ impl KeyService {
     async fn try_start(&self, st: &mut State) -> Result<(), VpnError> {
         let account = self.account()?;
         let log = self.log_path();
-        st.peers.clear();
         st.log
             .restart(&log)
             .map_err(|e| VpnError::Failed(format!("journal de la clé VPN : {e}")))?;
@@ -368,7 +396,6 @@ impl KeyService {
         }
         st.listener = None;
         st.started = None;
-        st.peers.clear();
         let account = account?;
         let failed = |detail: &str| {
             VpnError::Failed(format!(
@@ -416,14 +443,13 @@ impl KeyService {
             }
         };
         for line in lines {
-            let Some((fingerprint, ip)) = sshd::parse_accepted(&line, &account.name) else {
+            let Some(fingerprint) = sshd::parse_accepted(&line, &account.name) else {
                 continue;
             };
             let known = st.store.keys.iter().find(|k| k.fingerprint == fingerprint);
             let Some(id) = known.map(|k| k.id.clone()) else {
                 continue;
             };
-            st.peers.insert(fingerprint, ip);
             self.seen(st, &id, now);
         }
     }
@@ -438,22 +464,35 @@ impl KeyService {
             return;
         }
         k.last_seen = Some(now);
-        if let Err(e) = st.store.save(&self.vpn_dir) {
+        if let Err(e) = self.save(st) {
             tracing::warn!(error = %e, "cannot save keys.json");
         }
     }
 
-    /// Is the proxy of this key up? The port must be held by the `sshd` account: a local program squatting it
-    /// does not count.
-    async fn is_connected(&self, st: &State, key: &StoredKey) -> bool {
-        let accepted = st.applied.as_ref().is_some_and(|a| a.contains(&key.id));
-        if st.listener.is_none() || !accepted {
-            return false;
-        }
+    /// State of the local port of this key. It must be held by the `sshd` account: a local program squatting
+    /// it does not count.
+    async fn proxy(&self, st: &State, key: &StoredKey, now: i64) -> Proxy {
         let Ok(account) = self.account() else {
-            return false;
+            return Proxy::Down;
         };
-        self.sys.tcp_listener_uid(key.socks_port).await == Some(account.uid)
+        if key.expired(now) {
+            return Proxy::Down;
+        }
+        let accepted = st.applied.as_ref().is_some_and(|a| a.contains(&key.id));
+        match self.sys.tcp_listener_uid(key.socks_port).await {
+            None => Proxy::Down,
+            Some(uid) if uid != account.uid => Proxy::Foreign,
+            Some(_) if st.listener.is_some() && accepted => Proxy::Up,
+            Some(_) => Proxy::Down,
+        }
+    }
+
+    /// Address of the session that holds the port, not of the latest login: a second computer logging in with
+    /// the same key gets no port and must not pass for the exit.
+    async fn peer(&self, st: &State, key: &StoredKey) -> Option<IpAddr> {
+        self.sys
+            .tcp_listener_peer(key.socks_port, st.store.listen_port)
+            .await
     }
 
     // -----------------------------------------------------------------------------------------
@@ -467,9 +506,24 @@ impl KeyService {
         if listening {
             self.follow_log(&mut st, now);
         }
+        let mut messages: Vec<String> = st.message.iter().cloned().collect();
+        if let Some(e) = &st.unsaved {
+            messages.push(format!(
+                "une clé VPN révoquée serait de nouveau acceptée après un redémarrage : \
+                 enregistrement impossible, nouvel essai en cours ({e})"
+            ));
+        }
         let mut keys = Vec::new();
         for k in st.store.keys.clone() {
-            let connected = !k.expired(now) && self.is_connected(&st, &k).await;
+            let proxy = self.proxy(&st, &k, now).await;
+            if proxy == Proxy::Foreign {
+                messages.push(format!(
+                    "le port local {} est occupé par un autre programme : la clé « {} » ne peut pas se \
+                     connecter",
+                    k.socks_port, k.label
+                ));
+            }
+            let connected = proxy == Proxy::Up;
             if connected {
                 self.seen(&mut st, &k.id, now);
             }
@@ -477,14 +531,14 @@ impl KeyService {
             let mut info = stored.info(st.store.in_use.as_ref() == Some(&k.id));
             info.connected = connected;
             if connected {
-                info.peer_ip = st.peers.get(&k.fingerprint).map(IpAddr::to_string);
+                info.peer_ip = self.peer(&st, &k).await.map(|ip| ip.to_string());
             }
             keys.push(info);
         }
         VpnKeyStatus {
             listening,
             listen_port: st.store.listen_port,
-            message: st.message.clone(),
+            message: (!messages.is_empty()).then(|| messages.join(" ; ")),
             keys,
         }
     }
@@ -498,13 +552,14 @@ impl KeyService {
         if running {
             self.follow_log(&mut st, now);
         }
-        let connected = running && !key.expired(now) && self.is_connected(&st, &key).await;
+        let connected = running && self.proxy(&st, &key, now).await == Proxy::Up;
+        let peer_ip = if connected {
+            self.peer(&st, &key).await
+        } else {
+            None
+        };
         Some(SelectedKey {
-            peer_ip: st
-                .peers
-                .get(&key.fingerprint)
-                .copied()
-                .filter(|_| connected),
+            peer_ip,
             id: key.id,
             label: key.label,
             socks_port: key.socks_port,
@@ -522,7 +577,7 @@ impl KeyService {
             }
         }
         let before = std::mem::replace(&mut st.store.in_use, id.map(str::to_string));
-        if let Err(e) = st.store.save(&self.vpn_dir) {
+        if let Err(e) = self.save(&mut st) {
             st.store.in_use = before;
             return Err(save_error(e));
         }
@@ -581,7 +636,7 @@ impl KeyService {
             last_seen: None,
         };
         st.store.keys.push(key.clone());
-        if let Err(e) = st.store.save(&self.vpn_dir) {
+        if let Err(e) = self.save(&mut st) {
             st.store.remove(&key.id);
             return Err(save_error(e));
         }
@@ -604,7 +659,11 @@ impl KeyService {
         sshd::ensure_dir(&self.key_dir)?;
         let path = self.key_dir.join(sshd::HOST_KEY);
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-            if let Some(public) = create::host_public_key(self.sys.as_ref(), &path).await {
+            let private = create::read_small(&path.to_string_lossy())?;
+            let public = create::host_public_key(self.sys.as_ref(), &self.vpn_dir, &private).await;
+            if let Some(public) = public {
+                // Same content: puts the expected owner and mode back.
+                sshd::write_for_sshd(&path, &private, account)?;
                 return Ok(public);
             }
             if !may_replace {
@@ -615,7 +674,7 @@ impl KeyService {
             }
         }
         let (private, public) = create::generate_host_key(self.sys.as_ref(), &self.vpn_dir).await?;
-        sshd::write_file(&path, &private, 0o400, Some(account))?;
+        sshd::write_for_sshd(&path, &private, account)?;
         let line = format!("{public}\n");
         sshd::write_file(&self.key_dir.join(sshd::HOST_KEY_PUB), &line, 0o444, None)?;
         Ok(public)
@@ -628,10 +687,11 @@ impl KeyService {
             return Err(unknown_key());
         }
         // Cut it now even if the list cannot be saved.
-        let saved = st.store.save(&self.vpn_dir).map_err(|e| {
+        let saved = self.save(&mut st).map_err(|e| {
+            st.unsaved = Some(e.to_string());
             VpnError::Failed(format!(
-                "clé coupée, mais elle sera de nouveau acceptée au prochain démarrage \
-                 (enregistrement impossible : {e})"
+                "la révocation n'a pas pu être enregistrée ({e}) : nouvel essai en cours ; d'ici là, un \
+                 redémarrage de Parabellum accepterait de nouveau la clé"
             ))
         });
         st.reset_backoff();
@@ -639,7 +699,10 @@ impl KeyService {
         drop(st);
         self.changed.notify_one();
         tracing::info!(%id, "VPN key revoked");
-        applied.and(saved)
+        match (applied, saved) {
+            (Err(cut), Err(save)) => Err(VpnError::Failed(format!("{cut} ; {save}"))),
+            (cut, save) => cut.and(save),
+        }
     }
 }
 

@@ -220,7 +220,7 @@ pub fn remove_stale_scratch(vpn_dir: &Path) {
     }
 }
 
-fn read_small(path: &str) -> Result<String, VpnError> {
+pub fn read_small(path: &str) -> Result<String, VpnError> {
     let mut s = String::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(MAX_KEY_FILE).read_to_string(&mut s))
@@ -351,10 +351,13 @@ pub async fn generate_host_key(
     Ok((read_small(&key)?, public))
 }
 
-/// Public half of an existing host key.
-pub async fn host_public_key(sys: &dyn System, private: &Path) -> Option<String> {
-    let path = private.to_string_lossy();
-    let out = keygen(sys, &["-y", "-P", "", "-f", &path], &[])
+/// Public half of an existing host key. Works on a private copy: `ssh-keygen` refuses to read a key of ours
+/// that a group can read.
+pub async fn host_public_key(sys: &dyn System, vpn_dir: &Path, private: &str) -> Option<String> {
+    let tmp = Scratch::new(vpn_dir).ok()?;
+    let copy = tmp.file("hote");
+    crate::fsutil::write_private(Path::new(&copy), private.as_bytes()).ok()?;
+    let out = keygen(sys, &["-y", "-P", "", "-f", &copy], &[])
         .await
         .ok()?;
     parse_public_key(&out.stdout).filter(|_| out.success())

@@ -263,6 +263,28 @@ pub enum Request {
     VpnLeakTest,
     /// VPNs configured in macOS, for the external backend. -> `Vec<ExternalVpnService>`
     VpnListServices,
+    /// VPN keys (USB keys sharing another computer's connection). Reveals labels and peer addresses.
+    /// -> [`VpnKeyStatus`]
+    VpnKeyStatus,
+    /// Create a VPN key: the files to write on the USB key and its passphrase, returned once and stored
+    /// nowhere (never log the answer). Admin. -> [`VpnKeyBundle`]
+    VpnKeyCreate {
+        label: String,
+        /// Where the other computer reaches this Mac (`host[:port]`); empty: the home address.
+        #[serde(default)]
+        addresses: Vec<String>,
+        /// Validity in days (default 90, at most 365).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_days: Option<u32>,
+    },
+    /// Revoke a key and cut its session. Admin. -> `null`
+    VpnKeyRevoke { key_id: String },
+    /// Choose a key as the VPN exit (`null`: none). Admin (it decides where all traffic goes).
+    /// -> [`VpnStatus`]
+    VpnKeyUse {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key_id: Option<String>,
+    },
     /// Networks seen, current first. -> `Vec<NetworkInfo>`
     ListNetworks,
     /// Trust (admin) or stop trusting a network (`gw:<router MAC>`). -> [`NetworkInfo`]
@@ -463,6 +485,9 @@ impl Request {
             Request::VpnDisconnect
             | Request::VpnImportProfile { .. }
             | Request::VpnRemoveProfile
+            | Request::VpnKeyCreate { .. }
+            | Request::VpnKeyRevoke { .. }
+            | Request::VpnKeyUse { .. }
             | Request::RestoreFromSnapshot { .. }
             | Request::PurgeSnapshots { .. }
             | Request::PrivacySetProfile { .. }
@@ -533,6 +558,7 @@ impl Request {
                 | Request::BreachList
                 | Request::AliasList
                 | Request::InstallComponent { .. }
+                | Request::VpnKeyStatus
         )
     }
 
@@ -655,6 +681,25 @@ pub fn hide_alert(a: Alert) -> Alert {
         network_id: None,
         open_section: None,
     }
+}
+
+/// VPN status as shown to an untrusted peer. A VPN key exit carries the key's name (chosen by the
+/// user) and the address of the computer that shares its connection; messages name the key, even once
+/// it is no longer the exit.
+pub fn hide_vpn_status(s: VpnStatus) -> VpnStatus {
+    let mut s = s;
+    let key = s.profile.as_ref().is_some_and(|p| p.protocol == "vpn_key");
+    if let Some(p) = s.profile.as_mut().filter(|_| key) {
+        p.name = HIDDEN.into();
+        p.server = HIDDEN.into();
+    }
+    if s.message
+        .as_ref()
+        .is_some_and(|m| key || m.contains("clé VPN"))
+    {
+        s.message = Some(HIDDEN.into());
+    }
+    s
 }
 
 /// Quarantine entry as listed to an untrusted peer: no original path, hash or detection details.
@@ -959,6 +1004,88 @@ mod tests {
         assert_eq!(r.request, Request::Posture { refresh: false });
         assert!(!r.request.is_mutating());
         assert!(!r.request.requires_admin());
+    }
+
+    #[test]
+    fn vpn_key_requests() {
+        let parse = |s: &str| serde_json::from_str::<RequestEnvelope>(s).unwrap().request;
+        let status = parse(r#"{"id":1,"cmd":"vpn_key_status"}"#);
+        assert_eq!(status, Request::VpnKeyStatus);
+        assert!(!status.requires_admin() && status.cli_needs_admin() && status.is_mutating());
+        let create = parse(r#"{"id":2,"cmd":"vpn_key_create","label":"Bureau"}"#);
+        assert_eq!(
+            create,
+            Request::VpnKeyCreate {
+                label: "Bureau".into(),
+                addresses: vec![],
+                expires_days: None
+            }
+        );
+        assert_eq!(
+            parse(
+                r#"{"id":3,"cmd":"vpn_key_create","label":"b","addresses":["h:1"],"expires_days":7}"#
+            ),
+            Request::VpnKeyCreate {
+                label: "b".into(),
+                addresses: vec!["h:1".into()],
+                expires_days: Some(7)
+            }
+        );
+        // `key_id`, not `id`: `id` is the request number of the envelope.
+        let revoke = parse(r#"{"id":4,"cmd":"vpn_key_revoke","key_id":"0123abcd"}"#);
+        assert_eq!(
+            revoke,
+            Request::VpnKeyRevoke {
+                key_id: "0123abcd".into()
+            }
+        );
+        let off = parse(r#"{"id":5,"cmd":"vpn_key_use"}"#);
+        assert_eq!(off, Request::VpnKeyUse { key_id: None });
+        assert_eq!(
+            parse(r#"{"id":6,"cmd":"vpn_key_use","key_id":"0123abcd"}"#),
+            Request::VpnKeyUse {
+                key_id: Some("0123abcd".into())
+            }
+        );
+        for r in [create, revoke, off] {
+            assert!(r.requires_admin() && r.is_mutating(), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn vpn_key_names_are_hidden_from_untrusted_peers() {
+        let status = |protocol: &str, message: &str| VpnStatus {
+            profile: Some(VpnProfileInfo {
+                name: "Chez Alice".into(),
+                protocol: protocol.into(),
+                server: "203.0.113.7".into(),
+                port: 17080,
+                transport: None,
+                imported_at: 0,
+                warnings: vec![],
+            }),
+            message: Some(message.into()),
+            ..Default::default()
+        };
+        for message in [
+            "en attente de la clé VPN « Chez Alice »",
+            "la clé VPN « Chez Alice » a expiré : choisissez une autre sortie",
+        ] {
+            let h = hide_vpn_status(status("vpn_key", message));
+            let json = serde_json::to_string(&h).unwrap();
+            assert!(
+                !json.contains("Alice") && !json.contains("203.0.113.7"),
+                "{json}"
+            );
+        }
+        // Once revoked, the key is no longer the profile but the message still names it.
+        let h = hide_vpn_status(status(
+            "vless",
+            "la clé VPN « Chez Alice » a été révoquée ou n'est plus la sortie choisie",
+        ));
+        assert_eq!(h.message.as_deref(), Some(HIDDEN));
+        let other = status("vless", "connexion impossible");
+        assert_eq!(hide_vpn_status(other.clone()), other);
     }
 
     #[test]

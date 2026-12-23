@@ -3,6 +3,9 @@ rem Cle VPN Parabellum : partage la connexion Internet de cet ordinateur avec le
 rem Parabellum VPN key: shares this computer's Internet connection with the owner of the key.
 setlocal EnableExtensions DisableDelayedExpansion
 title Cle VPN Parabellum / Parabellum VPN key
+rem Dossiers laisses par une fenetre fermee ; celui d'une fenetre encore ouverte ne peut pas etre renomme.
+rem Leftovers of a closed window; the folder of a window still open cannot be renamed, so it is kept.
+for /d %%D in ("%LOCALAPPDATA%\Temp\cle-vpn-*") do ren "%%D" "%%~nxD-old" 2>nul && rmdir /s /q "%%D-old"
 set "DATA=%~dp0donnees"
 set "SSH=%SystemRoot%\System32\OpenSSH\ssh.exe"
 if not exist "%SSH%" (
@@ -16,12 +19,14 @@ echo   CLE VPN PARABELLUM / PARABELLUM VPN KEY
 echo.
 echo   Si vous continuez, le proprietaire de cette cle naviguera sur Internet a travers
 echo   cet ordinateur : ses visites apparaitront comme venant de votre connexion. Il
-echo   pourra aussi joindre les appareils de votre reseau local.
+echo   pourra aussi joindre les appareils de votre reseau local, et les services de cet
+echo   ordinateur, meme ceux qui n'ecoutent que sur localhost.
 echo   N'acceptez que si vous le connaissez et si cet ordinateur est a vous.
 echo.
 echo   If you continue, the owner of this key will browse the Internet through this
 echo   computer: their visits will appear to come from your connection. They will also
-echo   be able to reach devices on your local network.
+echo   be able to reach devices on your local network, and the services of this
+echo   computer, even those listening only on localhost.
 echo   Accept only if you know them and this computer is yours.
 echo.
 echo   Pour arreter : fermer cette fenetre. / To stop: close this window.

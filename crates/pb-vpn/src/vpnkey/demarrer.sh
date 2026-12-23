@@ -25,12 +25,14 @@ main() {
 
   Si vous continuez, le proprietaire de cette cle naviguera sur Internet a travers
   cet ordinateur : ses visites apparaitront comme venant de votre connexion. Il
-  pourra aussi joindre les appareils de votre reseau local.
+  pourra aussi joindre les appareils de votre reseau local, et les services de cet
+  ordinateur, meme ceux qui n'ecoutent que sur localhost.
   N'acceptez que si vous le connaissez et si cet ordinateur est a vous.
 
   If you continue, the owner of this key will browse the Internet through this
   computer: their visits will appear to come from your connection. They will also
-  be able to reach devices on your local network.
+  be able to reach devices on your local network, and the services of this
+  computer, even those listening only on localhost.
   Accept only if you know them and this computer is yours.
 
   Pour arreter : Ctrl-C, fermer cette fenetre, ou retirer la cle.

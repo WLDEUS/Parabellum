@@ -127,6 +127,9 @@ pub trait System: Send + Sync + 'static {
     fn ssh_account(&self) -> Result<SshAccount, String>;
     /// uid of the process listening on exactly 127.0.0.1:`port` (`None`: nobody, or several users).
     async fn tcp_listener_uid(&self, port: u16) -> Option<u32>;
+    /// Remote address of the connection accepted on `accept_port` by the very process that listens on
+    /// 127.0.0.1:`port` (`None`: unknown or ambiguous).
+    async fn tcp_listener_peer(&self, port: u16, accept_port: u16) -> Option<IpAddr>;
     /// Does process `pid` run the executable `exe`? (stale pid files)
     fn process_runs(&self, pid: i32, exe: &Path) -> bool;
     /// Send a signal.
@@ -353,10 +356,33 @@ impl System for RealSystem {
             let sel = format!("-iTCP@127.0.0.1:{port}");
             let args = ["-nP", sel.as_str(), "-sTCP:LISTEN", "-Fu"];
             let out = self.run(LSOF, &args, CMD_TIMEOUT).await.ok()?;
-            single_uid(parse_lsof_uids(&out.stdout))
+            single(lsof_field(&out.stdout, 'u'))
         } else {
             let table = tokio::fs::read_to_string("/proc/net/tcp").await.ok()?;
-            single_uid(parse_proc_net_tcp(&table, port))
+            single(proc_listeners(&table, port).map(|s| s.uid))
+        }
+    }
+
+    async fn tcp_listener_peer(&self, port: u16, accept_port: u16) -> Option<IpAddr> {
+        if cfg!(target_os = "macos") {
+            let sel = format!("-iTCP@127.0.0.1:{port}");
+            let args = ["-nP", sel.as_str(), "-sTCP:LISTEN", "-Fp"];
+            let out = self.run(LSOF, &args, CMD_TIMEOUT).await.ok()?;
+            let pid = single(lsof_field::<u32>(&out.stdout, 'p'))?.to_string();
+            let sel = format!("-iTCP:{accept_port}");
+            let args = [
+                "-nP",
+                "-a",
+                "-p",
+                pid.as_str(),
+                sel.as_str(),
+                "-sTCP:ESTABLISHED",
+                "-Fn",
+            ];
+            let out = self.run(LSOF, &args, CMD_TIMEOUT).await.ok()?;
+            single(parse_lsof_peers(&out.stdout, accept_port))
+        } else {
+            proc_listener_peer(port, accept_port)
         }
     }
 
@@ -448,32 +474,105 @@ fn account_of(query: AccountQuery<'_>) -> Option<(String, u32, u32)> {
     Some((name.to_str().ok()?.to_string(), pwd.pw_uid, pwd.pw_gid))
 }
 
-/// The only uid of the list; `None` when empty or when several users are involved.
-fn single_uid(uids: Vec<u32>) -> Option<u32> {
-    let first = *uids.first()?;
-    uids.iter().all(|u| *u == first).then_some(first)
+/// The value every item agrees on; `None` when there is none or when they differ.
+fn single<T: PartialEq>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let first = items.next()?;
+    items.all(|i| i == first).then_some(first)
 }
 
-/// `u<uid>` lines of `lsof -Fu`.
-fn parse_lsof_uids(out: &str) -> Vec<u32> {
+/// Numeric fields of `lsof -F` (one per line, prefixed with their letter).
+fn lsof_field<T: std::str::FromStr>(out: &str, field: char) -> impl Iterator<Item = T> + '_ {
     out.lines()
-        .filter_map(|l| l.strip_prefix('u')?.trim().parse().ok())
-        .collect()
+        .filter_map(move |l| l.strip_prefix(field)?.trim().parse().ok())
 }
 
-/// uids of the sockets listening on 127.0.0.1:`port` in `/proc/net/tcp`.
-fn parse_proc_net_tcp(table: &str, port: u16) -> Vec<u32> {
-    let local = format!("{:08X}:{port:04X}", u32::from_ne_bytes([127, 0, 0, 1]));
-    table
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            (*f.get(1)? == local && *f.get(3)? == "0A")
-                .then(|| f.get(7)?.parse().ok())
-                .flatten()
+/// Remote addresses of the `n<local>-><remote>` lines whose local port is `local_port`.
+fn parse_lsof_peers(out: &str, local_port: u16) -> impl Iterator<Item = IpAddr> + '_ {
+    out.lines().filter_map(move |l| {
+        let (local, remote) = l.strip_prefix('n')?.split_once("->")?;
+        let port: u16 = local.rsplit_once(':')?.1.parse().ok()?;
+        let remote: std::net::SocketAddr = remote.trim().parse().ok()?;
+        (port == local_port).then(|| remote.ip().to_canonical())
+    })
+}
+
+/// One row of `/proc/net/tcp` or `/proc/net/tcp6`.
+struct ProcSocket {
+    local: (IpAddr, u16),
+    remote: IpAddr,
+    listening: bool,
+    established: bool,
+    uid: u32,
+    inode: u64,
+}
+
+fn parse_proc_net_tcp(table: &str) -> impl Iterator<Item = ProcSocket> + '_ {
+    // Addresses are printed as 32-bit words in host byte order.
+    fn address(text: &str) -> Option<(IpAddr, u16)> {
+        let (ip, port) = text.split_once(':')?;
+        let mut bytes = Vec::new();
+        for i in (0..ip.len()).step_by(8) {
+            let word = u32::from_str_radix(ip.get(i..i + 8)?, 16).ok()?;
+            bytes.extend(word.to_ne_bytes());
+        }
+        let ip = match bytes.len() {
+            4 => IpAddr::from(<[u8; 4]>::try_from(bytes).ok()?),
+            16 => IpAddr::from(<[u8; 16]>::try_from(bytes).ok()?).to_canonical(),
+            _ => return None,
+        };
+        Some((ip, u16::from_str_radix(port, 16).ok()?))
+    }
+    table.lines().skip(1).filter_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        Some(ProcSocket {
+            local: address(f.get(1)?)?,
+            remote: address(f.get(2)?)?.0,
+            listening: *f.get(3)? == "0A",
+            established: *f.get(3)? == "01",
+            uid: f.get(7)?.parse().ok()?,
+            inode: f.get(9)?.parse().ok()?,
         })
-        .collect()
+    })
+}
+
+/// Sockets listening on exactly 127.0.0.1:`port`.
+fn proc_listeners(table: &str, port: u16) -> impl Iterator<Item = ProcSocket> + '_ {
+    let local = (IpAddr::from([127, 0, 0, 1]), port);
+    parse_proc_net_tcp(table).filter(move |s| s.listening && s.local == local)
+}
+
+/// Linux: find the process holding the listening socket, then its connection accepted on `accept_port`.
+fn proc_listener_peer(port: u16, accept_port: u16) -> Option<IpAddr> {
+    let v4 = std::fs::read_to_string("/proc/net/tcp").ok()?;
+    let v6 = std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
+    let listener = single(proc_listeners(&v4, port).map(|s| s.inode))?;
+    let sockets_of = |fds: PathBuf| -> Vec<u64> {
+        let Ok(entries) = std::fs::read_dir(fds) else {
+            return vec![];
+        };
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let link = std::fs::read_link(e.path()).ok()?;
+                let inode = link.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
+                inode.parse().ok()
+            })
+            .collect()
+    };
+    let holder = std::fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            name.to_string_lossy().bytes().all(|b| b.is_ascii_digit())
+        })
+        .map(|e| sockets_of(e.path().join("fd")))
+        .find(|s| s.contains(&listener))?;
+    let peers = parse_proc_net_tcp(&v4)
+        .chain(parse_proc_net_tcp(&v6))
+        .filter(|s| s.established && s.local.1 == accept_port && holder.contains(&s.inode))
+        .map(|s| s.remote);
+    single(peers)
 }
 
 /// Executable path of a pid (macOS `proc_pidpath`, Linux `/proc/<pid>/exe`).
@@ -560,24 +659,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn listener_uid_parsers() {
-        let addr = |p: u16| format!("{:08X}:{p:04X}", u32::from_ne_bytes([127, 0, 0, 1]));
+    fn listener_parsers() {
+        let addr = |ip: [u8; 4], p: u16| format!("{:08X}:{p:04X}", u32::from_ne_bytes(ip));
+        let lo = addr([127, 0, 0, 1], 17080);
         let table = format!(
             "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
-             0: {} 00000000:0000 0A 00000000:00000000 00:00000000 00000000   103        0 1 1\n\
-             1: {} 0100007F:9999 01 00000000:00000000 00:00000000 00000000   500        0 2 1\n\
-             2: 00000000:42B9 00000000:0000 0A 00000000:00000000 00:00000000 00000000   500        0 3 1\n",
-            addr(17080),
-            addr(17080)
+             0: {lo} 00000000:0000 0A 00000000:00000000 00:00000000 00000000   103        0 11 1\n\
+             1: {lo} {} 01 00000000:00000000 00:00000000 00000000   500        0 12 1\n\
+             2: 00000000:42B9 00000000:0000 0A 00000000:00000000 00:00000000 00000000   500        0 13 1\n",
+            addr([192, 0, 2, 9], 5555),
         );
-        assert_eq!(single_uid(parse_proc_net_tcp(&table, 17080)), Some(103));
-        assert_eq!(single_uid(parse_proc_net_tcp(&table, 17081)), None);
+        let uid = |port| single(proc_listeners(&table, port).map(|s| s.uid));
+        assert_eq!(uid(17080), Some(103));
+        assert_eq!(uid(17081), None);
+        let connection = parse_proc_net_tcp(&table).nth(1).unwrap();
+        assert!(connection.established);
+        assert_eq!(connection.remote, IpAddr::from([192, 0, 2, 9]));
+        assert_eq!(connection.inode, 12);
+
+        let uids = |out| single(lsof_field::<u32>(out, 'u'));
+        assert_eq!(uids("p12\nu75\nf5\np13\nu75\n"), Some(75));
+        assert_eq!(uids("p12\nu75\np13\nu501\n"), None);
+        assert_eq!(uids(""), None);
+
+        let peer = |out| single(parse_lsof_peers(out, 8822));
+        let one = "p12\nf4\nn192.168.1.2:8822->192.0.2.9:5555\n";
+        assert_eq!(peer(one), Some(IpAddr::from([192, 0, 2, 9])));
         assert_eq!(
-            single_uid(parse_lsof_uids("p12\nu75\nf5\np13\nu75\n")),
-            Some(75)
+            peer("p12\nf4\nn[2001:db8::2]:8822->[2001:db8::1]:55\n"),
+            "2001:db8::1".parse().ok()
         );
-        assert_eq!(single_uid(parse_lsof_uids("p12\nu75\np13\nu501\n")), None);
-        assert_eq!(single_uid(parse_lsof_uids("")), None);
+        // Outgoing connection to somebody else's port 8822.
+        assert_eq!(peer("p12\nf4\nn192.168.1.2:999->192.0.2.9:8822\n"), None);
+        assert_eq!(
+            peer(&format!("{one}f5\nn192.168.1.2:8822->192.0.2.10:5\n")),
+            None
+        );
     }
 
     #[test]

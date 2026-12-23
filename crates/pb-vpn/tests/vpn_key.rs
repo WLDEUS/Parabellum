@@ -339,6 +339,7 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
         after.split(' ').next().unwrap().to_string()
     };
 
+    assert_files(&paths.vpn_key_dir());
     #[cfg(target_os = "linux")]
     assert_unprivileged(&config);
 
@@ -352,7 +353,8 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     assert_shared(b.key.socks_port, target);
     let k = key_info(&vpn, &a.key.id).await;
     assert!(k.connected && k.last_seen.is_some());
-    assert_eq!(k.peer_ip.as_deref(), Some("127.0.0.1"));
+    let peer = k.peer_ip;
+    assert_eq!(peer.as_deref(), Some("127.0.0.1"));
 
     // 2. Removing the key ends the launcher and leaves nothing behind.
     let secret = usb_b.join("donnees/cle");
@@ -372,6 +374,16 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     };
     let ssh_b = ssh(&usb_b, &b.passphrase);
     let other = format!("127.0.0.1:{}", free_port());
+    // A second computer with the same key gets no port and does not pass for the exit.
+    #[cfg(target_os = "linux")]
+    {
+        let of_a = format!("127.0.0.1:{}", a.key.socks_port);
+        let extra = ["-b", "127.0.0.2", "-N", "-R", &of_a];
+        ssh(&usb_a, &a.passphrase).assert_refused(&extra, &[], "remote port forwarding failed");
+        let k = key_info(&vpn, &a.key.id).await;
+        assert!(k.connected);
+        assert_eq!(k.peer_ip, peer);
+    }
     let wide = format!("0.0.0.0:{}", b.key.socks_port);
     let of_a = format!("127.0.0.1:{}", a.key.socks_port);
     for r in [&other, &wide, &of_a] {
@@ -422,6 +434,20 @@ async fn usb_key_shares_the_connection_until_removed_or_revoked() {
     vpn.key_revoke(&b.key.id).await.unwrap();
     assert!(!vpn.key_status().await.listening);
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
+/// As root, a compromised `sshd` must not be able to change its own files.
+fn assert_files(dir: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid(2) has no precondition and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    for name in ["hote", "authorized_keys"] {
+        let md = std::fs::symlink_metadata(dir.join(name)).unwrap();
+        assert_eq!(md.uid(), me, "{name}");
+        let mode = if is_root() { 0o440 } else { 0o400 };
+        assert_eq!(md.mode() & 0o7777, mode, "{name}");
+        assert!(!is_root() || md.gid() != 0, "{name}");
+    }
 }
 
 /// As root, `sshd` must have dropped its uid, its gid and every supplementary group.

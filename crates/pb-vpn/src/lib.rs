@@ -310,7 +310,16 @@ impl VpnService {
 
     /// Forget a VPN key and cut its session; an error says so when the session could not be cut.
     pub async fn key_revoke(&self, id: &str) -> Result<(), VpnError> {
-        self.keys.revoke(id).await
+        let res = self.keys.revoke(id).await;
+        // Maybe the exit of the running tunnel.
+        self.wake.notify_one();
+        res
+    }
+
+    /// Use a VPN key as the exit of the VPN, instead of the imported profile (kept as it is); `None` = back to
+    /// the profile. A running tunnel is stopped, the main loop starts it again with the new exit.
+    pub async fn key_use(&self, id: Option<&str>) -> Result<VpnStatus, VpnError> {
+        self.do_key_use(id).await
     }
 
     /// Public IPv4 (without VPN) of the current network, from `networks.json`.

@@ -146,14 +146,26 @@ async fn connection_needs_the_sshd_account_on_the_port() {
     f.keys.tick().await;
     // A local program squats the port.
     f.sys.listeners.lock().unwrap().insert(17080, 501);
-    assert!(!f.keys.status().await.keys[0].connected);
+    let s = f.keys.status().await;
+    assert!(!s.keys[0].connected);
+    let m = s.message.unwrap();
+    assert!(m.contains("port local 17080 est occupé"), "{m}");
+    assert!(!f.keys.selected().await.unwrap().connected);
     f.log("Invalid user ");
     f.log(&accepted());
     f.sys.listeners.lock().unwrap().insert(17080, FAKE_SSH_UID);
-    let k = f.keys.status().await.keys.remove(0);
+    let mut s = f.keys.status().await;
+    assert_eq!(s.message, None);
+    let k = s.keys.remove(0);
     assert!(k.connected && k.in_use);
-    assert_eq!(k.peer_ip, None, "forged log line");
-    f.log(&accepted());
+    assert_eq!((k.peer_ip, k.last_seen.is_some()), (None, true));
+    f.sys
+        .peers
+        .lock()
+        .unwrap()
+        .insert(17080, "192.0.2.9".parse().unwrap());
+    // A second login with the same key, from elsewhere, does not hold the port.
+    f.log(&accepted().replace("192.0.2.9", "203.0.113.66"));
     let k = f.keys.status().await.keys.remove(0);
     assert_eq!(k.peer_ip.as_deref(), Some("192.0.2.9"));
     assert!(k.last_seen.is_some());
@@ -211,6 +223,48 @@ async fn revoke_clears_the_exit_and_reports_surviving_sessions() {
     assert!(l.iter().all(|p| p.terminated.load(Ordering::SeqCst)));
     assert!(!f.root.path().join("k/authorized_keys").exists());
     assert!(!f.keys.status().await.listening);
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsaved_revocation_is_retried() {
+    let now = now_ts();
+    let f = Fixture::with_store(
+        vec![
+            key("0000000a", 17080, now + 999),
+            key("0000000b", 17081, now + 999),
+        ],
+        None,
+    );
+    f.sys.dedicated.store(true, Ordering::SeqCst);
+    f.sys.respond(PS, &["-U"], 1, "", "");
+    f.keys.tick().await;
+    // Something in the way of the temporary file: saving fails, even for root.
+    let obstacle = f.root.path().join("vpn/keys.json.tmp");
+    std::fs::create_dir(&obstacle).unwrap();
+    let e = f.keys.revoke("0000000a").await.unwrap_err().to_string();
+    assert!(e.contains("n'a pas pu être enregistrée"), "{e}");
+    assert!(!e.contains("n'a pas pu être coupée"), "{e}");
+    assert_eq!(f.file("k/authorized_keys").lines().count(), 1, "cut anyway");
+
+    // The cut fails too: both are reported.
+    let ps = format!(" 77 1 {FAKE_SSH_UID} sshd: _sshd@notty\n");
+    f.sys.respond(PS, &["-U"], 0, &ps, "");
+    let e = f.keys.revoke("0000000b").await.unwrap_err().to_string();
+    assert!(e.contains("n'a pas pu être enregistrée"), "{e}");
+    assert!(e.contains("n'a pas pu être coupée"), "{e}");
+    f.sys.respond(PS, &["-U"], 1, "", "");
+
+    f.keys.tick().await;
+    let m = f.keys.status().await.message.unwrap();
+    assert!(m.contains("serait de nouveau acceptée"), "{m}");
+    assert!(f.file("vpn/keys.json").contains("0000000a"));
+    std::fs::remove_dir(&obstacle).unwrap();
+    f.keys.tick().await;
+    let stored = f.file("vpn/keys.json");
+    assert!(!stored.contains("0000000a") && !stored.contains("0000000b"));
+    tokio::time::sleep(BACKOFF_MAX).await;
+    f.keys.tick().await;
+    assert_eq!(f.keys.status().await.message, None);
 }
 
 #[tokio::test(start_paused = true)]
