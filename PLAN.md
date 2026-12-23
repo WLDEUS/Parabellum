@@ -197,6 +197,32 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
+## Bouton panique
+
+Un seul geste verrouille le coffre et les dossiers chiffrés, coupe le réseau et verrouille le Mac. Rien
+n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
+
+- [x] **T90 · Coupure réseau du bouton panique (service)**
+  - Goal: Le service coupe tout le réseau (sauf la boucle locale) par une ancre pf à lui, la garde si le service redémarre, la retire au redémarrage du Mac, sur demande d'un administrateur ou à la désinstallation, et la commande `parabellum panic status|restore` permet de la lever sans l'app.
+  - Files: `crates/pb-vpn/src/netcut.rs`, `crates/pb-vpn/src/lib.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/src/model.rs`, `crates/pb-daemon/src/panic.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-cli/src/panic.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `scripts/uninstall.sh`
+  - Done test: `cargo test -p pb-vpn --lib netcut::tests::kept_after_a_crash_removed_after_a_reboot -- --exact 2>&1 | grep -q 'test result: ok. 1 passed' && cargo test -p pb-core --lib ipc::tests::panic_requests -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T91 · Verrouiller tous les dossiers chiffrés ouverts (CLI)**
+  - Goal: `parabellum vault lock-all --force` verrouille le coffre et chaque paquet `.coffre` ouvert, sans toucher aux autres images disque, et dit lesquels ont résisté.
+  - Files: `crates/pb-cli/src/vault/mod.rs`, `crates/pb-cli/src/vault/command.rs`, `crates/pb-cli/src/vault/tests.rs`
+  - Done test: `cargo test -p pb-cli --lib vault::tests::lock_all_locks_only_our_images -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [x] **T92 · Bouton panique dans l'app**
+  - Goal: Tenir ⌃⌥⌘P une seconde, ou le bouton du panneau de menus, lance en parallèle les trois verrouillages ; au retour l'app dit ce qui a réussi et propose de rétablir le réseau.
+  - Files: `app/Sources/ParabellumKit/Panic.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/ParabellumKit/Vault.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/AppDelegate.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/GlobalHotKey.swift`, `app/Sources/Parabellum/ScreenLock.swift`, `app/Sources/Parabellum/Stores/PanicStore.swift`, `app/Sources/Parabellum/Views/PanicViews.swift`, `app/Sources/Parabellum/Views/MenuBarContentView.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/PanicTests.swift`, `app/Tests/ParabellumKitTests/Fixtures/requests.jsonl`, `app/Tests/ParabellumKitTests/Fixtures/requires_admin.jsonl`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cd app && swift test --filter PanicTests` (macOS, en CI)
+  - Model: opus
+  - Security review: oui
+
 ## Traces qui identifient le Mac (docs/IDENTITY.md)
 
 - [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**

@@ -165,6 +165,8 @@ fn main() -> ExitCode {
             // First step once the instance lock is held: a kill switch left by a crash must not keep the
             // Mac offline while (or if) the rest of the startup runs.
             pb_vpn::recover_kill_switch(&paths).await;
+            // The panic button's cut, on the contrary, outlives the daemon until the Mac restarts.
+            pb_vpn::recover_net_cut(&paths).await;
         }
         (stop, watchdog)
     });

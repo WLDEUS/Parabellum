@@ -6,7 +6,7 @@
 
 use super::shred::{self, Outcome, ShredContext, ShredReport, Zone};
 use super::tools::{FileVaultState, Holder, Runner, SystemRunner};
-use super::{home_dir, read_secrets, Secret, VaultError, VaultPaths, VaultStatus};
+use super::{home_dir, read_secrets, LockAll, Secret, VaultError, VaultPaths, VaultStatus};
 use crate::commands::{CliError, Output, EXIT_ERROR, EXIT_OK};
 use crate::format::bytes;
 use clap::{Args, Subcommand};
@@ -47,6 +47,12 @@ pub enum VaultCmd {
     Attach,
     /// Verrouiller le coffre.
     Detach {
+        /// Même si des fichiers sont ouverts (risque de perte des modifications non enregistrées).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Verrouiller le coffre et tous les dossiers chiffrés (`.coffre`) ouverts.
+    LockAll {
         /// Même si des fichiers sont ouverts (risque de perte des modifications non enregistrées).
         #[arg(long)]
         force: bool,
@@ -253,6 +259,14 @@ fn execute(
             let s = super::detach(r, p, home, *force)?;
             emit(json, io, &s, |_| "Coffre verrouillé.\n".to_string())?;
         }
+        VaultCmd::LockAll { force } => {
+            let l = super::lock_all(r, p, *force)?;
+            // Partial failure: same payload (not the error envelope), non-zero exit code.
+            emit(json, io, &l, human_lock_all)?;
+            if !l.failed.is_empty() {
+                return Ok(EXIT_ERROR);
+            }
+        }
         VaultCmd::Holders => {
             let h = match super::find_attached(r, &p.bundle)?.and_then(|a| a.mount_point) {
                 Some(m) => super::holders(r, Path::new(&m)),
@@ -433,6 +447,17 @@ pub fn filevault_label(f: FileVaultState) -> &'static str {
         FileVaultState::Decrypting => "déchiffrement en cours — le disque ne sera plus protégé",
         FileVaultState::Unknown => "inconnu",
     }
+}
+
+fn human_lock_all(l: &LockAll) -> String {
+    if l.locked.is_empty() && l.failed.is_empty() {
+        return "Aucun coffre ni dossier chiffré n'était ouvert.\n".into();
+    }
+    let mut o = format!("{} image(s) chiffrée(s) verrouillée(s).\n", l.locked.len());
+    for f in &l.failed {
+        o.push_str(&format!("Encore ouvert : {} ({})\n", f.path, f.message));
+    }
+    o
 }
 
 fn human_status(s: &VaultStatus) -> String {

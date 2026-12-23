@@ -393,6 +393,12 @@ public enum VaultCLI {
         try await call(VaultStatus.self, location, force ? ["detach", "--force"] : ["detach"], timeout: 90)
     }
 
+    /// Panic button: the vault and every open encrypted folder, even with files open (unsaved changes are
+    /// lost). The folders that stayed open are in `failed`, not thrown.
+    public static func lockAll(_ location: VaultLocation) async throws -> PanicVaultResult {
+        try await call(PanicVaultResult.self, location, ["lock-all", "--force"], timeout: 90)
+    }
+
     public static func holders(_ location: VaultLocation) async throws -> [VaultHolder] {
         try await call([VaultHolder].self, location, ["holders"], timeout: 30)
     }

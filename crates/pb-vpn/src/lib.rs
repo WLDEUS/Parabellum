@@ -7,6 +7,8 @@
 //!     `scutil --nc start|stop|status <name>`.
 //! - Kill switch: pf rules in the `com.apple/250.Parabellum` anchor (evaluated by the stock `/etc/pf.conf`),
 //!   pf enabled with a reference token (`pfctl -E` / `pfctl -X`), never touching `/etc/pf.conf`.
+//! - Panic button ([`netcut`]): pf rules in their own anchor that cut everything but loopback, independent of the
+//!   VPN service.
 //! - Leak test: public IPv4/IPv6 through the default route vs. the network's "home" IP, system DNS servers,
 //!   kill-switch state.
 //! - Network guard: network fingerprint `gw:<router MAC>` (no Location permission needed), router MAC change
@@ -28,6 +30,7 @@
 pub mod fsutil;
 pub mod killswitch;
 pub mod leak;
+pub mod netcut;
 pub mod netguard;
 pub mod netprobe;
 pub mod profile;
@@ -102,6 +105,13 @@ pub async fn recover_kill_switch(paths: &Paths) {
     killswitch::KillSwitch::new(sys, &paths.vpn_dir())
         .recover()
         .await;
+}
+
+/// Panic button cut left by a previous run: kept if the Mac has not restarted since, removed otherwise. Only
+/// at daemon startup, right after [`recover_kill_switch`].
+pub async fn recover_net_cut(paths: &Paths) {
+    let sys: Arc<dyn sys::System> = Arc::new(sys::RealSystem::new());
+    netcut::NetCut::new(sys, &paths.vpn_dir()).recover().await;
 }
 
 /// Last-resort synchronous flush of the kill-switch anchor, for startup failures before the async runtime
