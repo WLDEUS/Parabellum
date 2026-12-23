@@ -335,7 +335,11 @@ private struct NetworksCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if model.networks.isEmpty {
+                if model.networks.isEmpty && model.loadFailed("networks") {
+                    DataUnavailableRow {
+                        Task { await model.loadNetworks() }
+                    }
+                } else if model.networks.isEmpty {
                     Text("Aucun réseau enregistré pour l'instant.").foregroundStyle(.secondary)
                 } else {
                     ForEach(model.networks) { network in

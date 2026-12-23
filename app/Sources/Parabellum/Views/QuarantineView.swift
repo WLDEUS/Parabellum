@@ -10,6 +10,11 @@ struct QuarantineView: View {
             if model.quarantine.isEmpty && model.isFirstLoad("quarantine") {
                 ProgressView("Chargement…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.quarantine.isEmpty && model.loadFailed("quarantine") {
+                DataUnavailableView {
+                    Task { await model.refresh(section: .quarantine, force: true) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.quarantine.isEmpty {
                 ContentUnavailableView(
                     "Quarantaine vide",

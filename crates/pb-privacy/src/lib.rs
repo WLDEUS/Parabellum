@@ -399,6 +399,48 @@ enum LetterKind {
     Reminder,
 }
 
+/// Check again the stored form URLs that are not the broker's current URL in the signed list (see
+/// [`agent::classify::check_form_url`]); one that no longer passes is replaced by the listed URL, or
+/// removed. `true` when something changed.
+fn check_stored_form_urls(file: &mut RequestsFile, paths: &Paths) -> bool {
+    let brokers = brokers::load(&paths.db_current()).unwrap_or_default();
+    let mut changed = false;
+    for r in &mut file.requests {
+        let Some(url) = r.req.opt_out_url.as_deref() else {
+            continue;
+        };
+        // Only the current signed list vouches for a URL: a stored source is not proof of origin.
+        let current = brokers
+            .iter()
+            .find(|b| b.id == r.req.broker_id)
+            .and_then(|b| b.opt_out_url.clone());
+        if current.as_deref() == Some(url) {
+            continue;
+        }
+        let domain = r
+            .req
+            .broker_email
+            .as_deref()
+            .and_then(|e| e.rsplit_once('@'))
+            .map_or("", |(_, d)| d);
+        let checked = agent::classify::check_form_url(url, domain);
+        if checked.as_deref() == Some(url) {
+            continue;
+        }
+        let checked = match checked {
+            Some(u) => Some(u),
+            None => {
+                tracing::warn!(request = %r.req.id, broker = %r.req.broker_id, "stored form URL replaced: it does not pass the current checks");
+                r.form_source = None;
+                current
+            }
+        };
+        r.req.opt_out_url = checked;
+        changed = true;
+    }
+    changed
+}
+
 pub struct PrivacyService {
     paths: Paths,
     hooks: Arc<dyn PrivacyHooks>,
@@ -432,7 +474,7 @@ impl PrivacyService {
 
     fn build(paths: Paths, hooks: Arc<dyn PrivacyHooks>, sender: Arc<dyn MailSender>) -> Self {
         let dir = paths.privacy_dir();
-        let state = State {
+        let mut state = State {
             profile: store::load_json(&dir.join(PROFILE_FILE)),
             requests: store::load_json(&dir.join(REQUESTS_FILE)),
             breaches: store::load_json(&dir.join(BREACHES_FILE)),
@@ -442,6 +484,11 @@ impl PrivacyService {
             forms: store::load_json(&dir.join(FORMS_FILE)),
             form_plans: std::collections::HashMap::new(),
         };
+        if check_stored_form_urls(&mut state.requests, &paths) {
+            if let Err(e) = store::save_json(&dir.join(REQUESTS_FILE), &state.requests) {
+                tracing::error!(file = REQUESTS_FILE, error = %e, "cannot save privacy state");
+            }
+        }
         Self {
             paths,
             hooks,
@@ -1704,3 +1751,56 @@ fn merge_findings(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stored_url_tests {
+    use super::*;
+
+    struct NoHooks;
+
+    impl PrivacyHooks for NoHooks {
+        fn alert(&self, _: PrivacyAlert) {}
+    }
+
+    fn stored(id: &str, url: &str, source: Option<&str>, replied: bool) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "broker_id": "acme",
+            "broker_name": "Acme",
+            "broker_email": "privacy@acme.example",
+            "status": "needs_form",
+            "created_at": 1,
+            "opt_out_url": url,
+            "form_source": source,
+            "last_reply_at": replied.then_some(2),
+        })
+    }
+
+    #[tokio::test]
+    async fn stored_form_urls_are_checked_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        let odd = "https://evil.example\\.acme.example/f";
+        let file = serde_json::json!({ "format": 1, "requests": [
+            stored("a", odd, Some("mail_message_id"), true),
+            stored("b", odd, None, true),
+            stored("c", "https://WWW.acme.example/f", Some("mail_reference"), true),
+            stored("d", "https://forms.other.example/f", None, false),
+        ]});
+        let path = paths.privacy_dir().join(REQUESTS_FILE);
+        store::save_json(&path, &file).unwrap();
+        let svc = PrivacyService::new(paths, Arc::new(NoHooks));
+        let urls: BTreeMap<String, Option<String>> = svc
+            .requests()
+            .await
+            .into_iter()
+            .map(|r| (r.id, r.opt_out_url))
+            .collect();
+        assert_eq!(urls["a"], None);
+        assert_eq!(urls["b"], None);
+        assert_eq!(urls["c"].as_deref(), Some("https://www.acme.example/f"));
+        assert_eq!(urls["d"], None);
+        let saved = std::fs::read_to_string(path).unwrap();
+        assert!(!saved.contains("evil.example"));
+    }
+}

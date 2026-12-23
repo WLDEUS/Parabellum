@@ -1,0 +1,6 @@
+Authentication-Results: mx.google.com; dkim=pass header.i=@acme.example; dmarc=fail (p=NONE) header.from=acme.example
+From: dpo@acme.example
+To: me@free.fr
+Subject: Re: demande
+
+Fait.

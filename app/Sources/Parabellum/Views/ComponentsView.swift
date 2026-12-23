@@ -22,6 +22,11 @@ struct ComponentsView: View {
                 if model.isFirstLoad("components") {
                     ProgressView("Chargement des composants…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.loadFailed("components") {
+                    DataUnavailableView {
+                        Task { await model.refresh(section: .components, force: true) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableView("Aucun composant", systemImage: "puzzlepiece.extension")
                 }

@@ -3,7 +3,8 @@
 //! Defense in depth even though the archive is signed: only regular files and directories, only paths
 //! listed in the manifest (plus `manifest.json`), no absolute paths / `..` / non-UTF-8 names, no
 //! duplicates, entry-count / per-file / total size caps, files created with `O_EXCL` in a fresh directory,
-//! SHA-256 computed while writing, every file fsync'ed.
+//! SHA-256 computed while writing, every file fsync'ed. The decompressed stream as a whole is bounded,
+//! and tar extension records (long names, PAX) are refused: the pipeline writes plain USTAR.
 
 use crate::UpdateError;
 use sha2::{Digest, Sha256};
@@ -61,6 +62,29 @@ pub(crate) fn safe_relative_path(p: &Path) -> Result<Option<String>, UpdateError
     }
 }
 
+/// Allowance above the file sizes for headers and padding: per entry, and once for the end of archive.
+const ENTRY_OVERHEAD: u64 = 1024;
+const STREAM_MARGIN: u64 = 64 * 1024;
+
+/// Fails once more than `left` bytes have been read from `inner`.
+struct Capped<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: Read> Read for Capped<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.left = self.left.checked_sub(n as u64).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "flux décompressé trop gros",
+            )
+        })?;
+        Ok(n)
+    }
+}
+
 /// Unpack `archive` (gzip'ed tar) into the *non-existing* directory `dest`.
 /// `allowed_files` are the only file paths accepted (besides `manifest.json`).
 /// Returns `relative path -> lowercase hex SHA-256` of every extracted file.
@@ -86,15 +110,23 @@ pub(crate) fn unpack_bundle(
     std::fs::create_dir(dest)?;
     let file = std::fs::File::open(archive)?;
     let gz = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-    let mut ar = tar::Archive::new(gz);
+    let mut ar = tar::Archive::new(Capped {
+        inner: gz,
+        left: limits
+            .max_total_bytes
+            .saturating_add((limits.max_entries as u64).saturating_mul(ENTRY_OVERHEAD))
+            .saturating_add(STREAM_MARGIN),
+    });
     let mut digests = BTreeMap::new();
     let mut created_dirs: BTreeSet<String> = BTreeSet::new();
     let mut total: u64 = 0;
     let mut count = 0usize;
 
+    // Raw: extension records come out as entries (refused below) instead of being loaded in memory.
     let entries = ar
         .entries()
-        .map_err(|e| UpdateError::Archive(format!("tar illisible : {e}")))?;
+        .map_err(|e| UpdateError::Archive(format!("tar illisible : {e}")))?
+        .raw(true);
     for entry in entries {
         let mut entry =
             entry.map_err(|e| UpdateError::Archive(format!("entrée tar illisible : {e}")))?;
@@ -106,8 +138,10 @@ pub(crate) fn unpack_bundle(
             )));
         }
         let etype = entry.header().entry_type();
-        if etype == tar::EntryType::XGlobalHeader {
-            continue;
+        if !matches!(etype, tar::EntryType::Regular | tar::EntryType::Directory) {
+            return Err(UpdateError::Archive(format!(
+                "type d'entrée interdit ({etype:?})"
+            )));
         }
         let raw_path = entry
             .path()
@@ -189,11 +223,8 @@ pub(crate) fn unpack_bundle(
                 set_mode(&target, 0o644)?;
                 digests.insert(rel, hex::encode(hasher.finalize()));
             }
-            other => {
-                return Err(UpdateError::Archive(format!(
-                    "type d'entrée interdit ({other:?}) : {rel}"
-                )));
-            }
+            // Refused above.
+            _ => {}
         }
     }
     for d in &created_dirs {
@@ -233,5 +264,62 @@ mod tests {
         assert!(safe_relative_path(Path::new("../x")).is_err());
         assert!(safe_relative_path(Path::new("/etc/passwd")).is_err());
         assert!(safe_relative_path(Path::new("a/../../x")).is_err());
+    }
+
+    fn record(b: &mut tar::Builder<Vec<u8>>, kind: tar::EntryType, name: &str, data: &[u8]) {
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(kind);
+        h.set_size(data.len() as u64);
+        h.set_mode(0o644);
+        b.append_data(&mut h, name, data).unwrap();
+    }
+
+    fn unpack(tar: Vec<u8>, limits: UnpackLimits) -> Result<BTreeMap<String, String>, UpdateError> {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.tar.gz");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(&tar).unwrap();
+        std::fs::write(&archive, gz.finish().unwrap()).unwrap();
+        let allowed = BTreeSet::from(["d/f".to_string()]);
+        unpack_bundle(&archive, &dir.path().join("out"), &allowed, limits)
+    }
+
+    #[test]
+    fn plain_records_are_accepted() {
+        let mut b = tar::Builder::new(Vec::new());
+        record(&mut b, tar::EntryType::Directory, "d/", b"");
+        record(&mut b, tar::EntryType::Regular, "d/f", b"x");
+        let got = unpack(b.into_inner().unwrap(), UnpackLimits::default()).unwrap();
+        assert!(got.contains_key("d/f"));
+    }
+
+    #[test]
+    fn extension_records_are_refused() {
+        for kind in [
+            tar::EntryType::GNULongName,
+            tar::EntryType::GNULongLink,
+            tar::EntryType::XHeader,
+            tar::EntryType::XGlobalHeader,
+        ] {
+            let mut b = tar::Builder::new(Vec::new());
+            record(&mut b, kind, "h", b"9 path=a\n");
+            record(&mut b, tar::EntryType::Regular, "d/f", b"x");
+            let err = unpack(b.into_inner().unwrap(), UnpackLimits::default()).unwrap_err();
+            assert!(err.to_string().contains("type d'entrée interdit"), "{err}");
+        }
+    }
+
+    #[test]
+    fn decompressed_stream_is_bounded() {
+        let limits = UnpackLimits {
+            max_entries: 4,
+            max_file_bytes: 1024,
+            max_total_bytes: 1024,
+        };
+        let mut b = tar::Builder::new(Vec::new());
+        record(&mut b, tar::EntryType::Directory, "d/", &vec![0; 1 << 20]);
+        record(&mut b, tar::EntryType::Regular, "d/f", b"x");
+        let err = unpack(b.into_inner().unwrap(), limits).unwrap_err();
+        assert!(err.to_string().contains("flux décompressé"), "{err}");
     }
 }

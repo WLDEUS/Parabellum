@@ -1,0 +1,4 @@
+20manifest.json:{}
+0dns/ads.txt:example.com
+5dns:
+0yara/x/rules.yar:rule a { condition: false }

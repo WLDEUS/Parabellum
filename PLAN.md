@@ -48,6 +48,13 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+- [x] **T34 · Un refus du service se lit « indisponible »**
+  - Goal: Quand le chargement d'une liste a échoué et que rien n'est affichable, l'écran dit que les données sont indisponibles (avec un bouton pour réessayer) au lieu d'un message rassurant de liste vide ou de compteurs à zéro.
+  - Files: `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/DailyReportCard.swift`, `app/Sources/Parabellum/Views/QuarantineView.swift`, `app/Sources/Parabellum/Views/PersistenceView.swift`, `app/Sources/Parabellum/Views/DevicesView.swift`, `app/Sources/Parabellum/Views/ComponentsView.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/GuardView.swift`, `app/Sources/Parabellum/Views/VpnView.swift`, `app/Sources/Parabellum/Views/PrivacyView.swift`, `app/Sources/Parabellum/Views/PrivacyToolsViews.swift`, `app/Sources/Parabellum/Views/PermissionsView.swift`, `app/Sources/Parabellum/Views/LanView.swift`, `app/Sources/Parabellum/Views/ReportView.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `for k in daily-report daily-reports quarantine persistence devices components jobs snapshots networks privacy breaches; do grep -rqF "loadFailed(\"$k\")" app/Sources/Parabellum/Views || { echo "manque $k"; exit 1; }; done; grep -qF 'store.report == nil' app/Sources/Parabellum/Views/PermissionsView.swift && grep -q '"Données indisponibles" = ' app/Localization/en.lproj/Localizable.strings`
+  - Model: sonnet
+  - Security review: non
+
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
 - [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**
@@ -196,3 +203,10 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q VpnKeySection app/Sources/Parabellum/Views/VpnView.swift`
   - Model: sonnet
   - Security review: non
+
+- [x] **T17 · Validation stricte des URL, domaines et scores (fuzzing du 22/12)**
+  - Goal: Les URL de formulaire et les domaines de courtier sont comparés après analyse par un parseur d'URL et mise en minuscules, y compris pour les URL déjà enregistrées, le client du worker refuse les scores non finis et les chemins de montage non normalisés, et le dépaquetage des mises à jour borne tout ce qu'il décompresse.
+  - Files: `crates/pb-privacy/src/agent/classify.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-daemon/src/scanworker/client.rs`, `crates/pb-updater/src/unpack.rs`
+  - Done test: `cargo test -p pb-privacy --lib agent::classify::tests::form_url_host_is_parsed_strictly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
