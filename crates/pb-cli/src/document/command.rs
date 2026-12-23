@@ -1,6 +1,7 @@
 //! `parabellum document convert <file>` (local, as the user). With `--json`, success prints
 //! [`Converted`] and failure prints `{"error": {"code", "message"}}` on stdout with exit code 2.
 
+use super::signals::Interrupts;
 use super::supervisor::{self, Converted, Limits};
 use super::DocumentError;
 use crate::cli::Cli;
@@ -72,8 +73,13 @@ pub fn run(cli: &Cli, io: &mut Output<'_>, args: &DocumentArgs) -> Result<i32, C
     } else if cfg!(not(target_os = "macos")) {
         Err(DocumentError::Unavailable)
     } else {
-        supervisor::worker_command()
-            .and_then(|w| supervisor::convert(file, output_dir.as_deref(), w, &Limits::default()))
+        // Ctrl-C ends the conversion cleanly: worker killed, unfinished copy removed.
+        Interrupts::catch()
+            .map_err(|_| DocumentError::Isolation)
+            .and_then(|_interrupts| {
+                let worker = supervisor::worker_command()?;
+                supervisor::convert(file, output_dir.as_deref(), worker, &Limits::default())
+            })
     };
     match result {
         Ok(c) => {

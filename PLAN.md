@@ -179,6 +179,6 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 - [ ] **T61 · Écran « Ouvrir un document suspect »**
   - Goal: L'écran Analyse et le menu Parabellum du Finder proposent de convertir un PDF suspect puis d'ouvrir la copie en images, en disant que le risque baisse sans disparaître et ce que la copie perd.
   - Files: `app/Sources/Parabellum/Views/SafeDocumentViews.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/FinderActions.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Sources/ParabellumKit/SafeDocument.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/FinderExtension/ParabellumFinderSync.swift`, `app/Tests/ParabellumKitTests/SafeDocumentTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`, `README.md`
-  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentCard app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)
   - Model: sonnet
   - Security review: oui

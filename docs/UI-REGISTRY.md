@@ -4,14 +4,14 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
+Compteurs : action 228, ipc 90, screen 18, sheet 13, tab 18, view 143
 
 ## Écrans (ordre de la barre latérale)
 
 | Écran | Vue racine | Fichier | Sous-vues | Feuilles | Commandes daemon |
 |---|---|---|---|---|---|
 | `screen:dashboard` | `view:DashboardView` | app/Sources/Parabellum/Views/DashboardView.swift:5 | 11 | IphoneCheckSheet | dailyReport, generateDailyReport, iphoneBackups, iphoneCheck, listDailyReports, posture, report, retroHunt, scan, setProtection, spywareScan, status … |
-| `screen:scan` | `view:ScanView` | app/Sources/Parabellum/Views/ScanView.swift:5 | 3 | — | cancelScan, fullScan, getJob, quarantinePath, report, reportFalsePositive, scan |
+| `screen:scan` | `view:ScanView` | app/Sources/Parabellum/Views/ScanView.swift:5 | 4 | — | cancelScan, fullScan, getJob, quarantinePath, report, reportFalsePositive, scan |
 | `screen:alerts` | `view:AlertsView` | app/Sources/Parabellum/Views/AlertsView.swift:17 | 7 | AlertExportSheet | exportAlerts, listAlerts, report, resolveAlert, scan |
 | `screen:quarantine` | `view:QuarantineView` | app/Sources/Parabellum/Views/QuarantineView.swift:4 | 2 | — | deleteQuarantined, report, restore, restoreFromSnapshot, scan |
 | `screen:behavior` | `view:GuardView` | app/Sources/Parabellum/Views/GuardView.swift:5 | 4 | — | createSnapshot, report, resolveAlert, scan |
@@ -73,8 +73,8 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:FileVaultCard` | app/Sources/Parabellum/Views/VaultView.swift:623 | `view:VaultView` | Card |
 | `view:FinderActionsRoot` | app/Sources/Parabellum/Views/FinderActionsViews.swift:6 | `—` | EncryptFolderView, UnlockCoffreView |
 | `view:FinderExtensionStatusView` | app/Sources/Parabellum/Views/SettingsView.swift:871 | `view:SettingsView` | — |
-| `view:FindingRow` | app/Sources/Parabellum/Views/ScanView.swift:333 | `view:FindingsList` | VerdictBadge, DetectionList |
-| `view:FindingsList` | app/Sources/Parabellum/Views/ScanView.swift:297 | `view:ScanView` | FindingRow |
+| `view:FindingRow` | app/Sources/Parabellum/Views/ScanView.swift:334 | `view:FindingsList` | VerdictBadge, DetectionList |
+| `view:FindingsList` | app/Sources/Parabellum/Views/ScanView.swift:298 | `view:ScanView` | FindingRow |
 | `view:FlaggedDomainsCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:243 | `view:IntelligenceView` | Card, Pill |
 | `view:FormReviewSheet` | app/Sources/Parabellum/Views/FormReviewSheet.swift:5 | `view:PrivacyView` | — |
 | `view:GrantRow` | app/Sources/Parabellum/Views/PermissionsView.swift:220 | `view:PermissionGroupCard` | SeverityBadge, Pill |
@@ -88,7 +88,7 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:IntelStats` | app/Sources/Parabellum/Views/IntelligenceView.swift:146 | `view:IntelligenceView` | StatTile |
 | `view:IntelligenceView` | app/Sources/Parabellum/Views/IntelligenceView.swift:5 | `screen:intelligence` | IntelHero, IntelStats, AnomaliesCard, FlaggedDomainsCard, DomainTestCard, ModelsCard, BaselineCard, RefreshButton |
 | `view:IphoneCheckSheet` | app/Sources/Parabellum/Views/IphoneCheckSheet.swift:8 | `view:DashboardView` | — |
-| `view:JobRow` | app/Sources/Parabellum/Views/ScanView.swift:268 | `view:ScanView` | Pill |
+| `view:JobRow` | app/Sources/Parabellum/Views/ScanView.swift:269 | `view:ScanView` | Pill |
 | `view:KeyboardAlertView` | app/Sources/Parabellum/Views/KeyboardAlertView.swift:5 | `—` | — |
 | `view:LanDeviceCard` | app/Sources/Parabellum/Views/LanView.swift:292 | `view:LanView` | Pill |
 | `view:LanDeviceSheet` | app/Sources/Parabellum/Views/LanView.swift:384 | `view:LanView` | InfoRow |
@@ -137,7 +137,9 @@ Compteurs : action 223, ipc 90, screen 18, sheet 12, tab 18, view 141
 | `view:RequestRow` | app/Sources/Parabellum/Views/PrivacyView.swift:666 | `view:RequestsCard` | Pill |
 | `view:RequestsCard` | app/Sources/Parabellum/Views/PrivacyView.swift:497 | `view:RemovalTab` | Card, RequestRow, ComplaintSheet |
 | `view:RouterAdminButton` | app/Sources/Parabellum/Views/LanView.swift:132 | `view:LanHeaderCard` | — |
-| `view:ScanView` | app/Sources/Parabellum/Views/ScanView.swift:5 | `screen:scan` | RefreshButton, JobRow, FindingsList |
+| `view:SafeDocumentCard` | app/Sources/Parabellum/Views/SafeDocumentViews.swift:121 | `view:SafeDocumentRow` | Card |
+| `view:SafeDocumentRow` | app/Sources/Parabellum/Views/SafeDocumentViews.swift:81 | `view:ScanView` | SafeDocumentCard |
+| `view:ScanView` | app/Sources/Parabellum/Views/ScanView.swift:5 | `screen:scan` | SafeDocumentRow, RefreshButton, JobRow, FindingsList |
 | `view:ScansWidgetView` | app/Widget/ParabellumWidget.swift:245 | `view:ParabellumScansWidget` | — |
 | `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | `screen:settings` | LanguageSettingsSection, TravelSettingsSection, ShortcutsSettingsSection, StringListEditor, FinderExtensionStatusView |
 | `view:SeverityBadge` | app/Sources/Parabellum/Views/CommonViews.swift:34 | `view:AlertDetailView` | Pill |

@@ -213,6 +213,100 @@ fn garbage_is_an_error_and_leaves_no_file() {
     assert_eq!(left, ["faux.pdf"], "{left:?}");
 }
 
+/// Page that takes far longer to draw than any limit, with almost no output: forms nested 10 deep,
+/// each drawing the next one 10 times.
+fn endless() -> Vec<u8> {
+    let depth = 10;
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /XObject << /F 5 0 R >> >> >>"
+            .to_string(),
+        "<< /Length 5 >>\nstream\n/F Do\nendstream".to_string(),
+    ];
+    let draw = "/F Do ".repeat(10);
+    for i in 0..depth {
+        objects.push(format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /XObject \
+             << /F {} 0 R >> >> /Length {} >>\nstream\n{draw}\nendstream",
+            6 + i,
+            draw.len()
+        ));
+    }
+    let leaf = "0 0 1 rg 10 10 500 500 re f";
+    objects.push(format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Length {} >>\nstream\n{leaf}\nendstream",
+        leaf.len()
+    ));
+    pdf(&objects)
+}
+
+/// Waits until `done`, at most `secs`.
+fn within(secs: u64, mut done: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while !done() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+/// The real worker, busy drawing (it writes nothing, so a closed pipe would not end it), goes away with
+/// its supervisor, whether that one is interrupted or killed.
+#[test]
+fn busy_worker_ends_with_its_supervisor() {
+    for signal in [libc::SIGINT, libc::SIGKILL] {
+        let d = tempfile::tempdir().unwrap();
+        let source = d.path().join("sans fin.pdf");
+        std::fs::write(&source, endless()).unwrap();
+        let mut supervisor = Command::new(env!("CARGO_BIN_EXE_parabellum"))
+            .args(["--json", "document", "convert"])
+            .arg(&source)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let id = supervisor.id();
+        let mut worker = None;
+        let found = within(10, || {
+            let mut c = Command::new("/usr/bin/pgrep");
+            let (_, out) = bounded("pgrep", 10, c.args(["-P", &id.to_string()]));
+            worker = out.trim().parse::<libc::pid_t>().ok();
+            worker.is_some()
+        });
+        // Time to enter the sandbox and start drawing; the conversion must still be going on.
+        std::thread::sleep(Duration::from_secs(3));
+        let early = supervisor.try_wait().unwrap();
+        if early.is_none() {
+            // SAFETY: plain syscall on our own child, not reaped yet.
+            unsafe { libc::kill(id as libc::pid_t, signal) };
+        }
+        let ended = within(10, || supervisor.try_wait().unwrap().is_some());
+        let _ = supervisor.kill();
+        let status = supervisor.wait().unwrap();
+        let mut out = String::new();
+        let mut pipe = supervisor.stdout.take().unwrap();
+        pipe.read_to_string(&mut out).unwrap();
+        let what = format!("signal {signal}: {status:?}, stdout {out:?}");
+        assert!(found, "no worker found; {what}");
+        assert!(early.is_none(), "ended before the signal; {what}");
+        assert!(ended, "supervisor still running; {what}");
+        // SAFETY: signal 0 only checks that the process exists.
+        let gone = within(5, || unsafe { libc::kill(worker.unwrap(), 0) } != 0);
+        assert!(gone, "worker still running; {what}");
+        if signal == libc::SIGINT {
+            assert_eq!(status.code(), Some(2), "{what}");
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["error"]["code"], "interrupted", "{what}");
+            let left = std::fs::read_dir(d.path()).unwrap().count();
+            assert_eq!(left, 1, "a copy was left behind; {what}");
+        }
+    }
+}
+
 // ----- What the isolation refuses -----
 
 const PROBE_MODE: &str = "PB_TEST_DOCUMENT_PROBE";
@@ -222,10 +316,62 @@ const PROBE_WRITE: &str = "PB_TEST_DOCUMENT_WRITE";
 const PROBE_TCP: &str = "PB_TEST_DOCUMENT_TCP";
 const PROBE_UDP: &str = "PB_TEST_DOCUMENT_UDP";
 
-/// Needs the Internet: checked only where it works without isolation.
-const DNS: &str = "dns";
+/// Depend on the machine (Internet, user session, hardware): each is checked only where it works without
+/// isolation.
+const OPTIONAL: [&str; 4] = ["dns", MACH[0], MACH[1], "iokit"];
+/// Services used to open applications and to manage privacy permissions; at least one must be checked.
+const MACH: [&str; 2] = ["com.apple.coreservices.launchservicesd", "com.apple.tccd"];
 /// Allowed on purpose: shows that the probes run and that not everything fails.
 const CONTROL: &str = "system-file";
+
+mod ffi {
+    use std::os::raw::{c_char, c_int, c_void};
+    extern "C" {
+        pub static bootstrap_port: u32;
+        pub static mach_task_self_: u32;
+        pub fn bootstrap_look_up(port: u32, name: *const c_char, service: *mut u32) -> c_int;
+    }
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        pub fn IOServiceMatching(class: *const c_char) -> *mut c_void;
+        pub fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
+        pub fn IOServiceOpen(service: u32, task: u32, kind: u32, connection: *mut u32) -> c_int;
+    }
+}
+
+fn kernel_result(what: &str, rc: i32) -> std::io::Result<()> {
+    match rc {
+        0 => Ok(()),
+        rc => Err(std::io::Error::other(format!("{what}: {rc:#x}"))),
+    }
+}
+
+fn mach_lookup(name: &str) -> std::io::Result<()> {
+    let c = std::ffi::CString::new(name)?;
+    let mut port = 0;
+    // SAFETY: valid NUL-terminated name and out-pointer; the port is left to the end of the process.
+    let rc = unsafe { ffi::bootstrap_look_up(ffi::bootstrap_port, c.as_ptr(), &mut port) };
+    kernel_result("bootstrap_look_up", rc)
+}
+
+/// Opens the power management root, which any process may do, and does nothing with it.
+fn iokit_open() -> std::io::Result<()> {
+    // SAFETY: valid class name; the dictionary is consumed by the lookup, and the service and the
+    // connection are left to the end of the process.
+    let rc = unsafe {
+        let matching = ffi::IOServiceMatching(c"IOPMrootDomain".as_ptr());
+        if matching.is_null() {
+            return Err(std::io::Error::other("IOServiceMatching"));
+        }
+        let service = ffi::IOServiceGetMatchingService(0, matching);
+        if service == 0 {
+            return Err(std::io::Error::other("no IOPMrootDomain"));
+        }
+        let mut connection = 0;
+        ffi::IOServiceOpen(service, ffi::mach_task_self_, 0, &mut connection)
+    };
+    kernel_result("IOServiceOpen", rc)
+}
 
 /// Everything a taken-over worker would try, with its result.
 fn probes() -> Vec<(&'static str, std::io::Result<()>)> {
@@ -266,9 +412,12 @@ fn probes() -> Vec<(&'static str, std::io::Result<()>)> {
         ),
         ("tcp", TcpStream::connect(var(PROBE_TCP)).map(drop)),
         ("udp", udp()),
-        (DNS, ("github.com", 443).to_socket_addrs().map(drop)),
+        ("dns", ("github.com", 443).to_socket_addrs().map(drop)),
         ("spawn", Command::new("/bin/echo").output().map(drop)),
         ("fork", fork()),
+        (MACH[0], mach_lookup(MACH[0])),
+        (MACH[1], mach_lookup(MACH[1])),
+        ("iokit", iokit_open()),
     ]
 }
 
@@ -309,10 +458,10 @@ fn run_probes(mode: &str, env: &[(&str, String)]) -> Vec<(String, String)> {
             Some((name.into(), r.into()))
         })
         .collect();
-    // The isolation itself and 11 probes.
+    // The isolation itself and 14 probes.
     assert_eq!(
         results.len(),
-        12,
+        15,
         "{mode}: status {status:?} (signal {:?}), stdout {out:?}",
         status.signal()
     );
@@ -348,21 +497,25 @@ fn isolation_refuses_everything_else() {
 
     // Without isolation everything works: the refusals below come from it.
     let open = run_probes("open", &env("open"));
-    let mut dns = true;
+    let mut skipped = Vec::new();
     for (name, r) in &open {
-        if name == DNS && r != "Ok(())" {
-            eprintln!("no DNS on this machine ({r}): not checked");
-            dns = false;
+        if OPTIONAL.contains(&name.as_str()) && r != "Ok(())" {
+            eprintln!("{name} does not work on this machine ({r}): not checked");
+            skipped.push(name.clone());
             continue;
         }
         assert_eq!(r, "Ok(())", "{name} fails without isolation: {open:?}");
     }
+    assert!(
+        MACH.iter().any(|m| !skipped.iter().any(|s| s == m)),
+        "no Mach service to check: {open:?}"
+    );
     assert!(created("open").exists());
 
     let isolated = run_probes("isolated", &env("isolated"));
     for (name, r) in &isolated {
         let allowed = matches!(name.as_str(), "isolation" | CONTROL);
-        if name != DNS || dns {
+        if !skipped.contains(name) {
             assert_eq!(r == "Ok(())", allowed, "{name}: {r}; all: {isolated:?}");
         }
     }

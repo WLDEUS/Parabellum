@@ -35,6 +35,12 @@ final class FinderActions: ObservableObject {
         await model.startScan(paths: urls.map(\.path))
     }
 
+    /// Fills in the « Ouvrir un document suspect » card; the conversion waits for the user's click.
+    func openSafeDocument(_ url: URL) {
+        model.showMainWindow(section: .scan)
+        SafeDocumentStore.shared.offer(url.path)
+    }
+
     /// Cleaned copies next to the originals, then shown in the Finder.
     func cleanMetadata(_ urls: [URL]) async {
         let files = urls.filter { !$0.hasDirectoryPath }

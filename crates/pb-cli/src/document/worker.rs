@@ -1,20 +1,26 @@
 //! Hostile side: reads the document on stdin and writes pixels on stdout. Assume that the document
 //! controls everything this process does after [`isolation::enter`].
 
-use super::{isolation, WorkerError, MAGIC, TAG_ERROR};
+use super::{isolation, WorkerError, MAGIC, TAG_ERROR, TAG_ISOLATED, WALL_TIME};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::os::fd::FromRawFd;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+/// Interval between two looks at the parent.
+const WATCH_POLL: Duration = Duration::from_millis(200);
 
 /// Entry point of the worker process.
 pub fn main() -> ExitCode {
+    // SAFETY: getppid has no preconditions.
+    let supervisor = unsafe { libc::getppid() };
     // SAFETY: descriptor 1 is only used through this value, until the process ends.
     let stdout = unsafe { File::from_raw_fd(1) };
     let mut out = BufWriter::with_capacity(256 * 1024, stdout);
     let sent = out
         .write_all(&MAGIC)
-        .and_then(|()| match convert(&mut out) {
+        .and_then(|()| match convert(supervisor, &mut out) {
             Ok(()) => Ok(()),
             Err(Failure::Told(e)) => out.write_all(&[TAG_ERROR, e as u8]),
             Err(Failure::Pipe(e)) => Err(e),
@@ -23,6 +29,30 @@ pub fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }
+}
+
+/// Ends this process soon after `supervisor` dies, or after `limit`: normally the supervisor kills the
+/// worker, but nothing else would if it is killed itself. Returns once the thread runs.
+pub fn watch_supervisor(supervisor: libc::pid_t, limit: Duration) -> io::Result<()> {
+    // Already dead: adopted by launchd.
+    if supervisor <= 1 {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    let start = Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("supervisor-watch".into())
+        .spawn(move || {
+            let _ = tx.send(());
+            // SAFETY: getppid and _exit have no preconditions; nothing needs cleaning up.
+            unsafe {
+                while libc::getppid() == supervisor && start.elapsed() < limit {
+                    std::thread::sleep(WATCH_POLL);
+                }
+                libc::_exit(1);
+            }
+        })?;
+    rx.recv().map_err(io::Error::other)
 }
 
 /// End of the conversion before the last page.
@@ -44,7 +74,7 @@ impl From<io::Error> for Failure {
     }
 }
 
-fn convert(out: &mut impl Write) -> Result<(), Failure> {
+fn convert(supervisor: libc::pid_t, out: &mut impl Write) -> Result<(), Failure> {
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } == 0 {
         return Err(WorkerError::AsRoot.into());
@@ -52,8 +82,14 @@ fn convert(out: &mut impl Write) -> Result<(), Failure> {
     if cfg!(not(target_os = "macos")) {
         return Err(WorkerError::Unavailable.into());
     }
+    watch_supervisor(supervisor, WALL_TIME + Duration::from_secs(10))
+        .map_err(|_| WorkerError::Isolation)?;
     // Never a fallback without the sandbox.
     isolation::enter().map_err(|_| WorkerError::Isolation)?;
+    // Sent before the first byte of the document is read: the supervisor then stops believing any error
+    // that says it was not.
+    out.write_all(&[TAG_ISOLATED])?;
+    out.flush()?;
     render(out)
 }
 
