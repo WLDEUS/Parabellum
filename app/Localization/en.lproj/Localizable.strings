@@ -348,6 +348,7 @@
 "autoriser un fichier signalé comme faux positif" = "allow a file reported as a false positive";
 "Autorisé" = "Allowed";
 "Autre" = "Other";
+"Autre document" = "Another document";
 "Autre valeur" = "Other value";
 "Autres" = "Others";
 "Autres périphériques USB" = "Other USB devices";
@@ -395,12 +396,16 @@
 "Caméra" = "Camera";
 "Capture de la page indisponible." = "Page screenshot unavailable.";
 "Catégorie" = "Category";
+"Ce document est trop gros : la limite est de 100 Mo." = "This document is too large: the limit is 100 MB.";
 "Ce dossier chiffré ne s'ouvre pas avec Touch ID sur ce Mac." = "This encrypted folder does not open with Touch ID on this Mac.";
 "Ce fichier clé n'ouvre pas ce dossier chiffré." = "This key file does not open this encrypted folder.";
 "Ce fichier n'est pas un fichier clé Parabellum." = "This file is not a Parabellum key file.";
 "Ce lien n'est pas un lien parabellum://." = "This link is not a parabellum:// link.";
 "Ce Mac" = "This Mac";
 "Ce Mac est sous surveillance comportementale" = "This Mac is under behaviour monitoring";
+"Ce n'est pas un fichier ordinaire (dossier ou raccourci) : choisis directement le PDF." = "This isn't a regular file (folder or shortcut): choose the PDF itself.";
+"Ce PDF est abîmé ou mal formé : il ne peut pas être converti. N'ouvre pas l'original." = "This PDF is damaged or malformed: it can't be converted. Don't open the original.";
+"Ce PDF est protégé par un mot de passe : il ne peut pas être converti. N'ouvre pas l'original si tu doutes de sa provenance." = "This PDF is password-protected: it can't be converted. Don't open the original if you doubt where it came from.";
 "Ce que « définitivement » veut dire ici" = "What “permanently” means here";
 "Ce réseau n'est pas marqué de confiance : un autre appareil pourrait imiter la page de la box. N'y saisis pas de mot de passe si tu n'es pas sûr d'être chez toi." = "This network is not marked as trusted: another device could imitate the router's page. Do not enter a password there unless you are sure you are at home.";
 "Ce réseau n'est pas marqué de confiance. Une analyse complète envoie un petit paquet à chaque adresse du réseau et interroge Bonjour : sur un Wi-Fi public, cela peut être perçu comme une démarche hostile." = "This network is not marked as trusted. A full scan sends a small packet to every address on the network and queries Bonjour: on public Wi-Fi, this can be seen as hostile.";
@@ -442,6 +447,7 @@
 "Choisir" = "Choose";
 "Choisir des fichiers…" = "Choose files…";
 "Choisir le fichier clé" = "Choose the Key File";
+"Choisir un PDF…" = "Choose a PDF…";
 "Choisir…" = "Choose…";
 "Choisis les fichiers ou dossiers à analyser" = "Choose the files or folders to scan";
 "Choisissez des fichiers (photos, PDF, documents) : les dossiers ne sont pas nettoyés." = "Choose files (photos, PDFs, documents): folders are not cleaned.";
@@ -506,8 +512,14 @@
 "Contenu illisible sans le mot de passe" = "Content unreadable without the password";
 "Contenu réécrit puis supprimé, sans passer par la Corbeille. Confirmation demandée." = "Content overwritten then deleted, without going through the Trash. Confirmation required.";
 "Continuer" = "Continue";
+"Conversion en cours, jusqu'à 3 minutes…" = "Converting, up to 3 minutes…";
+"Convertir" = "Convert";
+"Convertir un PDF…" = "Convert a PDF…";
 "Copie ce texte dans le formulaire en ligne de l'autorité et joins-y ta demande initiale et ta relance." = "Copy this text into the authority's online form and attach your initial request and your reminder.";
+"Copie créée : %lld page(s)." = "Copy created: %lld page(s).";
 "Copie en cours…" = "Copying…";
+"Copie en images d'un PDF, faite dans un processus isolé" = "Image-only copy of a PDF, made in an isolated process";
+"Copie incomplète : %lld pages sur %lld." = "Incomplete copy: %lld of %lld pages.";
 "Copie restaurée : %@" = "Copy restored: %@";
 "Copie écrite (%@), rien d'identifiant trouvé." = "Copy written (%@), nothing identifying found.";
 "Copier" = "Copy";
@@ -810,6 +822,7 @@
 "Indiquez le dossier chiffré : parabellum://coffre/lock?path=/x.coffre" = "Give the encrypted folder: parabellum://coffre/lock?path=/x.coffre";
 "Indiquez le dossier chiffré : parabellum://coffre/open?path=/x.coffre" = "Give the encrypted folder: parabellum://coffre/open?path=/x.coffre";
 "Indiquez le fichier à analyser : parabellum://scan?path=/chemin/absolu" = "Give the file to scan: parabellum://scan?path=/absolute/path";
+"Indiquez le PDF : parabellum://document?path=/chemin/absolu" = "Specify the PDF: parabellum://document?path=/absolute/path";
 "Indiquez les fichiers : parabellum://clean?path=/chemin/absolu" = "Give the files: parabellum://clean?path=/absolute/path";
 "Indiquez les éléments : parabellum://shred?path=/chemin/absolu" = "Give the items: parabellum://shred?path=/absolute/path";
 "Indisponible" = "Unavailable";
@@ -885,6 +898,7 @@
 "L'intervalle de vérification des fuites doit être compris entre 1 et 720 heures." = "The breach check interval must be between 1 and 720 hours.";
 "L'intervalle des instantanés doit être compris entre 15 et 1 440 minutes." = "The snapshot interval must be between 15 and 1,440 minutes.";
 "L'intervalle du test de fuite doit être compris entre 0 et 10 080 minutes." = "The leak test interval must be between 0 and 10,080 minutes.";
+"L'isolation n'a pas pu être mise en place : le document n'a pas été converti. N'ouvre pas l'original." = "Isolation couldn't be set up: the document wasn't converted. Don't open the original.";
 "L'organisme a un mois pour répondre (article 12 du RGPD). Les courtiers recollectent les données : renouveler les demandes tous les six mois est raisonnable. Les organismes hors UE reçoivent toujours le courrier en anglais." = "The organisation has one month to reply (GDPR article 12). Brokers collect data again: renewing the requests every six months is reasonable. Organisations outside the EU always receive the letter in English.";
 "L'outil en ligne de commande Parabellum est introuvable (%@)." = "The Parabellum command-line tool cannot be found (%@).";
 "L'outil parabellum n'a pas répondu. Réinstallez Parabellum si le problème persiste." = "The parabellum tool did not answer. Reinstall Parabellum if the problem persists.";
@@ -894,6 +908,11 @@
 "La clé Touch ID de ce dossier chiffré n'existe pas sur ce Mac : utilisez le mot de passe." = "This encrypted folder's Touch ID key does not exist on this Mac: use the password.";
 "la confirmation s'affiche déjà avant l'envoi" = "the confirmation already shows before sending";
 "La connexion au service Parabellum a été interrompue." = "The connection to the Parabellum service was interrupted.";
+"La conversion a échoué à cause du document. N'ouvre pas ce fichier." = "The conversion failed because of the document. Don't open this file.";
+"La conversion a échoué. N'ouvre pas l'original si tu doutes de sa provenance." = "The conversion failed. Don't open the original if you doubt where it came from.";
+"La conversion n'est pas disponible sur ce Mac." = "Conversion isn't available on this Mac.";
+"La copie n'a pas pu être enregistrée à côté de l'original. Vérifie l'espace libre et les droits du dossier, ou déplace le PDF ailleurs." = "The copy couldn't be saved next to the original. Check the free space and the folder's permissions, or move the PDF elsewhere.";
+"La copie perd les liens, la sélection du texte et la signature électronique." = "The copy loses links, text selection and the electronic signature.";
 "La corbeille actuelle sera vidée définitivement." = "The current Trash will be emptied permanently.";
 "La Corbeille est déjà vide." = "The Trash is already empty.";
 "La fréquence de surveillance du réseau doit être comprise entre 5 et 600 secondes." = "The network monitoring frequency must be between 5 and 600 seconds.";
@@ -940,6 +959,7 @@
 "Le dossier des notes doit être dans ton dossier personnel (~/…)." = "The notes folder must be in your home folder (~/…).";
 "Le dossier ~/Coffre est retiré à chaque verrouillage, pour que rien n'y soit enregistré en clair." = "The ~/Coffre folder is removed at each lock, so nothing is saved there in plain text.";
 "Le délai d'inactivité de l'analyse complète doit être compris entre 0 et %lld minutes." = "The full scan idle delay must be between 0 and %lld minutes.";
+"Le fichier est introuvable : il a peut-être été déplacé ou supprimé." = "The file can't be found: it may have been moved or deleted.";
 "Le fichier est neutralisé et déplacé ; il reste restaurable depuis l'onglet Quarantaine." = "The file is neutralised and moved; it stays restorable from the Quarantine tab.";
 "le formulaire a besoin d'un autre site, bloqué : %@" = "the form needs another site, which is blocked: %@";
 "le formulaire demande un CAPTCHA : à remplir dans le navigateur" = "the form asks for a CAPTCHA: to fill in in the browser";
@@ -960,6 +980,7 @@
 "Le ranger dans le trousseau (Touch ID la prochaine fois)" = "Keep it in the keychain (Touch ID next time)";
 "Le rapport contient un résumé (par gravité, statut et type) puis chaque alerte avec sa date, son message, le fichier, l'empreinte SHA-256 et le processus en cause. Il ne quitte pas ce Mac : rien n'est envoyé." = "The report contains a summary (by severity, status and kind) then every alert with its date, message, file, SHA-256 hash and the process involved. It stays on this Mac: nothing is sent.";
 "Le renouvellement des demandes doit être 0 (jamais) ou compris entre 30 et 730 jours." = "Request renewal must be 0 (never) or between 30 and 730 days.";
+"Le risque baisse beaucoup, mais ne disparaît pas : le contenu peut rester trompeur (faux RIB, faux numéro)." = "The risk drops a lot, but doesn't disappear: the content can still deceive (fake bank details, fake phone number).";
 "Le serveur SMTP est requis en mode envoi automatique." = "The SMTP server is required for automatic sending.";
 "Le service n'a pas fourni ces données. Elles ne sont pas forcément vides." = "The service did not provide this data. It is not necessarily empty.";
 "Le service n'a pas pu préparer le rapport." = "The service could not prepare the report.";
@@ -983,6 +1004,7 @@
 "Lecture passive seulement" = "Passive reading only";
 "Les accès du dossier chiffré sont illisibles : utilisez le mot de passe." = "The encrypted folder's access data is unreadable: use the password.";
 "Les alertes ne s'affichent que dans l'app. Autorise les notifications de Parabellum dans Réglages Système." = "Alerts only show in the app. Allow Parabellum notifications in System Settings.";
+"Les annotations et les champs de formulaire sont absents de la copie : une valeur saisie peut manquer." = "Annotations and form fields are missing from the copy: a filled-in value may be absent.";
 "Les applications ouvertes gardent leurs fichiers : quitte-les pour un nettoyage complet." = "Open apps keep their files: quit them for a complete cleanup.";
 "Les binaires Apple et les applications signées par un Team ID de confiance ne sont jamais arrêtés." = "Apple binaries and apps signed by a trusted Team ID are never stopped.";
 "les champs ne sont pas dans un seul formulaire" = "the fields are not in a single form";
@@ -1152,6 +1174,7 @@
 "Numéro de série" = "Serial number";
 "Objet connecté" = "Connected object";
 "Ordinateur" = "Computer";
+"ou glisse un seul fichier ici" = "or drop a single file here";
 "Oublier" = "Forget";
 "Oublier cet appareil ?" = "Forget this device?";
 "Outils" = "Tools";
@@ -1167,9 +1190,11 @@
 "Ouvrir aussi avec Touch ID sur ce Mac" = "Also open with Touch ID on this Mac";
 "Ouvrir dans le navigateur" = "Open in the browser";
 "Ouvrir dans ~/Coffre plutôt que dans /Volumes" = "Open in ~/Coffre rather than in /Volumes";
+"Ouvrir en version sûre…" = "Open a safe version…";
 "Ouvrir Freebox OS" = "Open Freebox OS";
 "Ouvrir l'administration du routeur sur un réseau non fiable ?" = "Open the router administration on an untrusted network?";
 "Ouvrir la configuration du routeur" = "Open the router settings";
+"Ouvrir la copie" = "Open the copy";
 "ouvrir le coffre" = "open the vault";
 "Ouvrir le dossier chiffré" = "Open the Encrypted Folder";
 "ouvrir le dossier chiffré « %@ »" = "open the encrypted folder “%@”";
@@ -1184,6 +1209,7 @@
 "Ouvrir Raccourcis" = "Open Shortcuts";
 "Ouvrir Réglages" = "Open Settings";
 "Ouvrir Réglages Système" = "Open System Settings";
+"Ouvrir un document suspect" = "Open a suspicious document";
 "Ouvrir un dossier chiffré" = "Open an Encrypted Folder";
 "Ouvrir « %@ »" = "Open “%@”";
 "Page %lld / %lld" = "Page %lld / %lld";
@@ -1197,12 +1223,14 @@
 "Parabellum a besoin de votre autorisation pour %@." = "Parabellum needs your authorization to %@.";
 "Parabellum a besoin de votre autorisation pour réduire la protection." = "Parabellum needs your authorization to lower the protection.";
 "Parabellum a gelé ces programmes car ils se comportaient comme un rançongiciel. Arrête-les si tu ne les reconnais pas." = "Parabellum froze these programs because they behaved like ransomware. Stop them if you do not recognise them.";
+"Parabellum fait une copie en images du PDF dans un processus isolé, sans réseau ni accès à tes fichiers ; tu lis la copie, pas l'original." = "Parabellum makes an image-only copy of the PDF in an isolated process, with no network and no access to your files; you read the copy, not the original.";
 "Parabellum n'a encore rien signalé." = "Parabellum has not reported anything yet.";
 "Parabellum n'est pas prêt : réessaie dans un instant." = "Parabellum is not ready: try again in a moment.";
 "Parabellum observe vos habitudes jusqu'au %@ ; aucune alerte d'anomalie avant." = "Parabellum is learning your habits until %@; no anomaly alert before then.";
 "Parabellum oubliera ce qu'il a appris et ne signalera plus d'anomalie pendant la nouvelle période d'apprentissage." = "Parabellum will forget what it learned and will not report anomalies during the new learning period.";
 "Parabellum peut faire passer les DNS du Mac par un résolveur local (dnscrypt-proxy) qui bloque publicités, traqueurs et domaines malveillants dans toutes les apps, pas seulement le navigateur." = "Parabellum can route the Mac's DNS through a local resolver (dnscrypt-proxy) that blocks ads, trackers and malicious domains in every app, not just the browser.";
 "Parabellum protège ce Mac en orchestrant des outils open source éprouvés : ClamAV, YARA-X, eslogger (Endpoint Security), osquery, les outils d'Objective-See, dnscrypt-proxy et uBlock Origin Lite." = "Parabellum protects this Mac by orchestrating proven open source tools: ClamAV, YARA-X, eslogger (Endpoint Security), osquery, the Objective-See tools, dnscrypt-proxy and uBlock Origin Lite.";
+"Parabellum refuse de convertir un document avec les droits administrateur. Relance l'app normalement." = "Parabellum refuses to convert a document with administrator rights. Relaunch the app normally.";
 "Parabellum te prévient quand une menace est trouvée, qu'une nouvelle persistance apparaît ou qu'un nouveau clavier est branché, avec des boutons d'action directement dans la notification." = "Parabellum lets you know when a threat is found, a new persistence item appears or a new keyboard is plugged in, with action buttons right in the notification.";
 "Parabellum — clé de récupération du coffre\n\n" = "Parabellum — vault recovery key\n\n";
 "Parabellum — mot de passe du coffre" = "Parabellum — vault password";
@@ -1522,6 +1550,7 @@
 "Seulement sur secteur" = "Only on power adapter";
 "Seuls les %lld plus gros éléments sont affichés." = "Only the %lld largest items are shown.";
 "Seuls les 200 meilleurs résultats sont affichés : précise la recherche." = "Only the 200 best results are shown: refine the search.";
+"Seuls les PDF peuvent être convertis. Pour un document Word, demande un PDF à l'expéditeur, ou n'ouvre pas le fichier." = "Only PDFs can be converted. For a Word document, ask the sender for a PDF, or don't open the file.";
 "SHA-256" = "SHA-256";
 "SHA-256 %@ · uid %lld · mode %@" = "SHA-256 %@ · uid %lld · mode %@";
 "Si le résolveur local tombe, les DNS d'origine sont restaurés : Internet n'est jamais coupé." = "If the local resolver fails, the original DNS servers are restored: the Internet is never cut.";

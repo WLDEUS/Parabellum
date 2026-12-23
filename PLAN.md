@@ -261,3 +261,19 @@ n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
   - Done test: `cd app && swift test --filter IdentityTests` (macOS, CI)
   - Model: opus
   - Security review: non
+
+## Ouverture sûre de documents (docs/SAFE-DOCUMENTS.md)
+
+- [x] **T62 · Convertir un PDF suspect en images dans un processus isolé**
+  - Goal: `parabellum document convert <fichier.pdf>` écrit à côté de l'original un nouveau PDF fait seulement d'images, le document hostile n'étant lu que par un processus sans privilèges, sans réseau et borné en temps, mémoire et sortie, jamais par le daemon.
+  - Files: `crates/pb-core/src/seatbelt.rs`, `crates/pb-core/src/lib.rs`, `crates/pb-core/Cargo.toml`, `crates/pb-daemon/src/scanworker/sandbox.rs`, `crates/pb-cli/src/document/`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/main.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/Cargo.toml`, `Cargo.lock`, `crates/pb-cli/tests/document_sandbox.rs`, `.github/workflows/ci.yml`, `docs/SAFE-DOCUMENTS.md`
+  - Done test: `cargo test -p pb-cli --lib document::supervisor::tests::hostile_worker_leaves_no_output -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'` (puis, sur macOS : `cargo test -p pb-cli --test document_sandbox`)
+  - Model: opus
+  - Security review: oui
+
+- [x] **T63 · Écran « Ouvrir un document suspect »**
+  - Goal: L'écran Analyse et le menu Parabellum du Finder proposent de convertir un PDF suspect puis d'ouvrir la copie en images, en disant que le risque baisse sans disparaître et ce que la copie perd.
+  - Files: `app/Sources/Parabellum/Views/SafeDocumentViews.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/FinderActions.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Sources/ParabellumKit/SafeDocument.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/FinderExtension/ParabellumFinderSync.swift`, `app/Tests/ParabellumKitTests/SafeDocumentTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`, `README.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)
+  - Model: sonnet
+  - Security review: oui

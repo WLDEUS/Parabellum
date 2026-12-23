@@ -16,6 +16,7 @@ struct ScanView: View {
                 dropZone
                 quickTargets
                 fullScanRow
+                SafeDocumentRow()
                 if !model.activeJobs.isEmpty {
                     activeJobsView
                 }

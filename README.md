@@ -11,8 +11,9 @@ Antivirus personnel et open source pour **macOS 14+ sur Apple Silicon**. Un seul
 | Domaine | Ce que fait Parabellum | Briques |
 |---|---|---|
 | Analyse à la demande | Fichiers, dossiers, DMG (montés en lecture seule), PKG (dépaquetés), ZIP — ouverts par un processus non privilégié dans un bac à sable Seatbelt, jamais par le daemon root | Base de hash, YARA-X, ClamAV (`clamd` chargé à la demande, `clamscan` de secours) |
+| Documents suspects | Un PDF est converti en une copie composée seulement d'images, dans un processus isolé sans réseau ni accès au dossier personnel : écran Analyse, menu du Finder ou `parabellum document convert`. Le risque baisse sans disparaître ([détails](docs/SAFE-DOCUMENTS.md)) | CoreGraphics, Seatbelt |
 | Rapport des alertes | Export complet (résumé par gravité / statut / type, puis chaque alerte avec chemin, SHA-256, processus) en PDF, HTML, CSV, JSON ou Markdown, filtrable par période et gravité : Alertes › Exporter, ou `parabellum export-alerts` | Rendu par le daemon (`export_alerts`) |
-| Clic droit dans le Finder | Sous-menu « Parabellum » (extension Finder) et Actions rapides : analyser, supprimer les métadonnées (copie nettoyée), chiffrer un dossier, supprimer définitivement | Extension FinderSync + `NSServices` |
+| Clic droit dans le Finder | Sous-menu « Parabellum » (extension Finder) et Actions rapides : analyser, supprimer les métadonnées (copie nettoyée), chiffrer un dossier, supprimer définitivement ; dans le sous-menu seulement, ouvrir un PDF en version sûre | Extension FinderSync + `NSServices` |
 | Dossiers chiffrés | Un dossier devient `<nom>.coffre` : image disque APFS AES-256, copie vérifiée (SHA-256) avant suppression définitive de l'original ; ouverture par double-clic avec Touch ID (clé de la Secure Enclave), fichier clé ou mot de passe (secours, même sans Parabellum) | `hdiutil`, CryptoKit |
 | Suppression définitive | Réécriture aléatoire, renommage, suppression, puis suppression des instantanés Time Machine locaux pris depuis la création des fichiers (option, admin). Limites du SSD expliquées dans l'app ; FileVault reste la vraie garantie | `tmutil` |
 | Analyse complète | Tout le disque de démarrage (sauf le volume système scellé d'Apple), à la demande (`parabellum full-scan`) et automatiquement (par défaut chaque semaine, Mac inactif et sur secteur) ; fichiers iCloud non téléchargés ignorés ; volumes externes en option | Moteur Parabellum + ClamAV (clamd) |
@@ -78,6 +79,7 @@ Détails, choix et contrats : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Buil
 | `parabellum guard` / `guard snapshots` | État de la garde comportementale, instantanés APFS |
 | `parabellum privacy start` / `privacy requests` | Lance la campagne d'effacement RGPD, suit les demandes |
 | `parabellum privacy clean <fichiers>` | Copie sans métadonnées (GPS, EXIF, auteur) |
+| `parabellum document convert <fichier.pdf>` | Copie en images d'un PDF suspect, à côté de l'original |
 | `parabellum travel on` / `sudo parabellum travel off` | Mode Voyage : active / rétablit les réglages d'avant |
 | `open "parabellum://scan/downloads"` | Liens d'automatisation : `scan?path=…`, `scan/downloads`, `vpn/connect\|disconnect`, `travel/on\|off`, `pause?minutes=15`, `resume`, `update`, `open/<section>` (liste prête à copier dans Réglages > Raccourcis ; ce qui réduit la protection demande le mot de passe) |
 
