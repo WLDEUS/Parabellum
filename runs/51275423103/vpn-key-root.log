@@ -1,0 +1,68 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:82:1
+   |
+82 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:79:1
+   |
+79 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:80:1
+   |
+80 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:49:1
+   |
+49 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running tests/vpn_key.rs (target/aarch64-apple-darwin/release/build/pb-vpn/78000555ce5acd1f/out/vpn_key-78000555ce5acd1f)
+
+running 1 test
+
+thread 'usb_key_shares_the_connection_until_removed_or_revoked' (31728) panicked at crates/pb-vpn/tests/vpn_key.rs:288:9:
+sshd does not listen: Some("l'écoute des clés VPN s'est arrêtée : sshd: no hostkeys available -- exiting.")
+Unable to load host key: /private/var/db/pb vpn-key 6GiWzw/vpn-key/hote
+sshd: no hostkeys available -- exiting.
+Unable to load host key: /private/var/db/pb vpn-key 6GiWzw/vpn-key/hote
+sshd: no hostkeys available -- exiting.
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test usb_key_shares_the_connection_until_removed_or_revoked ... FAILED
+
+failures:
+
+failures:
+    usb_key_shares_the_connection_until_removed_or_revoked
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.75s
+
+error: test failed, to rerun pass `-p pb-vpn --test vpn_key`
