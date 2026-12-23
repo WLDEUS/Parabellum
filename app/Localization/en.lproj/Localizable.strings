@@ -371,6 +371,7 @@
 "Bloquer les nouveaux claviers jusqu'à approbation (expérimental)" = "Block new keyboards until approved (experimental)";
 "Bloquer les publicités" = "Block ads";
 "Bloquer les traqueurs et la télémétrie" = "Block trackers and telemetry";
+"Passer par un relais DNS privé" = "Use a private DNS relay";
 "Bloquer pubs, traqueurs et domaines malveillants pour tout le Mac" = "Block ads, trackers and malicious domains for the whole Mac";
 "Bloquer toutes les connexions entrantes (plus strict)" = "Block all incoming connections (stricter)";
 "Bloqué" = "Blocked";
@@ -930,6 +931,7 @@
 "LaunchAgents, LaunchDaemons, éléments de connexion, profils… apparaîtront ici." = "LaunchAgents, LaunchDaemons, login items, profiles… will appear here.";
 "LaunchDaemon" = "LaunchDaemon";
 "Le blocage des pubs YouTube est fait au mieux par uBlock Origin Lite (listes mises à jour par le Store). Le DNS seul ne suffit pas : pubs et vidéos partagent les mêmes domaines." = "YouTube ad blocking is done on a best-effort basis by uBlock Origin Lite (lists updated by the Store). DNS alone is not enough: ads and videos share the same domains.";
+"Le relais DNS privé (Réglages) cache ton adresse IP au résolveur." = "The private DNS relay (Settings) hides your IP address from the resolver.";
 "Le coffre est encore utilisé" = "The vault is still in use";
 "Le coffre est ouvert : il sera verrouillé de force (modifications non enregistrées perdues)." = "The vault is open: it will be force-locked (unsaved changes lost).";
 "Le coffre est vide." = "The vault is empty.";
@@ -986,6 +988,7 @@
 "les champs ne sont pas dans un seul formulaire" = "the fields are not in a single form";
 "Les deux mots de passe diffèrent." = "The two passwords differ.";
 "Les DNS système passent par dnscrypt-proxy en local ; s'il tombe, les DNS d'origine sont restaurés automatiquement." = "System DNS goes through dnscrypt-proxy locally; if it fails, the original DNS servers are restored automatically.";
+"Le résolveur ne voit plus ton adresse IP, et le relais ne voit pas les sites demandés. Ton fournisseur d'accès voit toujours à quels sites tu te connectes : ce n'est pas un VPN. Si les relais ne répondent plus, le DNS chiffré direct reprend, puis le relais est réessayé." = "The resolver no longer sees your IP address, and the relay does not see which sites are requested. Your internet provider still sees which sites you connect to: this is not a VPN. If the relays stop responding, direct encrypted DNS takes over, then the relay is tried again.";
 "Les domaines passent par le DNS de Parabellum (blocage DNS activé) et sont évalués en mémoire, jamais enregistrés. La référence comportementale reste sur ce Mac. Le blocage ne s'applique qu'aux verdicts du modèle entraîné, jamais aux règles de secours." = "Domains go through Parabellum's DNS (DNS blocking on) and are evaluated in memory, never recorded. The behaviour baseline stays on this Mac. Blocking only applies to the trained model's verdicts, never to the fallback rules.";
 "Les données affichées datent d'avant la coupure ; les actions échoueront jusqu'au retour du service. Relance : %@" = "The data shown dates from before the outage; actions will fail until the service is back. Restart: %@";
 "Les délais de relance et d'escalade doivent être compris entre 7 et 90 jours." = "Reminder and escalation delays must be between 7 and 90 days.";
@@ -1469,7 +1472,10 @@
 "Résolue" = "Resolved";
 "Résolveur local actif" = "Local resolver running";
 "Résolveur local arrêté" = "Local resolver stopped";
+"Relais DNS privé utilisé : le résolveur ne voit pas ton adresse IP" = "Private DNS relay in use: the resolver does not see your IP address";
+"Relais DNS privé non utilisé pour l'instant : le résolveur voit ton adresse IP" = "Private DNS relay not in use right now: the resolver sees your IP address";
 "Résolveurs amont (noms dnscrypt-proxy)" = "Upstream resolvers (dnscrypt-proxy names)";
+"Utilisés seulement sans relais" = "Used only without the relay";
 "Résultats" = "Results";
 "Résultats disponibles à la fin de l'analyse." = "Results available when the scan ends.";
 "Rétro-chasse" = "Retro-hunt";

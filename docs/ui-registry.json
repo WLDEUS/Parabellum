@@ -3688,7 +3688,7 @@
    "title": "NetworkView",
    "file": "app/Sources/Parabellum/Views/NetworkView.swift",
    "line": 4,
-   "end_line": 122,
+   "end_line": 135,
    "children": [
     "view:Card",
     "view:RefreshButton",
@@ -5437,7 +5437,7 @@
    "title": "SettingsView",
    "file": "app/Sources/Parabellum/Views/SettingsView.swift",
    "line": 6,
-   "end_line": 830,
+   "end_line": 844,
    "children": [
     "view:LanguageSettingsSection",
     "view:TravelSettingsSection",
@@ -5536,8 +5536,8 @@
    "kind": "view",
    "title": "FinderExtensionStatusView",
    "file": "app/Sources/Parabellum/Views/SettingsView.swift",
-   "line": 872,
-   "end_line": 912,
+   "line": 886,
+   "end_line": 926,
    "children": [],
    "parent": "view:SettingsView",
    "prev": "view:PanicResultCard",

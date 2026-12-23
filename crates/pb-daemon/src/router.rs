@@ -990,7 +990,11 @@ pub async fn set_dns(ctx: &Arc<Ctx>, enabled: bool) -> Result<DnsStatus, IpcErro
     let mut status = if enabled {
         ctx.backends.dns.enable(&cfg).await?
     } else {
-        ctx.backends.dns.disable().await?
+        DnsStatus {
+            // `disable` does not see the configuration: the choice is kept while DNS blocking is off.
+            private_relay: cfg.dns.private_relay,
+            ..ctx.backends.dns.disable().await?
+        }
     };
     crate::setup::save_config(&ctx.paths, &cfg)
         .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?;
