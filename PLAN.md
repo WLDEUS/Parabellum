@@ -125,7 +125,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-- [ ] **T10 · Agent RGPD : rebonds et authentification des courriels (PRIV-1, PRIV-2)**
+- [x] **T10 · Agent RGPD : rebonds et authentification des courriels (PRIV-1, PRIV-2)**
   - Goal: Un rebond non authentifié ne clôt une demande que par `MatchBy::MessageId` sur une demande existante ; seul l'`Authentication-Results` dont l'`authserv-id` est celui du fournisseur compte, son absence vaut échec, et `dmarc=pass` sans `header.from` correspondant est refusé.
   - Files: `crates/pb-privacy/src/lib.rs`, `crates/pb-privacy/src/agent/mod.rs`, `crates/pb-privacy/src/agent/parse.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-privacy --lib agent::tests::forged_bounce_and_foreign_auth_results_are_refused -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -153,7 +153,7 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: opus
   - Security review: oui
 
-- [ ] **T14 · Cache persistant écrit par le worker (AN-9)**
+- [x] **T14 · Cache persistant écrit par le worker (AN-9)**
   - Goal: Le worker ne peut écrire un verdict Clean persistant que pour un fichier d'une requête en cours, et ces entrées sont purgées après un plantage du worker.
   - Files: `crates/pb-daemon/src/scanworker/client.rs`, `docs/AUDIT-2026-12-21.md`
   - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::worker_cannot_persist_clean_for_foreign_key -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

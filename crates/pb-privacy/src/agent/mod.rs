@@ -10,7 +10,8 @@
 //! * the agent never sends a mail, never answers a broker and never reveals data: asking for an identity
 //!   document, more information or a web form always ends with **you** (`needs_you` / `needs_form`);
 //! * messages that match no request are not shown to the model at all;
-//! * a message whose DKIM/DMARC check failed at your mail provider is ignored (spoofed sender);
+//! * a message your mail provider did not authenticate (DKIM/DMARC) is ignored (spoofed sender), except a
+//!   bounce quoting the Message-ID of one of your letters;
 //! * a closed request (erased, refused, failed) is never reopened by a message.
 
 pub mod classify;
@@ -42,6 +43,8 @@ pub struct AgentFile {
     pub last_matched: u32,
     pub last_updated: u32,
     pub events: Vec<MailAgentEvent>,
+    /// Answers ignored for lack of the provider's authentication, since the last authenticated one.
+    pub unverified_ignored: u32,
     /// Message-IDs already handled (a message copied or re-delivered is not applied twice).
     pub seen: Vec<String>,
     /// Message on which the model failed last, and how many times in a row.
@@ -143,6 +146,72 @@ fn broker_domain(r: &StoredRequest) -> String {
         .unwrap_or_default()
 }
 
+/// Free mail domains: anyone gets an address there, so only the broker's exact address counts.
+fn is_free_mail(domain: &str) -> bool {
+    let site = classify::base_domain(domain);
+    matches!(
+        site.split('.').next(),
+        Some("gmail" | "googlemail" | "outlook" | "hotmail" | "live" | "yahoo" | "gmx")
+    ) || matches!(
+        site.as_str(),
+        "msn.com"
+            | "icloud.com"
+            | "me.com"
+            | "mac.com"
+            | "aol.com"
+            | "free.fr"
+            | "orange.fr"
+            | "wanadoo.fr"
+            | "sfr.fr"
+            | "neuf.fr"
+            | "bbox.fr"
+            | "laposte.net"
+            | "web.de"
+            | "mail.com"
+            | "proton.me"
+            | "protonmail.com"
+            | "yandex.com"
+            | "zoho.com"
+            | "zoho.eu"
+            | "zohomail.com"
+            | "mail.ru"
+            | "tutanota.com"
+            | "tuta.io"
+            | "hey.com"
+            | "fastmail.com"
+            | "fastmail.fm"
+    )
+}
+
+/// The sender belongs to the broker of this request: same site, or the very address on free mail.
+fn from_broker(m: &parse::ParsedMail, r: &StoredRequest) -> bool {
+    let d = broker_domain(r);
+    if is_free_mail(&d) {
+        let email = r.req.broker_email.as_deref().unwrap_or("");
+        return m.from.eq_ignore_ascii_case(email.trim());
+    }
+    !d.is_empty() && classify::same_site(&m.from_domain, &d)
+}
+
+/// Dated before the request was sent (with an hour of clock skew): it cannot answer it.
+fn predates(m: &parse::ParsedMail, r: &StoredRequest) -> bool {
+    matches!((m.date, r.req.sent_at), (Some(d), Some(s)) if d < s.saturating_sub(3600))
+}
+
+/// Closing a request on a match by reference or domain also needs your address in `To` / `Cc`: a real,
+/// signed confirmation the broker sent to someone else can be replayed to you.
+pub fn restrain(kind: ReplyKind, by: MatchBy, addressed: bool) -> ReplyKind {
+    let closes = matches!(
+        kind,
+        ReplyKind::Erased | ReplyKind::NoData | ReplyKind::Refused | ReplyKind::Bounce
+    );
+    if closes && by != MatchBy::MessageId && !addressed {
+        ReplyKind::Other
+    } else {
+        kind
+    }
+}
+
 /// Index of the request this message answers.
 pub fn match_request(m: &parse::ParsedMail, reqs: &[StoredRequest]) -> Option<(usize, MatchBy)> {
     // 1. Our Message-ID in In-Reply-To / References.
@@ -163,8 +232,8 @@ pub fn match_request(m: &parse::ParsedMail, reqs: &[StoredRequest]) -> Option<(u
             .map(|(i, _)| i)
             .collect();
         if let [i] = hits[..] {
-            let d = broker_domain(&reqs[i]);
-            if d.is_empty() || classify::same_site(&m.from_domain, &d) {
+            let r = &reqs[i];
+            if !predates(m, r) && (broker_domain(r).is_empty() || from_broker(m, r)) {
                 return Some((i, MatchBy::Reference));
             }
         }
@@ -177,16 +246,28 @@ pub fn match_request(m: &parse::ParsedMail, reqs: &[StoredRequest]) -> Option<(u
         .iter()
         .enumerate()
         .filter(|(_, x)| crate::requests::is_open(x.req.status) && x.req.sent_at.is_some())
-        .filter(|(_, x)| {
-            let d = broker_domain(x);
-            !d.is_empty() && classify::same_site(&m.from_domain, &d)
-        })
+        .filter(|(_, x)| from_broker(m, x) && !predates(m, x))
         .map(|(i, _)| i)
         .collect();
     match open[..] {
         [i] => Some((i, MatchBy::Domain)),
         _ => None,
     }
+}
+
+/// [`match_request`] for a message that may be acted on. An unauthenticated message is refused, unless it is
+/// a bounce (servers rarely sign them) quoting our unguessable Message-ID of an existing request.
+pub fn accept(m: &parse::ParsedMail, reqs: &[StoredRequest]) -> Option<(usize, MatchBy)> {
+    match_request(m, reqs)
+        .filter(|&(_, by)| !m.auth_failed || (m.bounce && by == MatchBy::MessageId))
+}
+
+/// Status note for the answers ignored because the provider's authentication was not found.
+pub fn ignored_note(count: u32) -> String {
+    format!(
+        "{count} courriel(s) ignoré(s) : authentification du fournisseur absente ou non reconnue \
+         (régler mail_agent.authserv_id)."
+    )
 }
 
 /// What a label does to a request: the only place where the agent changes anything.
@@ -361,6 +442,271 @@ pub(crate) mod tests {
             match_request(&mail("x@acme.example", "Hello", &[]), &two),
             None
         );
+    }
+
+    #[test]
+    fn forged_bounce_and_foreign_auth_results_are_refused() {
+        let reqs = vec![stored(A, "dpo@acme.example", RemovalStatus::Sent)];
+        let read = |host: &str, headers: &str, from: &str| {
+            let raw = format!(
+                "{headers}From: {from}\r\nSubject: Undelivered Mail [{}]\r\n\r\nx\r\n",
+                reference(A)
+            );
+            parse::parse_for(1, raw.as_bytes(), host, None, &[]).unwrap()
+        };
+        let quoting = |id: &str| format!("In-Reply-To: {}\r\n", message_id(id, 5, "me@gmail.com"));
+        let gmail = "imap.gmail.com";
+
+        // PRIV-1: an unauthenticated bounce quoting any `pb.<uuid>` must not fall back to the reference or
+        // the domain, both guessable.
+        for from in ["mailer-daemon@acme.example", "dpo@acme.example"] {
+            let m = read(gmail, &quoting(B), from);
+            assert!(m.auth_failed && match_request(&m, &reqs).is_some());
+            assert_eq!(accept(&m, &reqs), None);
+        }
+        let m = read(gmail, "", "mailer-daemon@acme.example");
+        assert!(m.bounce && accept(&m, &reqs).is_none());
+        // Our Message-ID of an existing request: the only way in, and for bounces only.
+        let m = read(gmail, &quoting(A), "mailer-daemon@googlemail.com");
+        assert_eq!(accept(&m, &reqs), Some((0, MatchBy::MessageId)));
+        let m = read(gmail, &quoting(A), "dpo@acme.example");
+        assert!(!m.bounce && accept(&m, &reqs).is_none());
+
+        // PRIV-2: only the provider's Authentication-Results counts.
+        let ar = |id: &str, res: &str| format!("Authentication-Results: {id}; {res}\r\n");
+        let pass = "dmarc=pass header.from=acme.example";
+        let failed =
+            |host: &str, headers: &str| read(host, headers, "dpo@acme.example").auth_failed;
+        assert!(!failed(gmail, &ar("mx.google.com", pass)));
+        // The topmost header must be the provider's: further down, anything may be the sender's.
+        assert!(failed(
+            gmail,
+            &(ar("evil.example", "dmarc=fail") + &ar("mx.google.com", pass))
+        ));
+        let forged_below = ar("mx.real-id.example", "dmarc=fail") + &ar("mx1.free.fr", pass);
+        let m = read("imap.free.fr", &forged_below, "dpo@acme.example");
+        assert!(m.auth_failed && m.unverified);
+        // Split verdicts of one provider are read together, up to the first other header.
+        let icloud = "imap.mail.me.com";
+        let spf = ar("spf.icloud.com", "spf=pass");
+        assert!(!failed(
+            icloud,
+            &(spf.clone() + &ar("dmarc.icloud.com", pass))
+        ));
+        assert!(failed(
+            icloud,
+            &(spf.clone() + "X-Other: 1\r\n" + &ar("dmarc.icloud.com", pass))
+        ));
+        assert!(failed(
+            icloud,
+            &(ar("dmarc.icloud.com", "dmarc=fail") + &ar("dkim-verifier.icloud.com", pass))
+        ));
+        // A header forged just below the provider's, under its `authserv-id`, adds nothing.
+        let dkim = "dkim=pass header.d=acme.example";
+        for (host, id) in [
+            (gmail, "mx.google.com"),
+            ("imap.free.fr", "mx1-g20.free.fr"),
+        ] {
+            for real in ["spf=pass; dkim=none", "spf=pass", "dkim=fail"] {
+                for forged in [pass, dkim] {
+                    assert!(failed(host, &(ar(id, real) + &ar(id, forged))), "{real}");
+                }
+            }
+        }
+        for (real, forged) in [("dkim-verifier", "dkim-verifier"), ("dmarc", "dmarc")] {
+            let headers = ar(&format!("{real}.icloud.com"), "dkim=fail; dmarc=none")
+                + &ar(&format!("{forged}.icloud.com"), &format!("{dkim}; {pass}"));
+            assert!(failed(icloud, &headers), "{real}");
+        }
+        // Each iCloud header only speaks for its own method.
+        assert!(failed(
+            icloud,
+            &ar("spf.icloud.com", &format!("{dkim}; {pass}"))
+        ));
+        assert!(failed(icloud, &ar("dmarc.icloud.com", dkim)));
+        assert!(!failed(
+            icloud,
+            &(ar("dmarc.icloud.com", "dmarc=none") + &ar("dkim-verifier.icloud.com", dkim))
+        ));
+        assert!(!failed("imap.zoho.com", &ar("mx.zohomail.com", pass)));
+        assert!(!failed("imap.zoho.eu", &ar("mx.zohomail.eu", pass)));
+        assert!(!failed("imap.aol.com", &ar("mta1.mail.yahoo.com", pass)));
+        assert!(failed(gmail, &ar("evil.example", pass)));
+        assert!(failed(gmail, &ar("x.google.com", pass)));
+        assert!(failed(gmail, &ar("evil.example (mx.google.com)", pass)));
+        assert!(failed(
+            gmail,
+            &(ar("mx.google.com", "dmarc=fail header.from=acme.example")
+                + &ar("mx.google.com", pass))
+        ));
+        assert!(failed(gmail, &ar("mx.google.com", "dmarc=pass")));
+        assert!(failed(
+            gmail,
+            &ar("mx.google.com", "dmarc=pass header.from=evil.example")
+        ));
+        // No authserv-id, or a provider that cannot be told from the host: refused.
+        assert!(failed(
+            gmail,
+            &format!("Authentication-Results: {pass}\r\n")
+        ));
+        for host in ["", "localhost", "127.0.0.1", "::1"] {
+            assert!(failed(host, &ar("mx.google.com", pass)), "{host}");
+        }
+        // Other providers: same site as the IMAP host, or their known identifiers.
+        for (host, id) in [
+            ("imap.free.fr", "mx1-g20.free.fr"),
+            ("imap.mail.me.com", "dmarc.icloud.com"),
+            ("imap.fastmail.com", "mx4.messagingengine.com"),
+        ] {
+            assert!(!failed(host, &ar(id, pass)), "{host}");
+            assert!(failed(host, &ar("mx.google.com", pass)), "{host}");
+        }
+    }
+
+    struct NoHooks;
+    impl crate::PrivacyHooks for NoHooks {
+        fn alert(&self, _: crate::PrivacyAlert) {}
+    }
+
+    /// Ignored messages must never reach the model.
+    struct NoModel;
+    #[async_trait::async_trait]
+    impl classify::Classifier for NoModel {
+        fn name(&self) -> String {
+            "none".into()
+        }
+        async fn classify(
+            &self,
+            _: &classify::ClassifyInput<'_>,
+        ) -> Result<classify::Classification, String> {
+            panic!("called for an unauthenticated message")
+        }
+    }
+
+    #[tokio::test]
+    async fn ignored_unverified_answers_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let svc = crate::PrivacyService::new(
+            pb_core::paths::Paths::with_root(dir.path()),
+            std::sync::Arc::new(NoHooks),
+        );
+        svc.state.lock().await.requests.requests =
+            vec![stored(A, "dpo@acme.example", RemovalStatus::Sent)];
+        let read = |uid, headers: &str, from: &str, authserv_id| {
+            let raw = format!("{headers}From: {from}\r\nSubject: Re\r\n\r\nx\r\n");
+            let m = parse::parse_for(uid, raw.as_bytes(), "imap.free.fr", authserv_id, &[]);
+            (uid, m)
+        };
+        let ar = |id: &str, res: &str| format!("Authentication-Results: {id}; {res}\r\n");
+        let pass = "dmarc=pass header.from=acme.example";
+        // The option replaces what the IMAP host says, and only the exact value counts.
+        let option = Some("mx.hoster.example");
+        let ok = |id: &str| {
+            !read(1, &ar(id, pass), "dpo@acme.example", option)
+                .1
+                .unwrap()
+                .auth_failed
+        };
+        assert!(ok("mx.hoster.example") && ok("MX.Hoster.example 1"));
+        assert!(!ok("mx1.free.fr") && !ok("a.mx.hoster.example") && !ok("hoster.example"));
+        // Microsoft gives no authserv-id: refused, option or not.
+        for option in [None, option] {
+            let raw = format!("Authentication-Results: spf=pass; {pass}\r\n");
+            let m = read(1, &raw, "dpo@acme.example", option).1.unwrap();
+            assert!(m.auth_failed && m.unverified);
+        }
+
+        let items = vec![
+            read(1, "", "dpo@acme.example", None),
+            read(2, &ar("mx.other.example", pass), "dpo@acme.example", None),
+            // The provider's own "fail" is a spoof, not a setting to fix; unrelated mail is not counted.
+            read(
+                3,
+                &ar("mx1.free.fr", "dmarc=fail"),
+                "dpo@acme.example",
+                None,
+            ),
+            read(4, "", "news@shop.example", None),
+        ];
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        svc.agent_process("k", 1, items, &NoModel, &cancel, 9).await;
+        let status = svc.agent_status(Default::default()).await;
+        assert_eq!(status.last_error, Some(ignored_note(2)));
+        assert!(status.events.is_empty());
+        assert_eq!(svc.state.lock().await.agent.last_uid, 4);
+        // Still shown after a run with nothing new, until an authenticated answer is read.
+        svc.agent_process("k", 1, vec![], &NoModel, &cancel, 10)
+            .await;
+        let status = svc.agent_status(Default::default()).await;
+        assert_eq!(status.last_error, Some(ignored_note(2)));
+        let bounce = format!(
+            "In-Reply-To: {}\r\n{}",
+            message_id(A, 5, "me@free.fr"),
+            ar("mx1.free.fr", pass)
+        );
+        let ok = read(5, &bounce, "dpo@acme.example", None);
+        let ok = (ok.0, ok.1.map(|m| parse::ParsedMail { bounce: true, ..m }));
+        svc.agent_process("k", 1, vec![ok], &NoModel, &cancel, 11)
+            .await;
+        let status = svc.agent_status(Default::default()).await;
+        assert_eq!(status.last_error, None);
+    }
+
+    #[test]
+    fn replays_and_free_mail_do_not_close_requests() {
+        use ReplyKind as K;
+        // Signed by the broker but addressed to someone else: only our Message-ID closes.
+        let read = |to: &str| {
+            let raw = format!(
+                "Authentication-Results: mx1.free.fr; dmarc=pass header.from=acme.example\r\nDelivered-To: me@free.fr\r\nTo: {to}\r\nFrom: dpo@acme.example\r\nSubject: done\r\n\r\nx\r\n"
+            );
+            parse::parse_for(1, raw.as_bytes(), "imap.free.fr", None, &["me@free.fr"]).unwrap()
+        };
+        assert!(!read("attacker@evil.example").addressed);
+        assert!(!read("me@free.fr\r\nTo: attacker@evil.example").addressed);
+        assert!(read("Me <ME@free.fr>").addressed);
+        // An unset address of yours matches nothing, not even an empty one.
+        for to in ["x <>", "<>", ""] {
+            let raw = format!("To: {to}\r\nCc: x <>\r\nFrom: a@b.example\r\n\r\nx\r\n");
+            let m = parse::parse_for(1, raw.as_bytes(), "imap.free.fr", None, &["", " "]).unwrap();
+            assert!(!m.addressed, "{to:?}");
+        }
+        for by in [MatchBy::Domain, MatchBy::Reference] {
+            for k in [K::Erased, K::NoData, K::Refused, K::Bounce] {
+                assert_eq!(restrain(k, by, false), K::Other);
+                assert_eq!(restrain(k, by, true), k);
+            }
+            assert_eq!(restrain(K::FormRequired, by, false), K::FormRequired);
+        }
+        assert_eq!(restrain(K::Erased, MatchBy::MessageId, false), K::Erased);
+
+        // A broker writing from a free mail domain: its exact address only.
+        let reqs = vec![stored(A, "acme.privacy@gmail.com", RemovalStatus::Sent)];
+        let subject = format!("Re [{}]", reference(A));
+        for s in ["Re", subject.as_str()] {
+            assert_eq!(match_request(&mail("evil@gmail.com", s, &[]), &reqs), None);
+            assert!(match_request(&mail("acme.privacy@gmail.com", s, &[]), &reqs).is_some());
+        }
+    }
+
+    #[test]
+    fn old_messages_do_not_match_newer_requests() {
+        let mut r = stored(A, "dpo@acme.example", RemovalStatus::Sent);
+        r.req.sent_at = Some(1_000_000);
+        let reqs = vec![r];
+        let subject = format!("Re [{}]", reference(A));
+        for s in ["Re", subject.as_str()] {
+            let mut m = mail("dpo@acme.example", s, &[]);
+            m.date = Some(900_000);
+            assert_eq!(match_request(&m, &reqs), None);
+            m.date = Some(1_000_100);
+            assert!(match_request(&m, &reqs).is_some());
+        }
+        // Without a Message-ID, the same message keeps the same key.
+        let raw = b"From: a@b.example\r\nSubject: x\r\n\r\ny\r\n";
+        let id = parse::parse(1, raw).unwrap().message_id.unwrap();
+        assert!(id.starts_with("sha256:"));
+        assert_eq!(parse::parse(2, raw).unwrap().message_id, Some(id));
     }
 
     #[test]
