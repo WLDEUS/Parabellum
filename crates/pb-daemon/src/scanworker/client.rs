@@ -847,8 +847,9 @@ pub fn attach_allowed(image: &Path, roots: &[PathBuf], mount_root: &Path) -> boo
     {
         return false;
     }
-    let s = image.to_string_lossy();
-    image.starts_with(mount_root) || path_allowed(&s, roots)
+    // Une image est un fichier : elle se compare telle quelle aux racines du scan.
+    image.is_absolute()
+        && (image.starts_with(mount_root) || roots.iter().any(|r| image.starts_with(r)))
 }
 
 impl Conn {
