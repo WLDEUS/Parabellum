@@ -276,6 +276,8 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
     /// Obsidian notes folder (`~/…`, empty = no notes).
     public var notesDir: String = "~/Documents/Parabellum RGPD"
     public var maxMessagesPerRun: Int = 50
+    /// Exact `authserv-id` of the mail provider. Not shown in the app; set in the daemon's config file.
+    public var authservId: String?
 
     public init() {}
 
@@ -291,6 +293,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         case intervalHours = "interval_hours"
         case notesDir = "notes_dir"
         case maxMessagesPerRun = "max_messages_per_run"
+        case authservId = "authserv_id"
     }
 
     public init(from decoder: Decoder) throws {
@@ -308,6 +311,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         intervalHours = try c.decodeOr(.intervalHours, intervalHours)
         notesDir = try c.decodeOr(.notesDir, notesDir)
         maxMessagesPerRun = try c.decodeOr(.maxMessagesPerRun, maxMessagesPerRun)
+        authservId = try c.decodeIfPresent(String.self, forKey: .authservId)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -328,6 +332,11 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         try c.encode(intervalHours, forKey: .intervalHours)
         try c.encode(notesDir, forKey: .notesDir)
         try c.encode(maxMessagesPerRun, forKey: .maxMessagesPerRun)
+        if let authservId {
+            try c.encode(authservId, forKey: .authservId)
+        } else {
+            try c.encodeNil(forKey: .authservId)
+        }
     }
 
     /// Same rules as `MailAgentConfig::validate` in Rust (messages in French).

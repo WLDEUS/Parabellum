@@ -56,15 +56,14 @@ pub fn embedded_public_key() -> Option<&'static str> {
 }
 
 /// Key that verifies Parabellum `.pkg` self-updates (installed as root): the dedicated release key
-/// when one was compiled in, so the DB-signing key (exposed to the nightly feed processing) can never
-/// sign an installer. Builds made before the release key existed fall back to the DB key.
+/// only, so the DB-signing key (exposed to the nightly feed processing) can never sign an installer.
+/// `None` (no release key at build time, or the DB key given as release key) ⇒ no app update (UPD-3).
 pub fn release_public_key() -> Option<&'static str> {
-    EMBEDDED_RELEASE_PUBKEY.or(EMBEDDED_PUBKEY)
+    release_key(EMBEDDED_RELEASE_PUBKEY, EMBEDDED_PUBKEY)
 }
 
-/// True when the self-update key is the dedicated release key (not the DB-key fallback).
-pub fn has_dedicated_release_key() -> bool {
-    EMBEDDED_RELEASE_PUBKEY.is_some()
+fn release_key<'a>(release: Option<&'a str>, db: Option<&str>) -> Option<&'a str> {
+    release.filter(|r| Some(*r) != db)
 }
 
 /// Message shown when no signing key was compiled in.
@@ -117,4 +116,22 @@ pub enum UpdateError {
     Io(#[from] std::io::Error),
     #[error("JSON : {0}")]
     Json(#[from] serde_json::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Audit UPD-3: the DB key never verifies an installer.
+    #[test]
+    fn no_release_key_means_no_app_update_key() {
+        assert_eq!(release_key(None, Some("db")), None);
+        assert_eq!(release_key(None, None), None);
+        assert_eq!(release_key(Some("db"), Some("db")), None);
+        assert_eq!(release_key(Some("release"), Some("db")), Some("release"));
+        assert_eq!(release_key(Some("release"), None), Some("release"));
+        // The keys committed in this repository are two different ones.
+        assert!(release_public_key().is_some());
+        assert_ne!(release_public_key(), embedded_public_key());
+    }
 }

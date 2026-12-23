@@ -48,6 +48,13 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+- [x] **T34 · Un refus du service se lit « indisponible »**
+  - Goal: Quand le chargement d'une liste a échoué et que rien n'est affichable, l'écran dit que les données sont indisponibles (avec un bouton pour réessayer) au lieu d'un message rassurant de liste vide ou de compteurs à zéro.
+  - Files: `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/Views/CommonViews.swift`, `app/Sources/Parabellum/Views/DailyReportCard.swift`, `app/Sources/Parabellum/Views/QuarantineView.swift`, `app/Sources/Parabellum/Views/PersistenceView.swift`, `app/Sources/Parabellum/Views/DevicesView.swift`, `app/Sources/Parabellum/Views/ComponentsView.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/Views/GuardView.swift`, `app/Sources/Parabellum/Views/VpnView.swift`, `app/Sources/Parabellum/Views/PrivacyView.swift`, `app/Sources/Parabellum/Views/PrivacyToolsViews.swift`, `app/Sources/Parabellum/Views/PermissionsView.swift`, `app/Sources/Parabellum/Views/LanView.swift`, `app/Sources/Parabellum/Views/ReportView.swift`, `app/Localization/en.lproj/Localizable.strings`
+  - Done test: `for k in daily-report daily-reports quarantine persistence devices components jobs snapshots networks privacy breaches; do grep -rqF "loadFailed(\"$k\")" app/Sources/Parabellum/Views || { echo "manque $k"; exit 1; }; done; grep -qF 'store.report == nil' app/Sources/Parabellum/Views/PermissionsView.swift && grep -q '"Données indisponibles" = ' app/Localization/en.lproj/Localizable.strings`
+  - Model: sonnet
+  - Security review: non
+
 ## Agent RGPD : modèle local plus sûr et plus utile
 
 - [x] **T50 · Réponses RGPD : preuve citée et contre-vérification**

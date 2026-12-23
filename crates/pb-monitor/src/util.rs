@@ -354,6 +354,20 @@ pub(crate) fn unix_secs(t: std::time::SystemTime) -> i64 {
         .unwrap_or(0)
 }
 
+/// Writes an executable script for a test. A child process does the writing: a write descriptor opened
+/// here could be inherited by a command another test is starting, and running the script would then fail
+/// with "Text file busy".
+#[cfg(test)]
+pub(crate) fn write_test_script(path: &Path, body: &str) {
+    let status = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(body)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

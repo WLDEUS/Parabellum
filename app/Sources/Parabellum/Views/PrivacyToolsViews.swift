@@ -50,7 +50,11 @@ struct BreachesTab: View {
                     .disabled(model.isBusy("breach-check") || model.config?.breach.emails.isEmpty != false)
                     Spacer()
                 }
-                if model.breaches.isEmpty {
+                if model.breaches.isEmpty && model.loadFailed("breaches") {
+                    DataUnavailableRow {
+                        Task { await model.refresh(section: .privacy, force: true) }
+                    }
+                } else if model.breaches.isEmpty {
                     Text("Aucune fuite connue pour l'instant.").foregroundStyle(.secondary)
                 } else {
                     ForEach(model.breaches) { finding in
