@@ -56,6 +56,8 @@ struct ReportView: View {
                         systemImage: "chart.bar.xaxis",
                         description: Text(store.lastError ?? "")
                     )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 40)
                 }
             }
             .padding(20)

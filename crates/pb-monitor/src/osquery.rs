@@ -538,9 +538,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
         let fake = d.path().join("osqueryi");
-        std::fs::write(&fake, "#!/bin/sh\nprintf '[{\"home\":\"%s\",\"dir\":\"%s\",\"conf\":\"%s\"}]' \"$HOME\" \"$(ls -ld \"$HOME\")\" \"$(ls -l \"$HOME/empty.conf\" | cut -c1-10)\"\n").unwrap();
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::util::write_test_script(&fake, "#!/bin/sh\nprintf '[{\"home\":\"%s\",\"dir\":\"%s\",\"conf\":\"%s\"}]' \"$HOME\" \"$(ls -ld \"$HOME\")\" \"$(ls -l \"$HOME/empty.conf\" | cut -c1-10)\"\n");
+        use std::os::unix::fs::MetadataExt;
         let pack = r#"{"queries":{"q":{"query":"SELECT 1;"}}}"#;
         let res = run_pack(&fake, pack, Duration::from_secs(10), state.path());
         let row = &res[0].rows[0];
@@ -569,9 +568,8 @@ mod tests {
         // A stand-in "osqueryi" (a shell script) prints a fixed JSON array; checks plumbing.
         let d = tempfile::tempdir().unwrap();
         let fake = d.path().join("osqueryi");
-        std::fs::write(&fake, "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\ncase \"$last\" in\n  *fail*) echo 'Error: no such table: nope' >&2; exit 1;;\n  *) echo '[{\"a\":\"1\"},{\"a\":2}]';;\nesac\n").unwrap();
+        crate::util::write_test_script(&fake, "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\ncase \"$last\" in\n  *fail*) echo 'Error: no such table: nope' >&2; exit 1;;\n  *) echo '[{\"a\":\"1\"},{\"a\":2}]';;\nesac\n");
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let pack = r#"{"queries":{"ok":{"query":"SELECT a FROM t;","description":"d"},"ko":{"query":"SELECT fail FROM nope;"}}}"#;
         let res = run_pack(&fake, pack, Duration::from_secs(10), d.path());
         assert_eq!(res.len(), 2);
@@ -580,7 +578,8 @@ mod tests {
         assert_eq!(ok.rows[1]["a"], "2");
         assert_eq!(ok.description.as_deref(), Some("d"));
         let ko = res.iter().find(|r| r.query == "ko").unwrap();
-        assert!(ko.error.as_deref().unwrap().contains("no such table"));
+        let error = ko.error.as_deref().unwrap();
+        assert!(error.contains("no such table"), "{error}");
         let bad = run_pack(&fake, "not json", Duration::from_secs(1), d.path());
         assert!(bad[0].error.is_some());
         // an untrusted (non-root-owned or world-writable) binary is never selected
