@@ -186,14 +186,14 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
 Un seul geste verrouille le coffre et les dossiers chiffrés, coupe le réseau et verrouille le Mac. Rien
 n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
 
-- [ ] **T60 · Coupure réseau du bouton panique (service)**
+- [x] **T60 · Coupure réseau du bouton panique (service)**
   - Goal: Le service coupe tout le réseau (sauf la boucle locale) par une ancre pf à lui, la garde si le service redémarre, la retire au redémarrage du Mac, sur demande d'un administrateur ou à la désinstallation, et la commande `parabellum panic status|restore` permet de la lever sans l'app.
   - Files: `crates/pb-vpn/src/netcut.rs`, `crates/pb-vpn/src/lib.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/src/model.rs`, `crates/pb-daemon/src/panic.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-cli/src/panic.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `scripts/uninstall.sh`
   - Done test: `cargo test -p pb-vpn --lib netcut::tests::kept_after_a_crash_removed_after_a_reboot -- --exact 2>&1 | grep -q 'test result: ok. 1 passed' && cargo test -p pb-core --lib ipc::tests::panic_requests -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
 
-- [ ] **T61 · Verrouiller tous les dossiers chiffrés ouverts (CLI)**
+- [x] **T61 · Verrouiller tous les dossiers chiffrés ouverts (CLI)**
   - Goal: `parabellum vault lock-all --force` verrouille le coffre et chaque paquet `.coffre` ouvert, sans toucher aux autres images disque, et dit lesquels ont résisté.
   - Files: `crates/pb-cli/src/vault/mod.rs`, `crates/pb-cli/src/vault/command.rs`, `crates/pb-cli/src/vault/tests.rs`
   - Done test: `cargo test -p pb-cli --lib vault::tests::lock_all_locks_only_our_images -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`

@@ -271,6 +271,12 @@ impl NetCut {
         self.release_token(token).await;
         let _ = fsutil::remove(&self.dir.join(RULES_FILE));
         fsutil::remove(&self.state_path()).map_err(|e| {
+            // Still there: without a boot session, the next daemon discards it instead of cutting again.
+            let _ = self.save(&NetCutRecord {
+                token: None,
+                since: 0,
+                boot: None,
+            });
             failed(format!(
                 "Réseau rétabli, mais l'état de la coupure n'a pas pu être effacé : {e}"
             ))

@@ -184,7 +184,12 @@ final class PanicStore: ObservableObject {
 
     private nonisolated static func lockVaults(_ location: VaultLocation) async -> (result: PanicVaultResult?, error: String?) {
         do {
-            return (try await VaultCLI.lockAll(location), nil)
+            let first = try await VaultCLI.lockAll(location)
+            // An unlock already under way is not listed yet and would mount behind the locked screen.
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            let second = try await VaultCLI.lockAll(location)
+            let locked = Set(first.locked).union(second.locked).subtracting(second.failed.map(\.path))
+            return (PanicVaultResult(locked: locked.sorted(), failed: second.failed), nil)
         } catch {
             return (nil, error.localizedDescription)
         }
