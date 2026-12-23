@@ -1,0 +1,7 @@
+
+running 1 test
+Wi-Fi: Unknown, wired ports: 1
+test identity::tests::real_macos_names_roundtrip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 300 filtered out; finished in 1.10s
+
