@@ -27,7 +27,6 @@
 "%@ · gravité %@" = "%@ · severity %@";
 "%@ · Ollama %@" = "%@ · Ollama %@";
 "%@ — %lld appareil(s)" = "%@ — %lld device(s)";
-"%@ — les commandes qui modifient l'état ne sont acceptées que depuis l'app installée dans /Applications." = "%@ — commands that change the state are only accepted from the app installed in /Applications.";
 "%lld (gérés dans la section VPN)" = "%lld (managed in the VPN section)";
 "%lld alerte" = "%lld alert";
 "%lld alerte(s) déjà résolue(s) ignorée(s)." = "%lld already resolved alert(s) skipped.";
@@ -1315,6 +1314,7 @@
 "redimensionner le coffre" = "resize the vault";
 "Refus" = "Refusal";
 "Refusé" = "Refused";
+"Refusé par le service : il n'accepte cette demande que de l'app installée dans /Applications." = "Refused by the service: it only accepts this request from the app installed in /Applications.";
 "Refusée" = "Refused";
 "Relance sans réponse après" = "Reminder without reply after";
 "Relancer" = "Remind";

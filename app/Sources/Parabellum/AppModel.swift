@@ -750,10 +750,13 @@ final class AppModel {
         }
         if let clientError = error as? DaemonClientError {
             if case .daemon(let ipcError) = clientError, ipcError.code == .permissionDenied {
-                return (
-                    String(localized: "\(ipcError.message) — les commandes qui modifient l'état ne sont acceptées que depuis l'app installée dans /Applications."),
-                    true
-                )
+                // The service's own access rule gets the app's (translated) explanation. Its other refusals
+                // (file of Parabellum, binary signed by Apple…) already say why.
+                let accessRule = ipcError.message.hasPrefix("commande réservée à root") // l10n-ignore: text sent by the service
+                let message = accessRule
+                    ? String(localized: "Refusé par le service : il n'accepte cette demande que de l'app installée dans /Applications.")
+                    : ipcError.message
+                return (message, true)
             }
             return (clientError.errorDescription ?? String(localized: "Erreur"), true)
         }

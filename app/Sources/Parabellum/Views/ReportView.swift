@@ -51,11 +51,15 @@ struct ReportView: View {
                 } else if store.isLoading {
                     ProgressView("Chargement du rapport…").frame(maxWidth: .infinity).padding(40)
                 } else {
-                    ContentUnavailableView(
-                        "Rapport indisponible",
-                        systemImage: "chart.bar.xaxis",
-                        description: Text(store.lastError ?? "")
-                    )
+                    ContentUnavailableView {
+                        Label("Rapport indisponible", systemImage: "chart.bar.xaxis")
+                    } description: {
+                        Text(store.lastError ?? "")
+                    } actions: {
+                        Button("Réessayer") {
+                            Task { await store.load() }
+                        }
+                    }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
                 }
