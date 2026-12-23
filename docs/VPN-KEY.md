@@ -25,12 +25,18 @@ Le port d'écoute (8822 par défaut) n'est ouvert que s'il existe au moins une c
 
 ## Mise en route
 
+Lancer `sudo` avec le chemin complet : un programme malveillant peut placer un faux `parabellum` ailleurs.
+
+```sh
+PB="/Library/Application Support/Parabellum/bin/parabellum"
+```
+
 1. Sur la box, rediriger le port TCP 8822 vers le Mac. Inutile si les deux ordinateurs sont sur le même
    réseau : donner alors l'adresse locale du Mac à la création de la clé.
-2. `sudo parabellum vpn key create Bureau --to /Volumes/MACLE`, ou l'écran VPN de l'app. Noter le code : il
+2. `sudo "$PB" vpn key create Bureau --to /Volumes/MACLE`, ou l'écran VPN de l'app. Noter le code : il
    n'est affiché qu'une fois. Le transmettre séparément de la clé.
 3. Sur l'autre ordinateur, ouvrir le dossier `Cle-VPN` et lancer le fichier de démarrage de son système.
-4. `sudo parabellum vpn key` montre si la clé est branchée ; `sudo parabellum vpn key use <id>` puis `parabellum vpn connect`.
+4. `sudo "$PB" vpn key` montre si la clé est branchée ; `sudo "$PB" vpn key use <id>` puis `parabellum vpn connect`.
 
 Pour arrêter, côté distant : Ctrl-C ou fermer la fenêtre. Sur macOS et Linux, retirer la clé suffit aussi.
 
@@ -46,7 +52,7 @@ Ce que contient la clé :
 
 Le nom donné à la clé n'y figure pas, ni aucun nom de personne.
 
-Quoi faire : `sudo parabellum vpn key revoke <id>` ou « Révoquer » dans l'app. La clé est refusée tout de suite
+Quoi faire : `sudo "$PB" vpn key revoke <id>` ou « Révoquer » dans l'app. La clé est refusée tout de suite
 et la connexion en cours est coupée. Sans intervention, une clé expire d'elle-même (90 jours par défaut, un an
 au plus). La clé privée et le code ne sont conservés nulle part sur le Mac : une clé perdue ne se recopie pas,
 on en crée une autre.

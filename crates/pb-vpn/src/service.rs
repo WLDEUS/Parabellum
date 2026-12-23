@@ -1092,7 +1092,7 @@ impl VpnService {
                 title: "VPN coupé : Internet bloqué par le coupe-circuit".into(),
                 message: "Le tunnel est tombé ; le coupe-circuit bloque le trafic jusqu'à la reconnexion. Sur un \
                           Wi-Fi à portail captif (hôtel, gare), connectez-vous d'abord : désactivez temporairement le \
-                          coupe-circuit (Parabellum > VPN, ou `sudo parabellum vpn disconnect`), puis réactivez-le."
+                          coupe-circuit (Parabellum > VPN), puis réactivez-le."
                     .into(),
                 network_id: rt.current_network.clone(),
                 key: "killswitch-blocking".into(),

@@ -614,7 +614,8 @@ fn vpn_key_create(
             return Err(e.into());
         }
     };
-    c.set_timeout(Some(usual))?;
+    // Not fatal: leaving here would keep a key nobody has.
+    let _ = c.set_timeout(Some(usual));
     // The files belong to the user who ran sudo. The daemon read this connection's credentials when it
     // was opened, so a revocation is still accepted afterwards.
     let written = drop_root_to_sudo_user().and_then(|()| write_key_files(to, &bundle.files));

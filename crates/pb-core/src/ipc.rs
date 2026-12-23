@@ -699,6 +699,15 @@ pub fn hide_vpn_status(s: VpnStatus) -> VpnStatus {
     {
         s.message = Some(HIDDEN.into());
     }
+    // Always: the result outlives the exit it was measured through.
+    if let Some(t) = s.last_leak_test.as_mut() {
+        t.public_ipv4 = None;
+        t.public_ipv6 = None;
+        t.home_ipv4 = None;
+        for c in t.checks.iter_mut().filter(|c| c.id.starts_with("ipv")) {
+            c.detail = HIDDEN.into();
+        }
+    }
     s
 }
 
@@ -1084,8 +1093,35 @@ mod tests {
             "la clé VPN « Chez Alice » a été révoquée ou n'est plus la sortie choisie",
         ));
         assert_eq!(h.message.as_deref(), Some(HIDDEN));
-        let other = status("vless", "connexion impossible");
+        let mut other = status("vless", "connexion impossible");
         assert_eq!(hide_vpn_status(other.clone()), other);
+        // A leak test made through a key gives the address of the computer that shares its connection.
+        let check = |id: &str, detail: &str| LeakCheck {
+            id: id.into(),
+            ok: true,
+            detail: detail.into(),
+        };
+        other.last_leak_test = Some(LeakTestResult {
+            ts: 1,
+            ok: true,
+            vpn_connected: true,
+            public_ipv4: Some("198.51.100.4".into()),
+            public_ipv6: Some("2001:db8::4".into()),
+            home_ipv4: Some("198.51.100.5".into()),
+            dns_servers: vec!["127.0.0.1".into()],
+            checks: vec![
+                check("ipv4", "Adresse publique 198.51.100.4"),
+                check("ipv6", "Adresse publique 2001:db8::4"),
+                check("dns", "DNS local"),
+            ],
+        });
+        let json = serde_json::to_string(&hide_vpn_status(other)).unwrap();
+        assert!(
+            !json.contains("198.51.100")
+                && !json.contains("2001:db8")
+                && json.contains("DNS local"),
+            "{json}"
+        );
     }
 
     #[test]
