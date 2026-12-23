@@ -1,0 +1,18 @@
+{
+  "active": true,
+  "bonjour_quiet": true,
+  "computer_name": "Mac",
+  "host_name": "Mac",
+  "local_host_name": "Mac-2",
+  "message": "Modifié entre-temps, conservé tel quel : nom de l'ordinateur.",
+  "names_neutral": true,
+  "restart_needed": true,
+  "since": 1793000200,
+  "warnings": [
+    "Le nom d'hôte n'a pas pu être changé."
+  ],
+  "wifi": "private",
+  "wired": [
+    "USB 10/100/1000 LAN"
+  ]
+}
