@@ -144,7 +144,8 @@ private struct IdentityNameCard: View {
                     }
             }
             if status.active {
-                if status.bonjourQuiet == false {
+                // Unreadable too: masking again repairs a setting that macOS cannot read.
+                if status.bonjourQuiet != true {
                     Button("Couper les annonces Bonjour") { confirmBonjour = true }
                         .confirmationDialog(
                             "Couper les annonces Bonjour ?",
@@ -216,15 +217,23 @@ private struct IdentityNetworkCard: View {
                 Divider()
                 Text("Ethernet")
                     .font(.callout.weight(.medium))
-                if status.wired.isEmpty {
-                    IdentityText(String(localized: "Aucun port filaire actif détecté. Avec un câble, l'adresse d'usine du port est visible sur le réseau et Parabellum ne peut pas la changer."))
-                } else {
+                if status.wired == nil {
                     IdentityNote(
-                        text: String(localized: "Port filaire actif (\(status.wired.joined(separator: ", "))) : son adresse d'usine est visible sur le réseau. Parabellum ne peut pas la changer."),
+                        text: String(localized: "Ports filaires : impossible à lire. Considérez que l'adresse d'usine est visible."),
+                        symbol: "questionmark.circle",
+                        color: .orange
+                    )
+                } else if let wired = status.wired, !wired.isEmpty {
+                    IdentityNote(
+                        text: String(localized: "Port filaire actif (\(wired.joined(separator: ", "))) : son adresse d'usine est visible sur le réseau. Parabellum ne peut pas la changer."),
                         symbol: "cable.connector",
                         color: .orange
                     )
+                } else {
+                    IdentityText(String(localized: "Aucun port filaire actif détecté. Avec un câble, l'adresse d'usine du port est visible sur le réseau et Parabellum ne peut pas la changer."))
                 }
+                Divider()
+                IdentityText(String(localized: "Non vérifié : un identifiant client DHCP saisi à la main dans les réglages réseau."))
             }
         }
     }

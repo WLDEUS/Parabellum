@@ -10,7 +10,8 @@ use pb_core::model::{IdentityStatus, WifiAddressState};
 const LIMITS: &str = "\nNe peut pas être masqué :
   - numéro de série, identifiant matériel et modèle de puce : lisibles par les apps installées et par Apple ;
   - adresse matérielle Ethernet : visible sur le réseau dès qu'un câble est branché ;
-  - empreinte du navigateur : elle peut seulement être réduite.\n";
+  - empreinte du navigateur : elle peut seulement être réduite.
+Non vérifié : un identifiant client DHCP saisi à la main dans les réglages réseau.\n";
 
 const SIDE_EFFECTS: &str = "\nÀ savoir :
   - le nouveau nom apparaît aussi dans le Finder des autres Mac, AirDrop, le Bluetooth et la liste d'appareils
@@ -19,6 +20,11 @@ const SIDE_EFFECTS: &str = "\nÀ savoir :
 
 const BONJOUR_EFFECTS: &str = "  - Bonjour coupé : les autres appareils ne trouvent plus ce Mac pour AirDrop, AirPlay et le partage de
     fichiers, d'écran ou d'imprimante. Imprimer et se connecter ailleurs marche toujours.\n";
+
+/// Full path: a bare `sudo parabellum` could run a planted one (audit IPC-6).
+fn sudo_cli() -> String {
+    format!("sudo \"{}/bin/parabellum\"", pb_core::paths::DEFAULT_ROOT)
+}
 
 /// Names come from the system: no terminal control sequence from one of them.
 fn name(v: &Option<String>, none: &str) -> String {
@@ -41,20 +47,15 @@ pub fn status_text(s: &IdentityStatus) -> String {
         "Nom d'hôte",
         &name(&s.host_name, "non défini, ou illisible"),
     );
-    line(
-        "Noms neutres",
-        if s.names_neutral {
-            "oui"
-        } else {
-            "non (parabellum identity on)"
-        },
-    );
+    line("Noms neutres", if s.names_neutral { "oui" } else { "non" });
     line(
         "Annonces Bonjour",
         match (s.bonjour_quiet, s.restart_needed) {
             (None, _) => "état illisible",
             (Some(true), false) => "coupées",
-            (Some(true), true) => "encore actives, coupées après un redémarrage du Mac",
+            (Some(true), true) => {
+                "réglées sur « coupées », sans effet garanti avant un redémarrage du Mac"
+            }
             (Some(false), false) => "actives",
             (Some(false), true) => "réactivées après un redémarrage du Mac",
         },
@@ -70,7 +71,15 @@ pub fn status_text(s: &IdentityStatus) -> String {
             }
         },
     );
-    for p in &s.wired {
+    match &s.wired {
+        None => line(
+            "Ports filaires",
+            "impossible à lire, considérez que l'adresse d'usine est visible",
+        ),
+        Some(w) if w.is_empty() => line("Ports filaires", "aucun câble actif détecté"),
+        Some(_) => {}
+    }
+    for p in s.wired.iter().flatten() {
         line(
             "Câble branché",
             &format!(
@@ -85,7 +94,14 @@ pub fn status_text(s: &IdentityStatus) -> String {
             .map(|t| format!(" depuis le {}", ts(t)))
             .unwrap_or_default();
         o.push_str(&format!(
-            "Valeurs d'avant enregistrées{since} ; pour les rétablir : sudo parabellum identity off\n"
+            "Valeurs d'avant enregistrées{since} ; pour les rétablir : {} identity off\n",
+            sudo_cli()
+        ));
+    }
+    if !s.names_neutral {
+        o.push_str(&format!(
+            "Pour donner un nom neutre au Mac : {} identity on\n",
+            sudo_cli()
         ));
     }
     for w in &s.warnings {
@@ -135,11 +151,14 @@ pub fn run(
     Ok(exit_code(&s, action))
 }
 
-/// A change that did not fully succeed is an error (uninstall.sh relies on it).
+/// A change that did not fully succeed is an error (uninstall.sh relies on it). Warnings alone are not: they
+/// may describe something else, such as a network port.
 fn exit_code(s: &IdentityStatus, action: Option<&IdentityCmd>) -> i32 {
     let failed = match action {
-        Some(IdentityCmd::On { .. }) => !s.warnings.is_empty(),
-        Some(IdentityCmd::Off) => s.active || !s.warnings.is_empty(),
+        Some(IdentityCmd::On { quiet_bonjour }) => {
+            !s.names_neutral || (*quiet_bonjour && s.bonjour_quiet != Some(true))
+        }
+        Some(IdentityCmd::Off) => s.active,
         _ => false,
     };
     if failed {
@@ -194,12 +213,12 @@ mod tests {
             bonjour_quiet: Some(true),
             restart_needed: true,
             wifi: WifiAddressState::Hardware,
-            wired: vec!["USB 10/100/1000 LAN".into()],
+            wired: Some(vec!["USB 10/100/1000 LAN".into()]),
             warnings: vec!["w".into()],
             ..Default::default()
         };
         let t = text(&s, Some(&on));
-        assert!(t.contains("encore actives") && t.contains("Redémarrez le Mac"));
+        assert!(t.contains("sans effet garanti") && t.contains("Redémarrez le Mac"));
         assert!(t.contains("MATÉRIELLE") && t.contains("USB 10/100/1000 LAN"));
         assert!(t.contains("AirDrop") && t.contains("Attention : w"));
         assert!(!t.contains('\u{1b}'));
@@ -207,7 +226,22 @@ mod tests {
         let t = text(&IdentityStatus::default(), None);
         assert!(t.contains("illisible") && t.contains("inconnue") && !t.contains("privée"));
         assert!(t.contains("Ne peut pas être masqué") && t.contains("numéro de série"));
-        assert!(!t.contains("À savoir"));
+        assert!(t.contains("considérez que l'adresse d'usine est visible"));
+        assert!(t.contains("client DHCP") && !t.contains("À savoir"));
+        // Never a bare `sudo parabellum`.
+        assert!(t.contains(
+            "sudo \"/Library/Application Support/Parabellum/bin/parabellum\" identity on"
+        ));
+        let t = text(
+            &IdentityStatus {
+                active: true,
+                names_neutral: true,
+                wired: Some(vec![]),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(t.contains("bin/parabellum\" identity off") && t.contains("aucun câble"));
     }
 
     #[test]
@@ -219,7 +253,14 @@ mod tests {
         assert_eq!(exit_code(&s, off), EXIT_ERROR);
         assert_eq!(exit_code(&s, None), EXIT_OK);
         s.active = false;
-        s.warnings.push("w".into());
-        assert_eq!(exit_code(&s, off), EXIT_ERROR);
+        s.warnings.push("port".into());
+        assert_eq!(exit_code(&s, off), EXIT_OK);
+        let on = |quiet_bonjour| IdentityCmd::On { quiet_bonjour };
+        assert_eq!(exit_code(&s, Some(&on(false))), EXIT_ERROR);
+        s.names_neutral = true;
+        assert_eq!(exit_code(&s, Some(&on(false))), EXIT_OK);
+        assert_eq!(exit_code(&s, Some(&on(true))), EXIT_ERROR);
+        s.bonjour_quiet = Some(true);
+        assert_eq!(exit_code(&s, Some(&on(true))), EXIT_OK);
     }
 }

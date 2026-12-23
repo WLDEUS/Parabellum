@@ -29,15 +29,15 @@ public struct IdentityStatus: Codable, Sendable, Hashable {
     public let localHostName: String?
     /// Only when one is set on this Mac.
     public let hostName: String?
-    /// Every name is neutral ("Mac", or the variants macOS makes when it is taken).
+    /// Every name, the Windows one included, is neutral ("Mac", or the variants macOS makes when it is taken).
     public let namesNeutral: Bool
     /// Bonjour announcements setting; nil = could not be read. Not in effect while `restartNeeded`.
     public let bonjourQuiet: Bool?
-    /// The Bonjour setting changed since the last start of the Mac.
+    /// The Bonjour setting changed since the last start of the Mac, or nothing proves that it did not.
     public let restartNeeded: Bool
     public let wifi: IdentityWifi
-    /// Active wired ports: their factory address is visible.
-    public let wired: [String]
+    /// Active wired ports: their factory address is visible. nil = could not be read, never "no cable".
+    public let wired: [String]?
     public let warnings: [String]
     /// Outcome of the last change.
     public let message: String?
@@ -68,7 +68,7 @@ public struct IdentityStatus: Codable, Sendable, Hashable {
         bonjourQuiet = try c.decodeIfPresent(Bool.self, forKey: .bonjourQuiet)
         restartNeeded = try c.decodeOr(.restartNeeded, false)
         wifi = try c.decodeOr(.wifi, IdentityWifi.unknown)
-        wired = try c.decodeOr(.wired, [String]())
+        wired = try c.decodeIfPresent([String].self, forKey: .wired)
         warnings = try c.decodeOr(.warnings, [String]())
         message = try c.decodeIfPresent(String.self, forKey: .message)
     }

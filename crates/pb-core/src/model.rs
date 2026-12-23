@@ -2032,20 +2032,23 @@ pub struct IdentityStatus {
     /// `None` when not set (the usual case) or unreadable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_name: Option<String>,
-    /// Every name was read and is neutral ("Mac", or "Mac-2" when macOS found it taken).
+    /// Every name (Windows one included) was read and is neutral ("Mac", or "Mac-2" when macOS found it
+    /// taken).
     #[serde(default)]
     pub names_neutral: bool,
     /// Bonjour announcements are switched off in the settings; `None` = unreadable. See `restart_needed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bonjour_quiet: Option<bool>,
-    /// The Bonjour setting changed since the Mac started: not in effect before a restart.
+    /// The Bonjour setting changed since the Mac started, or nothing proves that it did not: not to be shown
+    /// as in effect before a restart.
     #[serde(default)]
     pub restart_needed: bool,
     #[serde(default)]
     pub wifi: WifiAddressState,
     /// Names of the active wired ports (their factory address is visible), e.g. `USB 10/100/1000 LAN`.
-    #[serde(default)]
-    pub wired: Vec<String>,
+    /// `None` = unreadable: never to be shown as "no cable".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wired: Option<Vec<String>>,
     /// What could not be done or read, French.
     #[serde(default)]
     pub warnings: Vec<String>,

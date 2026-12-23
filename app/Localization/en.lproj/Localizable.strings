@@ -1434,6 +1434,8 @@
 "Ouvrir les réglages Wi-Fi" = "Open Wi-Fi settings";
 "Aucun port filaire actif détecté. Avec un câble, l'adresse d'usine du port est visible sur le réseau et Parabellum ne peut pas la changer." = "No active wired port detected. With a cable, the port's factory address is visible on the network and Parabellum cannot change it.";
 "Port filaire actif (%@) : son adresse d'usine est visible sur le réseau. Parabellum ne peut pas la changer." = "Active wired port (%@): its factory address is visible on the network. Parabellum cannot change it.";
+"Ports filaires : impossible à lire. Considérez que l'adresse d'usine est visible." = "Wired ports: cannot be read. Assume the factory address is visible.";
+"Non vérifié : un identifiant client DHCP saisi à la main dans les réglages réseau." = "Not checked: a DHCP client ID typed by hand in the network settings.";
 "Adresse privée utilisée" = "Private address in use";
 "Adresse d'usine visible" = "Factory address visible";
 "Non connecté" = "Not connected";

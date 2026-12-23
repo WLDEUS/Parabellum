@@ -26,7 +26,12 @@ quelque chose qui est seulement réduit. Des gens peuvent dépendre de cette ré
   `computer_name_update`, `ServiceIsPrivacyRequired`). Le nom de l'ordinateur est envoyé s'il est valide en DNS,
   sinon le nom local. Rien n'est envoyé sur un Wi-Fi ouvert ; avec une adresse privée, au plus le type
   d'appareil. En Ethernet, et en Wi-Fi sécurisé sans adresse privée, le vrai nom part.
-- **Nom Windows (NetBIOS)** : dérivé par macOS des noms ci-dessus (`configd`, `smb-configuration.c`).
+- **Nom Windows (NetBIOS)** : dérivé par macOS du nom local, un peu après lui (`configd`,
+  `smb-configuration.c`), sauf s'il est fixé à la main (Réglages Système › Réseau › Détails › WINS) ou tiré du
+  DNS inverse. Le nom effectif est lu dans `com.apple.smb.server.plist` : s'il reste différent, les noms ne sont
+  pas annoncés neutres.
+- **Identifiant client DHCP** : saisi à la main dans les réglages réseau, il part tel quel vers la box.
+  Parabellum ne le vérifie pas ; l'écran et la CLI le disent.
 - **Bonjour** : `mDNSResponder(8)`, clé `NoMulticastAdvertisements` dans
   `/Library/Preferences/com.apple.mDNSResponder.plist`, puis redémarrage ; même réglage dans les guides CIS
   de macOS 15 et 26. Les annonces de proximité (AirDrop) sont coupées aussi (`mDNS_Register_internal`).
@@ -53,6 +58,10 @@ seulement avec un essai réel, paquets capturés depuis une autre machine.
   Un champ dont la remise en place échoue garde son entrée, pour réessayer.
 - Un nom modifié à la main depuis est conservé. macOS renomme seul « Mac » en « Mac-2 » ou « Mac (2) » si le
   nom est pris : ces variantes comptent comme neutres.
+- Bonjour n'est annoncé coupé que si mDNSResponder a démarré avec la clé : plist lisible par tous, modifié
+  (contenu ou droits) avant le démarrage du Mac, et aucun changement noté depuis. Dans le doute : redémarrage
+  requis.
+- Port filaire illisible : dit comme tel, jamais « aucun câble ».
 - Le nom d'avant n'est jamais renvoyé par le daemon : le montrer annulerait le masquage.
 - Rétablir demande l'administrateur. La désinstallation rétablit les noms avant d'effacer l'état.
 - Rien ne touche à SIP, au numéro de série, à l'adresse MAC ni aux réglages réseau.

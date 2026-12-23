@@ -1192,7 +1192,13 @@ mod tests {
         assert_eq!(s.wifi, WifiAddressState::Unknown);
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["wifi"], "unknown");
-        for k in ["since", "computer_name", "bonjour_quiet", "message"] {
+        for k in [
+            "since",
+            "computer_name",
+            "bonjour_quiet",
+            "wired",
+            "message",
+        ] {
             assert!(v.get(k).is_none(), "{k}");
         }
     }

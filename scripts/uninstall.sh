@@ -160,11 +160,15 @@ show_saved_identity() {
         fi
     done
     if /usr/bin/plutil -extract entries.bonjour json -o - "$identity_state" >/dev/null 2>&1; then
-        note "Annonces Bonjour : sudo defaults delete /Library/Preferences/com.apple.mDNSResponder.plist NoMulticastAdvertisements, puis redémarrez"
+        note "Annonces Bonjour : sudo /usr/bin/defaults delete /Library/Preferences/com.apple.mDNSResponder.plist NoMulticastAdvertisements, puis redémarrez"
     fi
 }
 if [[ -f "$identity_state" ]]; then
-    if [[ -n "$cli" ]] && run_with_timeout 60 "$cli" --timeout 55 identity off >/dev/null; then
+    # An unreadable record is only erased by "identity off": the names are then still to be put back by hand.
+    identity_readable=1
+    /usr/bin/plutil -extract entries json -o - "$identity_state" >/dev/null 2>&1 || identity_readable=0
+    if [[ -n "$cli" ]] && run_with_timeout 60 "$cli" --timeout 55 identity off >/dev/null &&
+        ((identity_readable == 1)); then
         note "parabellum identity off : OK"
     else
         warn "les noms d'origine du Mac n'ont pas tous été rétablis : remettez-les dans Réglages Système > Général (Informations, et Partage pour le nom local)"

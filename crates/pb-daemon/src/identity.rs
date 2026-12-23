@@ -30,6 +30,9 @@ const IFCONFIG: &str = "/sbin/ifconfig";
 const SYSCTL: &str = "/usr/sbin/sysctl";
 const MDNS_PLIST: &str = "/Library/Preferences/com.apple.mDNSResponder.plist";
 const MDNS_KEY: &str = "NoMulticastAdvertisements";
+/// Written by `configd` from the local name, unless set by hand or taken from reverse DNS.
+const SMB_PLIST: &str = "/Library/Preferences/SystemConfiguration/com.apple.smb.server";
+const NETBIOS_KEY: &str = "NetBIOSName";
 const CMD_TIMEOUT: Duration = Duration::from_secs(5);
 const NEUTRAL: &str = "Mac";
 /// The names are read back from the dynamic store, updated a moment after `scutil --set`.
@@ -37,12 +40,33 @@ const READ_BACK_TRIES: u32 = 10;
 /// Hardware ports looked at.
 const MAX_PORTS: usize = 32;
 
-const WARN_CORRUPT: &str = "Les valeurs d'avant enregistrées sont illisibles : les noms d'origine ne peuvent plus être rétablis automatiquement. « Rétablir » (sudo parabellum identity off) efface cet enregistrement ; remettez ensuite les noms à la main dans Réglages Système › Général.";
-const ERR_CORRUPT: &str = "Les valeurs d'avant enregistrées sont illisibles : rien n'a été changé. Lancez d'abord « Rétablir » (sudo parabellum identity off).";
 const WARN_CORRUPT_CLEARED: &str = "Les valeurs d'avant étaient illisibles, leur enregistrement a été effacé : remettez les noms d'origine à la main dans Réglages Système › Général.";
-const WARN_CORRUPT_BONJOUR: &str = "Les annonces Bonjour restent coupées ; pour les remettre : sudo defaults delete /Library/Preferences/com.apple.mDNSResponder.plist NoMulticastAdvertisements, puis redémarrez.";
 const WARN_NOT_SAVED: &str =
     "L'enregistrement des valeurs d'avant n'a pas pu être mis à jour sur le disque.";
+const WARN_KEY_FILE: &str = "Bonjour est réglé sur « coupé », mais le service de macOS ne peut pas lire ce réglage : les annonces sont peut-être encore actives. Relancez le masquage en coupant Bonjour, puis redémarrez le Mac.";
+const WARN_NETBIOS: &str = "Le nom Windows (NetBIOS) identifie encore ce Mac sur le réseau local. Changez-le dans Réglages Système › Réseau › Détails › WINS.";
+const WARN_NETBIOS_UNREADABLE: &str =
+    "Nom Windows (NetBIOS) impossible à lire : considérez qu'il identifie encore ce Mac.";
+
+/// Full path of the installed CLI: a bare `sudo parabellum` could run a planted one (see `auth.rs`).
+fn restore_command() -> String {
+    format!(
+        "sudo \"{}/bin/parabellum\" identity off",
+        pb_core::paths::DEFAULT_ROOT
+    )
+}
+
+fn warn_corrupt() -> String {
+    format!("Les valeurs d'avant enregistrées sont illisibles : les noms d'origine ne peuvent plus être rétablis automatiquement. « Rétablir » ({}) efface cet enregistrement ; remettez ensuite les noms à la main dans Réglages Système › Général.", restore_command())
+}
+
+fn err_corrupt() -> String {
+    format!("Les valeurs d'avant enregistrées sont illisibles : rien n'a été changé. Lancez d'abord « Rétablir » ({}).", restore_command())
+}
+
+fn warn_corrupt_bonjour() -> String {
+    format!("Les annonces Bonjour restent réglées sur « coupées » ; pour les remettre : sudo {DEFAULTS} delete {MDNS_PLIST} {MDNS_KEY}, puis redémarrez.")
+}
 
 // ---------------------------------------------------------------------------------------------
 // Fields and values
@@ -156,16 +180,50 @@ pub fn is_neutral(name: &str) -> bool {
     })
 }
 
+/// NetBIOS names have no case: `MAC`, `MAC-2`.
+fn is_neutral_netbios(name: &str) -> bool {
+    name.get(..NEUTRAL.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(NEUTRAL))
+        && is_neutral(&format!("{NEUTRAL}{}", &name[NEUTRAL.len()..]))
+}
+
+/// Preference file holding the Bonjour key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyFile {
+    /// Regular file that mDNSResponder (not root) can read.
+    pub readable: bool,
+    /// Last change of the content or of the permissions, in seconds. A file made readable after the start
+    /// was not read by mDNSResponder either.
+    pub changed: i64,
+}
+
+/// Addresses in use.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Links {
+    pub wifi: WifiAddressState,
+    /// Names of the active wired ports; `None` when they could not all be read.
+    pub wired: Option<Vec<String>>,
+    /// Ports that do not say whether a cable is plugged in.
+    pub unverified: Vec<String>,
+}
+
 /// Side effects.
 #[async_trait]
 pub trait IdentityBackend: Send + Sync {
     async fn read(&self, f: Field) -> Reading;
     /// `None` clears the value.
     async fn write(&self, f: Field, value: Option<&str>) -> Result<(), WriteError>;
-    /// Kind of Wi-Fi address in use and names of the active wired ports.
-    async fn links(&self) -> (WifiAddressState, Vec<String>);
+    async fn links(&self) -> Links;
     /// Identifier of the current boot.
     async fn boot_id(&self) -> Option<String>;
+    /// When the Mac started, in seconds.
+    async fn boot_time(&self) -> Option<i64>;
+    /// `None` when it cannot be looked at.
+    async fn key_file(&self) -> Option<KeyFile>;
+    /// Let mDNSResponder read the Bonjour key.
+    async fn share_key_file(&self) -> Result<(), WriteError>;
+    /// Windows name in effect.
+    async fn netbios(&self) -> Reading;
     /// Delay between two reads of a value just written.
     fn read_back_delay(&self) -> Duration {
         Duration::from_millis(300)
@@ -276,28 +334,61 @@ impl Identity {
 
     /// Values in force now.
     pub async fn status(&self, b: &dyn IdentityBackend) -> IdentityStatus {
-        let (computer, local, host, bonjour, (wifi, wired), boot) = tokio::join!(
+        let (computer, local, host, bonjour, links, boot, boot_time, key_file, netbios) = tokio::join!(
             b.read(Field::ComputerName),
             b.read(Field::LocalHostName),
             b.read(Field::HostName),
             b.read(Field::Bonjour),
             b.links(),
-            b.boot_id()
+            b.boot_id(),
+            b.boot_time(),
+            b.key_file(),
+            b.netbios()
         );
-        let names_neutral = Field::ComputerName.is_masked(&computer)
+        let names_masked = Field::ComputerName.is_masked(&computer)
             && Field::LocalHostName.is_masked(&local)
             && (host == Reading::Absent || Field::HostName.is_masked(&host));
-        let bonjour_quiet = quiet(&bonjour);
-        let g = self.lock();
-        // An unknown boot or value counts as "restart needed": never claim that a setting is in force.
-        let restart_needed = g.saved.bonjour_at_boot.as_ref().is_some_and(|m| {
-            (boot.is_none() || m.boot == boot) && bonjour_quiet.is_none_or(|q| q != m.quiet)
-        });
+        let netbios_neutral = match &netbios {
+            Reading::Value(v) => is_neutral_netbios(v),
+            Reading::Absent => true,
+            Reading::Unreadable => false,
+        };
+        let mut bonjour_quiet = quiet(&bonjour);
         let mut warnings = Vec::new();
+        let g = self.lock();
         if g.corrupt {
-            warnings.push(WARN_CORRUPT.to_string());
+            warnings.push(warn_corrupt());
         }
         warnings.extend(g.warnings.iter().cloned());
+        // An unknown boot or value counts as "restart needed": never claim that a setting is in force.
+        let mut restart_needed = g.saved.bonjour_at_boot.as_ref().is_some_and(|m| {
+            (m.boot.is_none() || boot.is_none() || m.boot == boot)
+                && bonjour_quiet.is_none_or(|q| q != m.quiet)
+        });
+        if bonjour_quiet == Some(true) {
+            // Whoever set the key: only a file older than the start was read by mDNSResponder.
+            restart_needed |= !matches!((key_file, boot_time), (Some(f), Some(b)) if f.changed < b);
+            if !key_file.is_some_and(|f| f.readable) {
+                bonjour_quiet = None;
+                warnings.push(WARN_KEY_FILE.into());
+            }
+        }
+        // Follows the other names: only worth a warning once they are neutral.
+        if names_masked && !netbios_neutral {
+            warnings.push(
+                match netbios {
+                    Reading::Unreadable => WARN_NETBIOS_UNREADABLE,
+                    _ => WARN_NETBIOS,
+                }
+                .into(),
+            );
+        }
+        if !links.unverified.is_empty() {
+            warnings.push(format!(
+                "Port filaire non vérifié ({}) : considérez que son adresse d'usine est visible.",
+                links.unverified.join(", ")
+            ));
+        }
         IdentityStatus {
             // A lost record too: the app must then offer "restore", the only way to clear it.
             active: g.corrupt || !g.saved.entries.is_empty(),
@@ -305,11 +396,11 @@ impl Identity {
             computer_name: computer.value(),
             local_host_name: local.value(),
             host_name: host.value(),
-            names_neutral,
+            names_neutral: names_masked && netbios_neutral,
             bonjour_quiet,
             restart_needed,
-            wifi,
-            wired,
+            wifi: links.wifi,
+            wired: links.wired,
             warnings,
             message: g.message.clone(),
         }
@@ -327,7 +418,7 @@ impl Identity {
         let mut saved = {
             let g = self.lock();
             if g.corrupt {
-                return Err(ERR_CORRUPT.into());
+                return Err(err_corrupt());
             }
             g.saved.clone()
         };
@@ -338,6 +429,13 @@ impl Identity {
             .chain(quiet_bonjour.then_some(Field::Bonjour));
         for f in wanted {
             let current = b.read(f).await;
+            if f == Field::Bonjour && f.is_masked(&current) {
+                // Set by someone else, or left unreadable: useless if mDNSResponder cannot read it.
+                if b.share_key_file().await.is_err() {
+                    warnings.push(WARN_KEY_FILE.into());
+                }
+                continue;
+            }
             if f.is_masked(&current) || (f == Field::HostName && current == Reading::Absent) {
                 continue;
             }
@@ -347,6 +445,9 @@ impl Identity {
             }
             // Replaces an older entry: this value was set by the user since.
             let before = current.value();
+            if f == Field::Bonjour {
+                note_bonjour(&mut saved, before.as_deref() == Some("1"), b).await;
+            }
             saved.entries.insert(f, Entry { before });
             plan.push(f);
         }
@@ -363,8 +464,7 @@ impl Identity {
             let written = b.write(f, Some(f.masked_value())).await;
             let after = read_back(b, f, |r| f.is_masked(r)).await;
             if f == Field::Bonjour {
-                let was = before.as_deref() == Some("1");
-                note_bonjour(&mut saved, was, written, &after, b).await;
+                settle_bonjour(&mut saved, written, &after);
             }
             if written.is_err() || !f.is_masked(&after) {
                 warnings.push(format!("Changement non confirmé : {}.", f.label()));
@@ -378,6 +478,17 @@ impl Identity {
                 }
             }
             self.save_after(&saved, &mut warnings);
+        }
+        // `configd` derives the Windows name a moment later.
+        if plan.iter().any(|f| *f != Field::Bonjour) {
+            for _ in 0..READ_BACK_TRIES {
+                match b.netbios().await {
+                    Reading::Value(v) if !is_neutral_netbios(&v) => {
+                        tokio::time::sleep(b.read_back_delay()).await
+                    }
+                    _ => break,
+                }
+            }
         }
         tracing::info!(changed = ?plan, warnings = warnings.len(), "identity traces masked");
         self.finish(warnings, None);
@@ -398,7 +509,7 @@ impl Identity {
                     self.lock().corrupt = false;
                     warnings.push(WARN_CORRUPT_CLEARED.to_string());
                     if quiet(&b.read(Field::Bonjour).await) == Some(true) {
-                        warnings.push(WARN_CORRUPT_BONJOUR.to_string());
+                        warnings.push(warn_corrupt_bonjour());
                     }
                 }
                 Err(e) => {
@@ -415,11 +526,15 @@ impl Identity {
             let done = if current.is(&before) {
                 true
             } else if f.is_masked(&current) {
+                if f == Field::Bonjour {
+                    note_bonjour(&mut saved, true, b).await;
+                    self.save_after(&saved, &mut warnings);
+                }
                 // The outcome is what is read back, whatever the tool said.
                 let written = b.write(f, before.as_deref()).await;
                 let after = read_back(b, f, |r| r.is(&before)).await;
                 if f == Field::Bonjour {
-                    note_bonjour(&mut saved, true, written, &after, b).await;
+                    settle_bonjour(&mut saved, written, &after);
                 }
                 let ok = after.is(&before);
                 if !ok {
@@ -478,23 +593,25 @@ async fn read_back(b: &dyn IdentityBackend, f: Field, ok: impl Fn(&Reading) -> b
     r
 }
 
-/// After a change of the Bonjour key: remember what mDNSResponder started with in this boot (`was` = value
-/// before the change, right for the first change of a boot), forget it once the key is back to that (kept
-/// after a failed write: the change may still arrive).
-async fn note_bonjour(
-    saved: &mut Saved,
-    was: bool,
-    written: Result<(), WriteError>,
-    after: &Reading,
-    b: &dyn IdentityBackend,
-) {
+/// Before a change of the Bonjour key: remember what mDNSResponder started with in this boot (`now` = value
+/// before the change, right for the first change of a boot). Saved before the change: a stop in between must
+/// not leave a key that looks in force.
+async fn note_bonjour(saved: &mut Saved, now: bool, b: &dyn IdentityBackend) {
     let boot = b.boot_id().await;
-    let at_boot = match saved.bonjour_at_boot.take() {
-        Some(m) if m.boot == boot => m,
-        _ => BonjourAtBoot { boot, quiet: was },
-    };
-    if written == Err(WriteError::Uncertain) || quiet(after) != Some(at_boot.quiet) {
-        saved.bonjour_at_boot = Some(at_boot);
+    if !matches!(&saved.bonjour_at_boot, Some(m) if m.boot == boot) {
+        saved.bonjour_at_boot = Some(BonjourAtBoot { boot, quiet: now });
+    }
+}
+
+/// After the change: forget it once the key is back to what mDNSResponder started with (kept when the
+/// outcome is unknown: the change may still arrive).
+fn settle_bonjour(saved: &mut Saved, written: Result<(), WriteError>, after: &Reading) {
+    let back = saved
+        .bonjour_at_boot
+        .as_ref()
+        .is_some_and(|m| quiet(after) == Some(m.quiet));
+    if back && written != Err(WriteError::Uncertain) {
+        saved.bonjour_at_boot = None;
     }
 }
 
@@ -577,7 +694,8 @@ fn parse_mac(s: &str) -> Option<[u8; 6]> {
     parts.next().is_none().then_some(mac)
 }
 
-fn parse_ifconfig(interface: &str, out: &str) -> Link {
+/// `None`: not the output for this interface.
+fn parse_ifconfig(interface: &str, out: &str) -> Option<Link> {
     let mut lines = out.lines();
     let ours = lines
         .next()
@@ -585,7 +703,7 @@ fn parse_ifconfig(interface: &str, out: &str) -> Link {
         .is_some_and(|l| l.starts_with(':'));
     let mut link = Link::default();
     if !ours {
-        return link;
+        return None;
     }
     for line in lines {
         let line = line.trim();
@@ -599,7 +717,37 @@ fn parse_ifconfig(interface: &str, out: &str) -> Link {
             };
         }
     }
-    link
+    Some(link)
+}
+
+/// Seconds of `sysctl -n kern.boottime`: `{ sec = 1766480000, usec = 123456 } Tue Dec 23 …`.
+fn parse_boot_time(out: &str) -> Option<i64> {
+    let rest = out.trim_start().strip_prefix("{ sec = ")?;
+    let secs: i64 = rest.split_once(',')?.0.parse().ok()?;
+    (secs > 0).then_some(secs)
+}
+
+/// What the ports say; `links[i]` belongs to `ports[i]`, `None` when it could not be read.
+fn summarize(ports: &[(String, String)], links: &[Option<Link>]) -> Links {
+    let mut out = Links::default();
+    let mut wired: Vec<String> = Vec::new();
+    let mut readable = !ports.is_empty();
+    for ((port, dev), link) in ports.iter().zip(links) {
+        if is_wifi(port) {
+            out.wifi = link.as_ref().map_or(WifiAddressState::Unknown, wifi_state);
+        } else if is_wired(port, dev) {
+            match link.map(|l| l.active) {
+                None => readable = false,
+                Some(Some(true)) if !wired.contains(port) => wired.push(port.clone()),
+                Some(None) if dev.starts_with("en") && !out.unverified.contains(port) => {
+                    out.unverified.push(port.clone())
+                }
+                _ => {}
+            }
+        }
+    }
+    out.wired = readable.then_some(wired);
+    out
 }
 
 /// Same test as Apple's `if_link_address_is_private`: locally administered bit of the first byte.
@@ -650,22 +798,14 @@ fn scutil_set_args<'a>(key: &'a str, value: &'a str) -> Vec<&'a str> {
     args
 }
 
-/// The daemon's umask (077) can leave the preference file unreadable for mDNSResponder, which does not run
-/// as root: it would go on announcing while the setting says it does not.
-async fn make_mdns_plist_readable() -> Result<(), WriteError> {
-    use std::os::unix::fs::PermissionsExt;
-    for _ in 0..10 {
-        match std::fs::symlink_metadata(MDNS_PLIST) {
-            Ok(m) if m.is_file() => {
-                return std::fs::set_permissions(MDNS_PLIST, std::fs::Permissions::from_mode(0o644))
-                    .map_err(|_| WriteError::Uncertain)
-            }
-            Ok(_) => break,
-            // Written by cfprefsd, maybe a moment later.
-            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-        }
-    }
-    Err(WriteError::Uncertain)
+fn look_at_key_file() -> std::io::Result<(std::fs::Metadata, KeyFile)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(MDNS_PLIST)?;
+    let file = KeyFile {
+        readable: m.is_file() && m.mode() & 0o004 != 0,
+        changed: m.mtime().max(m.ctime()),
+    };
+    Ok((m, file))
 }
 
 /// Production backend.
@@ -705,33 +845,59 @@ impl IdentityBackend for SystemBackend {
                 tracing::warn!(field = ?f, status = ?o.status, "identity: change refused");
                 Err(WriteError::Refused)
             }
-            Some(_) if f == Field::Bonjour && value.is_some() => make_mdns_plist_readable().await,
+            Some(_) if f == Field::Bonjour && value.is_some() => self.share_key_file().await,
             Some(_) => Ok(()),
         }
     }
 
-    async fn links(&self) -> (WifiAddressState, Vec<String>) {
+    async fn links(&self) -> Links {
         let ports = match tool(NETWORKSETUP, &["-listallhardwareports"]).await {
             Some(o) if o.success() => parse_hardware_ports(&o.stdout),
             _ => Vec::new(),
         };
         let links = futures::future::join_all(ports.iter().map(|(_, dev)| async move {
-            match tool(IFCONFIG, &[dev]).await {
-                Some(o) if o.success() => parse_ifconfig(dev, &o.stdout),
-                _ => Link::default(),
-            }
+            let o = tool(IFCONFIG, &[dev]).await.filter(|o| o.success())?;
+            parse_ifconfig(dev, &o.stdout)
         }))
         .await;
-        let mut wifi = WifiAddressState::Unknown;
-        let mut wired: Vec<String> = Vec::new();
-        for ((port, dev), link) in ports.iter().zip(&links) {
-            if is_wifi(port) {
-                wifi = wifi_state(link);
-            } else if is_wired(port, dev) && link.active == Some(true) && !wired.contains(port) {
-                wired.push(port.clone());
+        summarize(&ports, &links)
+    }
+
+    async fn boot_time(&self) -> Option<i64> {
+        let o = tool(SYSCTL, &["-n", "kern.boottime"]).await?;
+        o.success().then(|| parse_boot_time(&o.stdout)).flatten()
+    }
+
+    async fn key_file(&self) -> Option<KeyFile> {
+        look_at_key_file().ok().map(|(_, f)| f)
+    }
+
+    /// The daemon's umask (077) can leave the file unreadable for mDNSResponder, which does not run as root:
+    /// it would go on announcing while the setting says it does not.
+    async fn share_key_file(&self) -> Result<(), WriteError> {
+        use std::os::unix::fs::PermissionsExt;
+        for _ in 0..10 {
+            match look_at_key_file() {
+                Ok((m, _)) if !m.is_file() => break,
+                // Left as it is when already right: a change would count as "after the start".
+                Ok((_, f)) if f.readable => return Ok(()),
+                Ok(_) => {
+                    let mode = std::fs::Permissions::from_mode(0o644);
+                    return std::fs::set_permissions(MDNS_PLIST, mode)
+                        .map_err(|_| WriteError::Uncertain);
+                }
+                // Written by cfprefsd, maybe a moment later.
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             }
         }
-        (wifi, wired)
+        Err(WriteError::Uncertain)
+    }
+
+    async fn netbios(&self) -> Reading {
+        tool(DEFAULTS, &["read", SMB_PLIST, NETBIOS_KEY])
+            .await
+            .as_ref()
+            .map_or(Reading::Unreadable, parse_value)
     }
 
     async fn boot_id(&self) -> Option<String> {
@@ -786,6 +952,9 @@ mod tests {
         lag: Mutex<HashMap<Field, (u32, Option<String>)>>,
         lag_reads: u32,
         boot: Mutex<Option<String>>,
+        boot_time: Mutex<Option<i64>>,
+        key_file: Mutex<Option<KeyFile>>,
+        netbios: Mutex<Reading>,
         /// Checked at every write: the previous value must already be on disk.
         state: PathBuf,
         writes: Mutex<Vec<Field>>,
@@ -803,6 +972,9 @@ mod tests {
                 lag: Mutex::default(),
                 lag_reads: 0,
                 boot: Mutex::new(Some("AAAA-1".into())),
+                boot_time: Mutex::new(Some(1000)),
+                key_file: Mutex::default(),
+                netbios: Mutex::new(Reading::Absent),
                 state: dir.join(STATE_FILE),
                 writes: Mutex::default(),
             }
@@ -819,6 +991,18 @@ mod tests {
         }
         fn break_writes(&self, f: Field, r: Result<(), WriteError>) {
             self.broken.lock().unwrap().insert(f, r);
+        }
+        /// The key is written (always by a fake clock 10 s after the start).
+        fn touch_key_file(&self) {
+            *self.key_file.lock().unwrap() = Some(KeyFile {
+                readable: true,
+                changed: self.boot_time.lock().unwrap().unwrap_or(1000) + 10,
+            });
+        }
+        fn reboot(&self, id: &str) {
+            *self.boot.lock().unwrap() = Some(id.into());
+            let mut t = self.boot_time.lock().unwrap();
+            *t = Some(t.unwrap_or(1000) + 1000);
         }
         fn repair(&self) {
             self.broken.lock().unwrap().clear();
@@ -854,10 +1038,37 @@ mod tests {
                 .unwrap()
                 .insert(f, (self.lag_reads, self.get(f)));
             self.set(f, value);
+            if f == Field::Bonjour {
+                self.touch_key_file();
+            }
             Ok(())
         }
-        async fn links(&self) -> (WifiAddressState, Vec<String>) {
-            (WifiAddressState::Private, vec!["USB LAN".into()])
+        async fn links(&self) -> Links {
+            Links {
+                wifi: WifiAddressState::Private,
+                wired: Some(vec!["USB LAN".into()]),
+                unverified: Vec::new(),
+            }
+        }
+        async fn boot_time(&self) -> Option<i64> {
+            *self.boot_time.lock().unwrap()
+        }
+        async fn key_file(&self) -> Option<KeyFile> {
+            *self.key_file.lock().unwrap()
+        }
+        async fn share_key_file(&self) -> Result<(), WriteError> {
+            match self.key_file.lock().unwrap().as_mut() {
+                Some(f) if f.readable => Ok(()),
+                Some(f) => {
+                    f.readable = true;
+                    f.changed = self.boot_time.lock().unwrap().unwrap_or(1000) + 20;
+                    Ok(())
+                }
+                None => Err(WriteError::Uncertain),
+            }
+        }
+        async fn netbios(&self) -> Reading {
+            self.netbios.lock().unwrap().clone()
         }
         async fn boot_id(&self) -> Option<String> {
             self.boot.lock().unwrap().clone()
@@ -1044,17 +1255,20 @@ mod tests {
         let file = d.path().join(STATE_FILE);
         std::fs::write(&file, b"{\"entries\":3").unwrap();
         b.set(Field::Bonjour, Some("1"));
+        b.touch_key_file();
         let i = Identity::new(d.path());
+        // The record of the change is lost with the rest: the date of the file still tells.
+        assert!(i.status(&b).await.restart_needed);
         let s = i.status(&b).await;
         assert!(s.active);
-        assert_eq!(s.warnings, [WARN_CORRUPT]);
-        assert_eq!(i.mask(&b, false, 1).await.unwrap_err(), ERR_CORRUPT);
+        assert_eq!(s.warnings, [warn_corrupt()]);
+        assert_eq!(i.mask(&b, false, 1).await.unwrap_err(), err_corrupt());
         assert!(b.writes().is_empty() && file.exists());
         i.restore(&b).await;
         assert!(!file.exists());
         assert_eq!(
             i.status(&b).await.warnings,
-            [WARN_CORRUPT_CLEARED, WARN_CORRUPT_BONJOUR]
+            [WARN_CORRUPT_CLEARED.to_string(), warn_corrupt_bonjour()]
         );
         i.mask(&b, false, 2).await.unwrap();
         assert!(i.status(&b).await.active);
@@ -1073,7 +1287,8 @@ mod tests {
         // Boot unknown: not claimed to be in force.
         *b.boot.lock().unwrap() = None;
         assert!(i.status(&b).await.restart_needed);
-        *b.boot.lock().unwrap() = Some("AAAA-2".into());
+        *b.boot.lock().unwrap() = Some("AAAA-1".into());
+        b.reboot("AAAA-2");
         assert!(!i.status(&b).await.restart_needed);
         // Restored in the new boot: nothing left to restore, but a restart is needed.
         i.restore(&b).await;
@@ -1081,9 +1296,197 @@ mod tests {
         let i = Identity::new(d.path());
         let s = i.status(&b).await;
         assert!(!s.active && s.restart_needed);
-        // Back to what mDNSResponder runs with.
+        // Back to what mDNSResponder runs with, but the file is more recent than the start: no proof.
         i.mask(&b, true, 2).await.unwrap();
+        assert!(i.status(&b).await.restart_needed);
+        // A change undone in the same boot needs no restart when the key ends up off.
+        b.reboot("AAAA-3");
+        b.set(Field::Bonjour, None);
+        i.mask(&b, true, 3).await.unwrap();
+        i.restore(&b).await;
         assert!(!i.status(&b).await.restart_needed);
+    }
+
+    #[tokio::test]
+    async fn stop_during_masking_still_needs_a_restart() {
+        // The daemon stops right after the write: what is on disk is what was saved before it.
+        struct Stops(Fake);
+        #[async_trait]
+        impl IdentityBackend for Stops {
+            async fn read(&self, f: Field) -> Reading {
+                self.0.read(f).await
+            }
+            async fn write(&self, f: Field, v: Option<&str>) -> Result<(), WriteError> {
+                let r = self.0.write(f, v).await;
+                if f == Field::Bonjour {
+                    std::future::pending::<()>().await;
+                }
+                r
+            }
+            async fn links(&self) -> Links {
+                self.0.links().await
+            }
+            async fn boot_id(&self) -> Option<String> {
+                self.0.boot_id().await
+            }
+            async fn boot_time(&self) -> Option<i64> {
+                self.0.boot_time().await
+            }
+            async fn key_file(&self) -> Option<KeyFile> {
+                self.0.key_file().await
+            }
+            async fn share_key_file(&self) -> Result<(), WriteError> {
+                self.0.share_key_file().await
+            }
+            async fn netbios(&self) -> Reading {
+                self.0.netbios().await
+            }
+            fn read_back_delay(&self) -> Duration {
+                Duration::ZERO
+            }
+        }
+        let (d, b, i) = setup();
+        let b = Stops(b);
+        let stopped = tokio::time::timeout(Duration::from_millis(50), i.mask(&b, true, 1)).await;
+        assert!(stopped.is_err());
+        // The file date alone would say "in force": the saved record must be enough.
+        b.0.key_file.lock().unwrap().as_mut().unwrap().changed = 1;
+        let i = Identity::new(d.path());
+        let s = i.status(&b).await;
+        assert!(s.active && s.restart_needed);
+        assert_eq!(s.bonjour_quiet, Some(true));
+
+        // Same thing while restoring, in the next boot.
+        b.0.reboot("AAAA-2");
+        assert!(!i.status(&b).await.restart_needed);
+        let stopped = tokio::time::timeout(Duration::from_millis(50), i.restore(&b)).await;
+        assert!(stopped.is_err());
+        let s = Identity::new(d.path()).status(&b).await;
+        assert_eq!((s.bonjour_quiet, s.restart_needed), (Some(false), true));
+    }
+
+    #[tokio::test]
+    async fn boot_unknown_while_masking_needs_a_restart() {
+        let (d, b, i) = setup();
+        *b.boot.lock().unwrap() = None;
+        i.mask(&b, true, 1).await.unwrap();
+        b.key_file.lock().unwrap().as_mut().unwrap().changed = 1;
+        assert!(i.status(&b).await.restart_needed);
+        *b.boot.lock().unwrap() = Some("AAAA-1".into());
+        assert!(Identity::new(d.path()).status(&b).await.restart_needed);
+    }
+
+    #[tokio::test]
+    async fn key_set_by_someone_else_is_in_force_only_if_older_than_the_start() {
+        let (_d, b, i) = setup();
+        b.set(Field::Bonjour, Some("1"));
+        b.touch_key_file();
+        assert!(i.status(&b).await.restart_needed);
+        b.key_file.lock().unwrap().as_mut().unwrap().changed = 1000;
+        assert!(i.status(&b).await.restart_needed, "same second: not proven");
+        b.key_file.lock().unwrap().as_mut().unwrap().changed = 999;
+        let s = i.status(&b).await;
+        assert_eq!((s.bonjour_quiet, s.restart_needed), (Some(true), false));
+        *b.boot_time.lock().unwrap() = None;
+        assert!(i.status(&b).await.restart_needed);
+        *b.boot_time.lock().unwrap() = Some(1000);
+        *b.key_file.lock().unwrap() = None;
+        let s = i.status(&b).await;
+        assert_eq!((s.bonjour_quiet, s.restart_needed), (None, true));
+    }
+
+    #[tokio::test]
+    async fn key_that_mdnsresponder_cannot_read_is_not_quiet() {
+        let (_d, b, i) = setup();
+        b.set(Field::Bonjour, Some("1"));
+        *b.key_file.lock().unwrap() = Some(KeyFile {
+            readable: false,
+            changed: 1,
+        });
+        let s = i.status(&b).await;
+        assert_eq!(s.bonjour_quiet, None);
+        assert_eq!(s.warnings, [WARN_KEY_FILE]);
+        // Masking repairs it, but mDNSResponder started without it.
+        i.mask(&b, true, 1).await.unwrap();
+        assert!(!b.writes().contains(&Field::Bonjour));
+        let s = i.status(&b).await;
+        assert_eq!((s.bonjour_quiet, s.restart_needed), (Some(true), true));
+        assert!(s.warnings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn windows_name_counts() {
+        let (_d, b, i) = setup();
+        let set = |r: Reading| *b.netbios.lock().unwrap() = r;
+        set(Reading::Value("ELODIE-PC".into()));
+        // Not masked yet: the other names say it already.
+        assert!(i.status(&b).await.warnings.is_empty());
+        i.mask(&b, false, 1).await.unwrap();
+        let s = i.status(&b).await;
+        assert!(!s.names_neutral);
+        assert_eq!(s.warnings, [WARN_NETBIOS]);
+        assert!(!serde_json::to_string(&s).unwrap().contains("ELODIE"));
+        set(Reading::Unreadable);
+        let s = i.status(&b).await;
+        assert!(!s.names_neutral);
+        assert_eq!(s.warnings, [WARN_NETBIOS_UNREADABLE]);
+        for r in [Reading::Absent, Reading::Value("MAC-2".into())] {
+            set(r);
+            let s = i.status(&b).await;
+            assert!(s.names_neutral && s.warnings.is_empty());
+        }
+        for n in ["mac", "MAC", "Mac-12", "MAC (2)"] {
+            assert!(is_neutral_netbios(n), "{n}");
+        }
+        for n in ["", "MA", "MACBOOK", "MAC-0142", "é"] {
+            assert!(!is_neutral_netbios(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn boot_times() {
+        let out = "{ sec = 1766480000, usec = 123456 } Tue Dec 23 08:53:20 2026\n";
+        assert_eq!(parse_boot_time(out), Some(1_766_480_000));
+        for bad in [
+            "",
+            "1766480000",
+            "{ sec = x, usec = 1 }",
+            "{ sec = 0, usec = 0 }",
+            "{ sec = 12",
+        ] {
+            assert_eq!(parse_boot_time(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn unreadable_wired_ports_are_not_no_cable() {
+        let ports = parse_hardware_ports(PORTS);
+        let link = |active| {
+            Some(Link {
+                ether: None,
+                active,
+            })
+        };
+        let off = link(Some(false));
+        let on = link(Some(true));
+        let s = summarize(&ports, &[off, off, on, on]);
+        assert_eq!(
+            s.wired.as_deref(),
+            Some(&["USB 10/100/1000 LAN".to_string()][..])
+        );
+        assert_eq!(s.wifi, WifiAddressState::NotConnected);
+        assert_eq!(summarize(&ports, &[off; 4]).wired, Some(vec![]));
+        // One wired port unreadable; the Wi-Fi or bridge ones do not matter here.
+        assert_eq!(summarize(&ports, &[off, off, None, off]).wired, None);
+        assert_eq!(
+            summarize(&ports, &[off, None, off, None]).wired,
+            Some(vec![])
+        );
+        assert_eq!(summarize(&[], &[]).wired, None);
+        // No `status:` line.
+        let s = summarize(&ports, &[off, off, link(None), link(None)]);
+        assert_eq!(s.wired, Some(vec![]));
+        assert_eq!(s.unverified, ["USB 10/100/1000 LAN"]);
     }
 
     #[test]
@@ -1208,7 +1611,9 @@ mod tests {
                 "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\toptions=6460<TSO4,TSO6,CHANNEL_IO>\n\tether {mac}\n\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255\n\tnd6 options=201<PERFORMNUD,DAD>\n\tmedia: autoselect\n\tstatus: {status}\n"
             )
         };
-        let state = |mac: &str, status: &str| wifi_state(&parse_ifconfig("en0", &out(mac, status)));
+        let state = |mac: &str, status: &str| {
+            wifi_state(&parse_ifconfig("en0", &out(mac, status)).unwrap())
+        };
         use WifiAddressState::*;
         assert_eq!(state("bc:d0:74:00:00:01", "active"), Hardware);
         assert_eq!(state("3e:5b:aa:00:00:01", "active"), Private);
@@ -1232,7 +1637,7 @@ mod tests {
             "ifconfig: interface en0 does not exist\n",
             "en01: flags=1\n\tether 3e:5b:aa:00:00:01\n\tstatus: active\n",
         ] {
-            assert_eq!(wifi_state(&parse_ifconfig("en0", other)), Unknown);
+            assert_eq!(parse_ifconfig("en0", other), None);
         }
     }
 
@@ -1282,21 +1687,40 @@ mod tests {
             let i = Identity::new(d.path());
             i.mask(&b, true, 1).await.unwrap();
             let s = i.status(&b).await;
-            assert!(s.warnings.is_empty(), "{:?}", s.warnings);
-            assert!(s.active && s.names_neutral && s.restart_needed);
+            // Outcome of the change; the status may add the state of this machine (Windows name, ports).
+            assert!(i.lock().warnings.is_empty(), "{:?}", i.lock().warnings);
+            for f in Field::NAMES {
+                assert!(f.is_masked(&b.read(f).await), "{f:?} not neutral");
+            }
+            assert!(s.active && s.restart_needed);
             assert_eq!(s.bonjour_quiet, Some(true));
             assert!(!serde_json::to_string(&s).unwrap().contains("lodie"));
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(MDNS_PLIST).unwrap().permissions().mode();
             assert_eq!(mode & 0o044, 0o044, "readable by mDNSResponder");
-            println!("Wi-Fi: {:?}, wired ports: {}", s.wifi, s.wired.len());
+            println!(
+                "Wi-Fi: {:?}, wired ports: {:?}, warnings: {}",
+                s.wifi,
+                s.wired.as_ref().map(Vec::len),
+                s.warnings.len()
+            );
+            println!(
+                "Windows name after masking: {}",
+                match b.netbios().await {
+                    Reading::Value(v) if is_neutral_netbios(&v) => "neutral",
+                    Reading::Value(_) => "NOT neutral",
+                    Reading::Absent => "not set",
+                    Reading::Unreadable => "unreadable",
+                }
+            );
+            println!("Boot time readable: {}", b.boot_time().await.is_some());
 
             i.restore(&b).await;
             for (f, v) in &personal {
                 assert!(b.read(*f).await.is(v), "{f:?} not put back exactly");
             }
             let s = i.status(&b).await;
-            assert!(!s.active && !s.restart_needed && s.warnings.is_empty());
+            assert!(!s.active && !s.restart_needed && i.lock().warnings.is_empty());
         }
 
         assert_eq!(

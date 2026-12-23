@@ -47,7 +47,8 @@ final class IdentityTests: XCTestCase {
         XCTAssertNil(s.effectiveBonjourQuiet)
         XCTAssertFalse(s.restartNeeded)
         XCTAssertEqual(s.wifi, .unknown)
-        XCTAssertTrue(s.wired.isEmpty)
+        XCTAssertNil(s.wired, "unreadable is not \"no cable\"")
+        XCTAssertEqual(try decode(#"{"wired":[]}"#).wired, [])
         XCTAssertTrue(s.warnings.isEmpty)
         XCTAssertNil(try decode(#"{"bonjour_quiet":null}"#).bonjourQuiet)
     }
