@@ -2672,8 +2672,8 @@
    "kind": "view",
    "title": "VaultDashboardTile",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 1005,
-   "end_line": 1022,
+   "line": 1006,
+   "end_line": 1023,
    "children": [
     "view:StatTile"
    ],
@@ -2686,8 +2686,8 @@
    "kind": "view",
    "title": "TravelDashboardTile",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
-   "line": 67,
-   "end_line": 86,
+   "line": 70,
+   "end_line": 89,
    "children": [
     "view:StatTile"
    ],
@@ -3532,8 +3532,8 @@
    "kind": "view",
    "title": "TravelCard",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
-   "line": 89,
-   "end_line": 157,
+   "line": 92,
+   "end_line": 160,
    "children": [
     "view:Card",
     "view:Pill"
@@ -4236,8 +4236,8 @@
    "kind": "view",
    "title": "StringListEditor",
    "file": "app/Sources/Parabellum/Views/CommonViews.swift",
-   "line": 193,
-   "end_line": 239,
+   "line": 213,
+   "end_line": 259,
    "children": [],
    "parent": "view:IdentityEditor",
    "prev": "view:IdentityEditor",
@@ -4531,7 +4531,7 @@
    "title": "VaultView",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
    "line": 7,
-   "end_line": 123,
+   "end_line": 124,
    "children": [
     "view:VaultHero",
     "view:AddToVaultCard",
@@ -4570,8 +4570,8 @@
    "kind": "view",
    "title": "VaultHero",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 133,
-   "end_line": 224,
+   "line": 134,
+   "end_line": 225,
    "children": [
     "view:StatusRing"
    ],
@@ -4590,8 +4590,8 @@
    "kind": "view",
    "title": "AddToVaultCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 374,
-   "end_line": 395,
+   "line": 375,
+   "end_line": 396,
    "children": [
     "view:Card",
     "view:VaultDropZone"
@@ -4609,8 +4609,8 @@
    "kind": "view",
    "title": "VaultDropZone",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 318,
-   "end_line": 372,
+   "line": 319,
+   "end_line": 373,
    "children": [],
    "parent": "view:AddToVaultCard",
    "prev": "view:AddToVaultCard",
@@ -4621,8 +4621,8 @@
    "kind": "view",
    "title": "RecentItemsCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 397,
-   "end_line": 429,
+   "line": 398,
+   "end_line": 430,
    "children": [
     "view:Card"
    ],
@@ -4638,8 +4638,8 @@
    "kind": "view",
    "title": "CreateVaultCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 228,
-   "end_line": 313,
+   "line": 229,
+   "end_line": 314,
    "children": [
     "view:Card"
    ],
@@ -4657,8 +4657,8 @@
    "kind": "view",
    "title": "ShredCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 433,
-   "end_line": 473,
+   "line": 434,
+   "end_line": 474,
    "children": [
     "view:Card",
     "view:VaultDropZone",
@@ -4678,8 +4678,8 @@
    "kind": "view",
    "title": "ShredReportRow",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 475,
-   "end_line": 517,
+   "line": 476,
+   "end_line": 518,
    "children": [],
    "parent": "view:ShredCard",
    "prev": "view:ShredCard",
@@ -4690,8 +4690,8 @@
    "kind": "view",
    "title": "FileVaultCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 622,
-   "end_line": 650,
+   "line": 623,
+   "end_line": 651,
    "children": [
     "view:Card"
    ],
@@ -4707,8 +4707,8 @@
    "kind": "view",
    "title": "VaultSettingsCard",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 654,
-   "end_line": 735,
+   "line": 655,
+   "end_line": 736,
    "children": [
     "view:Card"
    ],
@@ -4728,8 +4728,8 @@
    "kind": "view",
    "title": "RecoveryKeySheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 739,
-   "end_line": 787,
+   "line": 740,
+   "end_line": 788,
    "children": [],
    "actions": [
     "action:VaultStore.copyRecoveryKey",
@@ -4744,8 +4744,8 @@
    "kind": "view",
    "title": "PasswordPromptSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 789,
-   "end_line": 837,
+   "line": 790,
+   "end_line": 838,
    "children": [],
    "actions": [
     "action:VaultStore.submitPassword"
@@ -4759,8 +4759,8 @@
    "kind": "view",
    "title": "ShredConfirmSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 519,
-   "end_line": 618,
+   "line": 520,
+   "end_line": 619,
    "children": [
     "view:ShredReportRow"
    ],
@@ -4776,8 +4776,8 @@
    "kind": "view",
    "title": "HoldersSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 839,
-   "end_line": 884,
+   "line": 840,
+   "end_line": 885,
    "children": [],
    "actions": [
     "action:AppModel.isBusy",
@@ -4792,8 +4792,8 @@
    "kind": "view",
    "title": "ChangePasswordSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 886,
-   "end_line": 933,
+   "line": 887,
+   "end_line": 934,
    "children": [],
    "actions": [
     "action:VaultStore.changePassword"
@@ -4807,8 +4807,8 @@
    "kind": "view",
    "title": "DestroyVaultSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 935,
-   "end_line": 970,
+   "line": 936,
+   "end_line": 971,
    "children": [],
    "actions": [
     "action:AppModel.isBusy",
@@ -4823,7 +4823,7 @@
    "kind": "sheet",
    "title": "PasswordPromptSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 789,
+   "line": 790,
    "view": "view:PasswordPromptSheet",
    "presented_by": [
     "view:VaultView"
@@ -4836,7 +4836,7 @@
    "kind": "sheet",
    "title": "ShredConfirmSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 519,
+   "line": 520,
    "view": "view:ShredConfirmSheet",
    "presented_by": [
     "view:VaultView"
@@ -4849,7 +4849,7 @@
    "kind": "sheet",
    "title": "HoldersSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 839,
+   "line": 840,
    "view": "view:HoldersSheet",
    "presented_by": [
     "view:VaultView"
@@ -4862,7 +4862,7 @@
    "kind": "sheet",
    "title": "ChangePasswordSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 886,
+   "line": 887,
    "view": "view:ChangePasswordSheet",
    "presented_by": [
     "view:VaultView"
@@ -4875,7 +4875,7 @@
    "kind": "sheet",
    "title": "DestroyVaultSheet",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 935,
+   "line": 936,
    "view": "view:DestroyVaultSheet",
    "presented_by": [
     "view:VaultView"
@@ -4967,7 +4967,7 @@
    "title": "DailyActivityChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
    "line": 39,
-   "end_line": 73,
+   "end_line": 86,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:ReportView",
@@ -4978,8 +4978,8 @@
    "kind": "view",
    "title": "NetworkSummary",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 176,
-   "end_line": 218,
+   "line": 189,
+   "end_line": 236,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:DailyActivityChart",
@@ -4990,8 +4990,8 @@
    "kind": "view",
    "title": "DnsBlockedChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 76,
-   "end_line": 104,
+   "line": 89,
+   "end_line": 117,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:NetworkSummary",
@@ -5002,8 +5002,8 @@
    "kind": "view",
    "title": "TopListChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 107,
-   "end_line": 132,
+   "line": 120,
+   "end_line": 145,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:DnsBlockedChart",
@@ -5014,8 +5014,8 @@
    "kind": "view",
    "title": "AlertKindsChart",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 135,
-   "end_line": 173,
+   "line": 148,
+   "end_line": 186,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:TopListChart",
@@ -5026,8 +5026,8 @@
    "kind": "view",
    "title": "PrivacySummaryView",
    "file": "app/Sources/Parabellum/Views/ReportCharts.swift",
-   "line": 221,
-   "end_line": 258,
+   "line": 239,
+   "end_line": 276,
    "children": [],
    "parent": "view:ReportView",
    "prev": "view:AlertKindsChart",
@@ -5089,8 +5089,8 @@
    "kind": "view",
    "title": "TravelSettingsSection",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
-   "line": 160,
-   "end_line": 176,
+   "line": 163,
+   "end_line": 179,
    "children": [],
    "parent": "view:SettingsView",
    "prev": "view:LanguageSettingsSection",
@@ -5101,8 +5101,8 @@
    "kind": "view",
    "title": "ShortcutsSettingsSection",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
-   "line": 179,
-   "end_line": 239,
+   "line": 182,
+   "end_line": 242,
    "children": [],
    "actions": [
     "action:AppModel.copyToPasteboard",
@@ -5405,7 +5405,7 @@
    "title": "TravelMenuCard",
    "file": "app/Sources/Parabellum/Views/TravelViews.swift",
    "line": 8,
-   "end_line": 64,
+   "end_line": 67,
    "children": [],
    "actions": [
     "action:TravelStore.load",
@@ -5420,8 +5420,8 @@
    "kind": "view",
    "title": "VaultMenuRow",
    "file": "app/Sources/Parabellum/Views/VaultView.swift",
-   "line": 975,
-   "end_line": 1002,
+   "line": 976,
+   "end_line": 1003,
    "children": [],
    "actions": [
     "action:AppModel.isBusy",
@@ -5566,7 +5566,7 @@
    "kind": "action",
    "title": "AppModel.badgeCount",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 425,
+   "line": 429,
    "prev": "action:AppModel.announce",
    "next": "action:AppModel.bannerDidChange"
   },
@@ -5575,7 +5575,7 @@
    "kind": "action",
    "title": "AppModel.bannerDidChange",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 718,
+   "line": 722,
    "prev": "action:AppModel.badgeCount",
    "next": "action:AppModel.call"
   },
@@ -5584,7 +5584,7 @@
    "kind": "action",
    "title": "AppModel.call",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 635,
+   "line": 639,
    "prev": "action:AppModel.bannerDidChange",
    "next": "action:AppModel.callVoid"
   },
@@ -5593,7 +5593,7 @@
    "kind": "action",
    "title": "AppModel.callVoid",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 646,
+   "line": 650,
    "prev": "action:AppModel.call",
    "next": "action:AppModel.callWithFreshAuthorization"
   },
@@ -5602,7 +5602,7 @@
    "kind": "action",
    "title": "AppModel.callWithFreshAuthorization",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 677,
+   "line": 681,
    "prev": "action:AppModel.callVoid",
    "next": "action:AppModel.cancelPrefetch"
   },
@@ -5620,7 +5620,7 @@
    "kind": "action",
    "title": "AppModel.cancelScan",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 927,
+   "line": 931,
    "ipc": [
     "ipc:cancelScan"
    ],
@@ -5692,7 +5692,7 @@
    "kind": "action",
    "title": "AppModel.copyToPasteboard",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1357,
+   "line": 1361,
    "prev": "action:AppModel.concurrently",
    "next": "action:AppModel.createAlias"
   },
@@ -5734,7 +5734,7 @@
    "kind": "action",
    "title": "AppModel.decideKeyboardTrust",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1102,
+   "line": 1106,
    "ipc": [
     "ipc:setDeviceTrust"
    ],
@@ -5746,7 +5746,7 @@
    "kind": "action",
    "title": "AppModel.deleteQuarantined",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1039,
+   "line": 1043,
    "ipc": [
     "ipc:deleteQuarantined"
    ],
@@ -5758,7 +5758,7 @@
    "kind": "action",
    "title": "AppModel.describe",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 739,
+   "line": 743,
    "prev": "action:AppModel.deleteQuarantined",
    "next": "action:AppModel.due"
   },
@@ -5776,7 +5776,7 @@
    "kind": "action",
    "title": "AppModel.externalVolumes",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 966,
+   "line": 970,
    "prev": "action:AppModel.due",
    "next": "action:AppModel.fetch"
   },
@@ -5803,7 +5803,7 @@
    "kind": "action",
    "title": "AppModel.finishOnboarding",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 359,
+   "line": 363,
    "prev": "action:AppModel.fillForm",
    "next": "action:AppModel.formPlan"
   },
@@ -5824,7 +5824,7 @@
    "kind": "action",
    "title": "AppModel.generateDailyReport",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 556,
+   "line": 560,
    "ipc": [
     "ipc:generateDailyReport"
    ],
@@ -5836,7 +5836,7 @@
    "kind": "action",
    "title": "AppModel.handle",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 451,
+   "line": 455,
    "ipc": [
     "ipc:dailyReport"
    ],
@@ -5848,7 +5848,7 @@
    "kind": "action",
    "title": "AppModel.handleAlert",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 563,
+   "line": 567,
    "prev": "action:AppModel.handle",
    "next": "action:AppModel.handleDailyReport"
   },
@@ -5857,7 +5857,7 @@
    "kind": "action",
    "title": "AppModel.handleDailyReport",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 530,
+   "line": 534,
    "prev": "action:AppModel.handleAlert",
    "next": "action:AppModel.handleDevice"
   },
@@ -5866,7 +5866,7 @@
    "kind": "action",
    "title": "AppModel.handleDevice",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 594,
+   "line": 598,
    "prev": "action:AppModel.handleDailyReport",
    "next": "action:AppModel.handleJob"
   },
@@ -5875,7 +5875,7 @@
    "kind": "action",
    "title": "AppModel.handleJob",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 579,
+   "line": 583,
    "prev": "action:AppModel.handleDevice",
    "next": "action:AppModel.handleNotificationResponse"
   },
@@ -5884,7 +5884,7 @@
    "kind": "action",
    "title": "AppModel.handleNotificationResponse",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1284,
+   "line": 1288,
    "prev": "action:AppModel.handleJob",
    "next": "action:AppModel.hasLoaded"
   },
@@ -5914,7 +5914,7 @@
    "kind": "action",
    "title": "AppModel.installComponent",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1119,
+   "line": 1123,
    "ipc": [
     "ipc:installComponent"
    ],
@@ -5944,7 +5944,7 @@
    "kind": "action",
    "title": "AppModel.isBusy",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 421,
+   "line": 425,
    "prev": "action:AppModel.invalidateForEvent",
    "next": "action:AppModel.isFirstLoad"
   },
@@ -5962,7 +5962,7 @@
    "kind": "action",
    "title": "AppModel.loadAdblock",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 902,
+   "line": 906,
    "ipc": [
     "ipc:adblockStatus"
    ],
@@ -5974,7 +5974,7 @@
    "kind": "action",
    "title": "AppModel.loadAlerts",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 773,
+   "line": 777,
    "ipc": [
     "ipc:listAlerts"
    ],
@@ -5986,7 +5986,7 @@
    "kind": "action",
    "title": "AppModel.loadComponents",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 894,
+   "line": 898,
    "ipc": [
     "ipc:listComponents"
    ],
@@ -5998,7 +5998,7 @@
    "kind": "action",
    "title": "AppModel.loadConfig",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 820,
+   "line": 824,
    "ipc": [
     "ipc:getConfig"
    ],
@@ -6010,7 +6010,7 @@
    "kind": "action",
    "title": "AppModel.loadDailyReport",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 546,
+   "line": 550,
    "ipc": [
     "ipc:dailyReport",
     "ipc:listDailyReports"
@@ -6023,7 +6023,7 @@
    "kind": "action",
    "title": "AppModel.loadDevices",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 886,
+   "line": 890,
    "ipc": [
     "ipc:listDevices"
    ],
@@ -6068,7 +6068,7 @@
    "kind": "action",
    "title": "AppModel.loadJobDetail",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 864,
+   "line": 868,
    "ipc": [
     "ipc:getJob"
    ],
@@ -6080,7 +6080,7 @@
    "kind": "action",
    "title": "AppModel.loadJobs",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 848,
+   "line": 852,
    "ipc": [
     "ipc:listJobs"
    ],
@@ -6092,7 +6092,7 @@
    "kind": "action",
    "title": "AppModel.loadMoreAlerts",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 802,
+   "line": 806,
    "ipc": [
     "ipc:listAlerts"
    ],
@@ -6116,7 +6116,7 @@
    "kind": "action",
    "title": "AppModel.loadPersistence",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 878,
+   "line": 882,
    "ipc": [
     "ipc:listPersistence"
    ],
@@ -6128,7 +6128,7 @@
    "kind": "action",
    "title": "AppModel.loadPosture",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1207,
+   "line": 1211,
    "ipc": [
     "ipc:posture"
    ],
@@ -6156,7 +6156,7 @@
    "kind": "action",
    "title": "AppModel.loadQuarantine",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 870,
+   "line": 874,
    "ipc": [
     "ipc:listQuarantine"
    ],
@@ -6181,7 +6181,7 @@
    "kind": "action",
    "title": "AppModel.loadReport",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 910,
+   "line": 914,
    "prev": "action:AppModel.loadRemovalRequests",
    "next": "action:AppModel.loadSnapshots"
   },
@@ -6223,7 +6223,7 @@
    "kind": "action",
    "title": "AppModel.mainWindowAppeared",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 342,
+   "line": 344,
    "prev": "action:AppModel.loadVpnStatus",
    "next": "action:AppModel.mainWindowDisappeared"
   },
@@ -6232,7 +6232,7 @@
    "kind": "action",
    "title": "AppModel.mainWindowDisappeared",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 353,
+   "line": 357,
    "prev": "action:AppModel.mainWindowAppeared",
    "next": "action:AppModel.markFresh"
   },
@@ -6259,7 +6259,7 @@
    "kind": "action",
    "title": "AppModel.open",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1330,
+   "line": 1334,
    "prev": "action:AppModel.needsRefresh",
    "next": "action:AppModel.openDraft"
   },
@@ -6286,7 +6286,7 @@
    "kind": "action",
    "title": "AppModel.openInAppStore",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1346,
+   "line": 1350,
    "prev": "action:AppModel.openForm",
    "next": "action:AppModel.openInChrome"
   },
@@ -6295,7 +6295,7 @@
    "kind": "action",
    "title": "AppModel.openInChrome",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1336,
+   "line": 1340,
    "prev": "action:AppModel.openInAppStore",
    "next": "action:AppModel.openSectionLink"
   },
@@ -6304,7 +6304,7 @@
    "kind": "action",
    "title": "AppModel.openSectionLink",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1370,
+   "line": 1374,
    "ipc": [
     "ipc:report"
    ],
@@ -6316,7 +6316,7 @@
    "kind": "action",
    "title": "AppModel.pauseDns",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1236,
+   "line": 1240,
    "ipc": [
     "ipc:dnsPause"
    ],
@@ -6328,7 +6328,7 @@
    "kind": "action",
    "title": "AppModel.perform",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 617,
+   "line": 621,
    "prev": "action:AppModel.pauseDns",
    "next": "action:AppModel.pickAndImportVpnFile"
   },
@@ -6346,7 +6346,7 @@
    "kind": "action",
    "title": "AppModel.pickAndQuarantine",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1060,
+   "line": 1064,
    "prev": "action:AppModel.pickAndImportVpnFile",
    "next": "action:AppModel.pickAndRestore"
   },
@@ -6364,7 +6364,7 @@
    "kind": "action",
    "title": "AppModel.pickAndScan",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 934,
+   "line": 938,
    "ipc": [
     "ipc:scan"
    ],
@@ -6376,7 +6376,7 @@
    "kind": "action",
    "title": "AppModel.quarantineFile",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1049,
+   "line": 1053,
    "ipc": [
     "ipc:quarantinePath"
    ],
@@ -6410,7 +6410,7 @@
    "kind": "action",
    "title": "AppModel.refreshNotificationStatus",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1274,
+   "line": 1278,
    "prev": "action:AppModel.refreshAfterConnect",
    "next": "action:AppModel.refreshStatus"
   },
@@ -6419,7 +6419,7 @@
    "kind": "action",
    "title": "AppModel.refreshStatus",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 761,
+   "line": 765,
    "ipc": [
     "ipc:status"
    ],
@@ -6431,7 +6431,7 @@
    "kind": "action",
    "title": "AppModel.registerOpenWindow",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 320,
+   "line": 321,
    "prev": "action:AppModel.refreshStatus",
    "next": "action:AppModel.removeVpnProfile"
   },
@@ -6452,7 +6452,7 @@
    "kind": "action",
    "title": "AppModel.report",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 709,
+   "line": 713,
    "prev": "action:AppModel.removeVpnProfile",
    "next": "action:AppModel.reportFalsePositive"
   },
@@ -6461,7 +6461,7 @@
    "kind": "action",
    "title": "AppModel.reportFalsePositive",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1071,
+   "line": 1075,
    "ipc": [
     "ipc:reportFalsePositive"
    ],
@@ -6485,7 +6485,7 @@
    "kind": "action",
    "title": "AppModel.requestNotificationPermission",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1278,
+   "line": 1282,
    "prev": "action:AppModel.reportForm",
    "next": "action:AppModel.resolve"
   },
@@ -6494,7 +6494,7 @@
    "kind": "action",
    "title": "AppModel.resolve",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 978,
+   "line": 982,
    "ipc": [
     "ipc:resolveAlert"
    ],
@@ -6506,7 +6506,7 @@
    "kind": "action",
    "title": "AppModel.resolveMany",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 994,
+   "line": 998,
    "ipc": [
     "ipc:resolveAlert"
    ],
@@ -6531,7 +6531,7 @@
    "kind": "action",
    "title": "AppModel.retroHunt",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1161,
+   "line": 1165,
    "ipc": [
     "ipc:retroHunt"
    ],
@@ -6543,7 +6543,7 @@
    "kind": "action",
    "title": "AppModel.retryConnection",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 312,
+   "line": 313,
    "prev": "action:AppModel.retroHunt",
    "next": "action:AppModel.revalidate"
   },
@@ -6582,7 +6582,7 @@
    "kind": "action",
    "title": "AppModel.revealInFinder",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1362,
+   "line": 1366,
    "prev": "action:AppModel.revealIdentity",
    "next": "action:AppModel.review"
   },
@@ -6609,7 +6609,7 @@
    "kind": "action",
    "title": "AppModel.runExternalAction",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 685,
+   "line": 689,
    "prev": "action:AppModel.run",
    "next": "action:AppModel.runLeakTest"
   },
@@ -6655,7 +6655,7 @@
    "kind": "action",
    "title": "AppModel.runURLAction",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 700,
+   "line": 704,
    "prev": "action:AppModel.runMailAgentNow",
    "next": "action:AppModel.safeExternalURL"
   },
@@ -6664,7 +6664,7 @@
    "kind": "action",
    "title": "AppModel.safeExternalURL",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1317,
+   "line": 1321,
    "prev": "action:AppModel.runURLAction",
    "next": "action:AppModel.saveConfig"
   },
@@ -6673,7 +6673,7 @@
    "kind": "action",
    "title": "AppModel.saveConfig",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1250,
+   "line": 1254,
    "ipc": [
     "ipc:setConfig"
    ],
@@ -6706,7 +6706,7 @@
    "kind": "action",
    "title": "AppModel.scanDownloads",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 948,
+   "line": 952,
    "ipc": [
     "ipc:scan"
    ],
@@ -6718,7 +6718,7 @@
    "kind": "action",
    "title": "AppModel.setAutoUpdate",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1131,
+   "line": 1135,
    "ipc": [
     "ipc:setComponentAutoUpdate"
    ],
@@ -6730,7 +6730,7 @@
    "kind": "action",
    "title": "AppModel.setDeviceTrust",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1091,
+   "line": 1095,
    "ipc": [
     "ipc:setDeviceTrust"
    ],
@@ -6742,7 +6742,7 @@
    "kind": "action",
    "title": "AppModel.setDns",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1224,
+   "line": 1228,
    "ipc": [
     "ipc:setDns"
    ],
@@ -6766,7 +6766,7 @@
    "kind": "action",
    "title": "AppModel.setPersistence",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1082,
+   "line": 1086,
    "ipc": [
     "ipc:setPersistenceStatus"
    ],
@@ -6778,7 +6778,7 @@
    "kind": "action",
    "title": "AppModel.setProtection",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1215,
+   "line": 1219,
    "ipc": [
     "ipc:setProtection"
    ],
@@ -6790,7 +6790,7 @@
    "kind": "action",
    "title": "AppModel.showMainWindow",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 328,
+   "line": 329,
    "prev": "action:AppModel.setProtection",
    "next": "action:AppModel.spywareScan"
   },
@@ -6799,7 +6799,7 @@
    "kind": "action",
    "title": "AppModel.spywareScan",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1193,
+   "line": 1197,
    "ipc": [
     "ipc:spywareScan"
    ],
@@ -6811,7 +6811,7 @@
    "kind": "action",
    "title": "AppModel.start",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 265,
+   "line": 266,
    "prev": "action:AppModel.spywareScan",
    "next": "action:AppModel.startEventStream"
   },
@@ -6820,7 +6820,7 @@
    "kind": "action",
    "title": "AppModel.startEventStream",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 286,
+   "line": 287,
    "prev": "action:AppModel.start",
    "next": "action:AppModel.startFullScan"
   },
@@ -6829,7 +6829,7 @@
    "kind": "action",
    "title": "AppModel.startFullScan",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1173,
+   "line": 1177,
    "ipc": [
     "ipc:fullScan"
    ],
@@ -6862,7 +6862,7 @@
    "kind": "action",
    "title": "AppModel.startScan",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 916,
+   "line": 920,
    "ipc": [
     "ipc:scan"
    ],
@@ -6874,7 +6874,7 @@
    "kind": "action",
    "title": "AppModel.startStatusRefresh",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 298,
+   "line": 299,
    "prev": "action:AppModel.startScan",
    "next": "action:AppModel.updateNow"
   },
@@ -6883,7 +6883,7 @@
    "kind": "action",
    "title": "AppModel.updateNow",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 1140,
+   "line": 1144,
    "ipc": [
     "ipc:updateNow"
    ],
@@ -6908,7 +6908,7 @@
    "kind": "action",
    "title": "AppModel.upsert",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 603,
+   "line": 607,
    "prev": "action:AppModel.updateRequest",
    "next": "action:AppModel.vpnConnect"
   },
@@ -6941,7 +6941,7 @@
    "kind": "action",
    "title": "AppModel.withAdminAuth",
    "file": "app/Sources/Parabellum/AppModel.swift",
-   "line": 652,
+   "line": 656,
    "prev": "action:AppModel.vpnDisconnect",
    "next": "action:AppModel.writeAllDrafts"
   },

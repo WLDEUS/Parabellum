@@ -220,6 +220,7 @@ final class AppModel {
     @ObservationIgnored private var openWindowAction: OpenWindowAction?
     @ObservationIgnored private var pendingWindowOpen = false
     @ObservationIgnored private var mainWindowRequested = false
+    @ObservationIgnored private weak var mainWindow: NSWindow?
     private let launchDate = Date()
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -339,11 +340,14 @@ final class AppModel {
     }
 
     /// SwiftUI may open/restore the `Window` scene at launch: close it unless it was asked for.
+    /// Called again each time the window becomes key: only a new or reopened window has work to do.
     func mainWindowAppeared(_ window: NSWindow) {
+        if mainWindowVisible && mainWindow === window { return }
         if !mainWindowRequested && Date().timeIntervalSince(launchDate) < 5 {
             window.close()
             return
         }
+        mainWindow = window
         mainWindowVisible = true
         WindowFitter.shared.attach(window)
         NSApp.setActivationPolicy(.regular)

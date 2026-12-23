@@ -58,7 +58,9 @@ struct TravelMenuCard: View {
             return String(localized: "VPN, coupe-circuit, DNS et coupe-feu furtif en un clic")
         }
         if let network = status.network {
-            return String(localized: "Actif\(status.automatic ? " (automatique)" : "") · \(network)")
+            return status.automatic
+                ? String(localized: "Actif (automatique) · \(network)")
+                : String(localized: "Actif · \(network)")
         }
         return status.automatic ? String(localized: "Actif (automatique)") : String(localized: "Actif")
     }
