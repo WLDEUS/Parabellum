@@ -18,7 +18,8 @@ le daemon n'intervient pas. Elle n'existe que sur macOS.
 
 En cas d'échec, le code de sortie est 2 et `--json` donne `{"error":{"code","message"}}`. Codes : `as_root`,
 `not_found`, `not_regular`, `too_large`, `unsupported`, `protected` (mot de passe), `invalid`, `crashed`,
-`timeout`, `memory`, `isolation`, `protocol`, `output`, `unavailable`. Avec `crashed`, `timeout`, `memory` ou
+`timeout`, `memory`, `isolation`, `protocol`, `output`, `unavailable`, `interrupted` (Ctrl-C ou arrêt demandé),
+`unwatched` (mémoire du convertisseur impossible à mesurer : arrêt par prudence). Avec `crashed`, `timeout`, `memory` ou
 `protocol`, c'est le document qui a fait échouer la conversion : ne pas l'ouvrir.
 
 ## Isolation
@@ -62,8 +63,11 @@ sont refusés ; les tests lancés sous Linux ne prouvent rien sur le bac à sabl
   aperçus ou un index.
 - Le contenu lui-même peut être un piège : faux RIB, numéro à appeler, adresse à recopier.
 - L'original reste dangereux : ne pas l'ouvrir, ou le supprimer.
-- Si la commande est interrompue de force (Ctrl-C), une copie inachevée peut rester. Elle ne contient que des
-  images ; la supprimer.
+- Si la commande est interrompue (Ctrl-C, fermeture du terminal), elle arrête le convertisseur et supprime la
+  copie inachevée. Si elle est tuée de force (`kill -9`), elle ne peut rien supprimer : une copie inachevée,
+  faite seulement d'images, peut rester et doit être supprimée à la main. Le convertisseur, lui, s'arrête seul
+  en moins d'une seconde ; seul un convertisseur déjà piraté pourrait continuer, toujours dans son bac à sable
+  et au plus 150 s de processeur.
 
 ## Word
 

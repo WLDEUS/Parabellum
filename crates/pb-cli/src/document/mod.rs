@@ -5,9 +5,10 @@
 //! - [`worker`]: hostile side. The only code that reads the document, inside [`isolation`],
 //! - [`pdfout`]: writes the copy from pixels only.
 //!
-//! Worker → supervisor stream (its stdout), little endian: [`MAGIC`]; [`TAG_HEADER`] + u32 total
-//! pages; per page [`TAG_PAGE`] + u8 flags + u32 width + u32 height + width × height × 3 bytes RGB;
-//! [`TAG_END`]. Or, between two frames, [`TAG_ERROR`] + u8 [`WorkerError`] and nothing more.
+//! Worker → supervisor stream (its stdout), little endian: [`MAGIC`]; [`TAG_ISOLATED`], sent
+//! before the first byte of the document is read; [`TAG_HEADER`] + u32 total pages; per page [`TAG_PAGE`] + u8 flags + u32 width + u32 height + width × height × 3 bytes RGB;
+//! [`TAG_END`]. Or, between two frames, [`TAG_ERROR`] + u8 [`WorkerError`] and nothing more; which
+//! errors are accepted depends on the [`Stage`].
 
 pub mod command;
 pub mod geometry;
@@ -15,6 +16,7 @@ pub mod isolation;
 pub mod pdfout;
 #[cfg(target_os = "macos")]
 mod render_macos;
+pub mod signals;
 pub mod supervisor;
 #[cfg(test)]
 mod testpdf;
@@ -45,6 +47,8 @@ pub const WALL_TIME: Duration = Duration::from_secs(180);
 pub const MAX_MEMORY: u64 = 1 << 30;
 
 pub const MAGIC: [u8; 8] = *b"PBDOC1\0\0";
+/// The worker is locked down; from here on, assume that the document controls what it says.
+pub const TAG_ISOLATED: u8 = b'I';
 pub const TAG_HEADER: u8 = b'H';
 pub const TAG_PAGE: u8 = b'P';
 pub const TAG_END: u8 = b'E';
@@ -77,6 +81,25 @@ impl WorkerError {
         .into_iter()
         .find(|e| *e as u8 == b)
     }
+
+    /// Errors that say "not read" are only believed before the document is read, and so on.
+    pub fn possible_at(self, stage: Stage) -> bool {
+        match self {
+            Self::Isolation | Self::Unavailable | Self::AsRoot => stage == Stage::Starting,
+            Self::Protected | Self::TooLarge => stage == Stage::Opening,
+            Self::Invalid => stage != Stage::Starting,
+        }
+    }
+}
+
+/// Progress of the worker, as seen in its stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Before [`TAG_ISOLATED`]: the document has not been read.
+    Starting,
+    /// Before [`TAG_HEADER`].
+    Opening,
+    Pages,
 }
 
 /// Failure of a conversion, as shown to the user.
@@ -93,6 +116,9 @@ pub enum DocumentError {
     Crashed,
     Timeout,
     Memory,
+    /// The memory of the worker could no longer be measured.
+    Unwatched,
+    Interrupted,
     Isolation,
     Protocol,
     Output,
@@ -113,6 +139,8 @@ impl DocumentError {
             Self::Crashed => "crashed",
             Self::Timeout => "timeout",
             Self::Memory => "memory",
+            Self::Unwatched => "unwatched",
+            Self::Interrupted => "interrupted",
             Self::Isolation => "isolation",
             Self::Protocol => "protocol",
             Self::Output => "output",
@@ -147,6 +175,10 @@ impl std::fmt::Display for DocumentError {
             Self::Memory => {
                 "le document a fait échouer la conversion (mémoire maximale dépassée) : ne l'ouvrez pas"
             }
+            Self::Unwatched => {
+                "le convertisseur n'a plus pu être surveillé : conversion arrêtée par prudence, sans copie"
+            }
+            Self::Interrupted => "conversion interrompue, sans copie",
             Self::Isolation => {
                 "le convertisseur n'a pas pu être isolé : le document n'a pas été lu"
             }

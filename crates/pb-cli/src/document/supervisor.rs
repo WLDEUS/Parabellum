@@ -4,6 +4,7 @@
 
 use super::command::printable;
 use super::pdfout::{PageError, PdfWriter};
+use super::signals::{self, INTERRUPTED};
 use super::*;
 use serde::Serialize;
 use std::fs::{File, OpenOptions};
@@ -13,7 +14,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -21,6 +22,8 @@ use std::time::{Duration, Instant};
 
 /// Interval between two checks of the worker's duration and memory.
 const POLL: Duration = Duration::from_millis(100);
+/// Failed memory measurements in a row before the worker is stopped.
+const MAX_BLIND_POLLS: u32 = 5;
 /// Time left to a worker that has closed its output to end by itself.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
 /// Where `%PDF-` must appear, as in other PDF readers.
@@ -47,8 +50,12 @@ pub struct Converted {
 pub struct Limits {
     pub wall_time: Duration,
     pub memory: u64,
+    /// Memory of a process in bytes, `None` when unknown.
+    pub measure: fn(u32) -> Option<u64>,
     pub max_pages: u32,
     pub max_output: u64,
+    /// Ends the conversion when set.
+    pub interrupted: &'static AtomicBool,
 }
 
 impl Default for Limits {
@@ -56,8 +63,10 @@ impl Default for Limits {
         Self {
             wall_time: WALL_TIME,
             memory: MAX_MEMORY,
+            measure: memory,
             max_pages: MAX_PAGES,
             max_output: MAX_OUTPUT,
+            interrupted: &INTERRUPTED,
         }
     }
 }
@@ -108,6 +117,10 @@ pub fn convert(
     }
     let pages = pdf.pages() as u32;
     let size_bytes = pdf.finish().map_err(|_| DocumentError::Output)?;
+    // The watchdog is gone by now: a signal received since then counts too.
+    if limits.interrupted.load(Ordering::SeqCst) {
+        return Err(DocumentError::Interrupted);
+    }
     Ok(Converted {
         source: path.to_string_lossy().into_owned(),
         output: copy.keep().to_string_lossy().into_owned(),
@@ -228,6 +241,8 @@ fn output_name(stem: &str, n: u32) -> String {
 const RUNNING: u8 = 0;
 const TOO_LONG: u8 = 1;
 const TOO_BIG: u8 = 2;
+const UNWATCHED: u8 = 3;
+const STOPPED_BY_USER: u8 = 4;
 
 /// The worker process. Killed and reaped on every path (drop).
 struct Worker {
@@ -276,6 +291,8 @@ impl Worker {
                 for fd in 3..4096 {
                     libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                 }
+                // Nor its ignored or blocked signals.
+                signals::reset_for_worker();
                 Ok(())
             });
         }
@@ -290,20 +307,35 @@ impl Worker {
             watchdog: None,
         };
         let (child, stopped) = (worker.child.clone(), worker.stopped.clone());
-        let max_memory = limits.memory;
+        let limits = limits.clone();
+        let mut blind = 0;
         let watch = move || {
             while rx.recv_timeout(POLL.min(deadline.saturating_duration_since(Instant::now())))
                 == Err(RecvTimeoutError::Timeout)
             {
                 let mut child = lock(&child);
-                let why = if Instant::now() >= deadline {
+                let why = if limits.interrupted.load(Ordering::SeqCst) {
+                    STOPPED_BY_USER
+                } else if Instant::now() >= deadline {
                     TOO_LONG
-                } else if matches!(child.try_wait(), Ok(None))
-                    && memory(child.id()).is_some_and(|m| m > max_memory)
-                {
-                    TOO_BIG
-                } else {
+                } else if matches!(child.try_wait(), Ok(Some(_))) {
                     continue;
+                } else {
+                    match (limits.measure)(child.id()) {
+                        Some(m) if m > limits.memory => TOO_BIG,
+                        Some(_) => {
+                            blind = 0;
+                            continue;
+                        }
+                        // One failure is normal: the worker may have ended since `try_wait`.
+                        None => {
+                            blind += 1;
+                            if blind < MAX_BLIND_POLLS {
+                                continue;
+                            }
+                            UNWATCHED
+                        }
+                    }
                 };
                 stopped.store(why, Ordering::SeqCst);
                 kill(&mut child);
@@ -327,6 +359,8 @@ impl Worker {
         match self.stopped.load(Ordering::SeqCst) {
             TOO_LONG => Some(DocumentError::Timeout),
             TOO_BIG => Some(DocumentError::Memory),
+            UNWATCHED => Some(DocumentError::Unwatched),
+            STOPPED_BY_USER => Some(DocumentError::Interrupted),
             _ => None,
         }
     }
@@ -480,9 +514,11 @@ fn number(r: &mut impl Read) -> Result<u32, Fail> {
     Ok(u32::from_le_bytes(b))
 }
 
-fn told(r: &mut impl Read) -> Fail {
+fn told(r: &mut impl Read, stage: Stage) -> Fail {
     match byte(r) {
-        Ok(b) => WorkerError::from_byte(b).map_or(Fail::Protocol, Fail::Told),
+        Ok(b) => WorkerError::from_byte(b)
+            .filter(|e| e.possible_at(stage))
+            .map_or(Fail::Protocol, Fail::Told),
         Err(e) => e,
     }
 }
@@ -495,9 +531,14 @@ fn receive(r: &mut impl Read, pdf: &mut PdfWriter, max_pages: u32) -> Result<Rec
     if magic != MAGIC {
         return Err(Fail::Protocol);
     }
+    match byte(r)? {
+        TAG_ISOLATED => {}
+        TAG_ERROR => return Err(told(r, Stage::Starting)),
+        _ => return Err(Fail::Protocol),
+    }
     let total = match byte(r)? {
         TAG_HEADER => number(r)?,
-        TAG_ERROR => return Err(told(r)),
+        TAG_ERROR => return Err(told(r, Stage::Opening)),
         _ => return Err(Fail::Protocol),
     };
     if !(1..=MAX_TOTAL_PAGES).contains(&total) {
@@ -514,7 +555,7 @@ fn receive(r: &mut impl Read, pdf: &mut PdfWriter, max_pages: u32) -> Result<Rec
         match byte(r)? {
             TAG_PAGE if pages < expected => {}
             TAG_END if pages == expected => break,
-            TAG_ERROR => return Err(told(r)),
+            TAG_ERROR => return Err(told(r, Stage::Pages)),
             _ => return Err(Fail::Protocol),
         }
         let flags = byte(r)?;
@@ -579,8 +620,12 @@ mod tests {
         c
     }
 
+    fn isolated() -> Vec<u8> {
+        [MAGIC.as_slice(), &[TAG_ISOLATED]].concat()
+    }
+
     fn header(total: u32) -> Vec<u8> {
-        let mut v = MAGIC.to_vec();
+        let mut v = isolated();
         v.push(TAG_HEADER);
         v.extend(total.to_le_bytes());
         v
@@ -702,7 +747,7 @@ mod tests {
             ),
             (
                 "second header",
-                cat(&[&header(1), &header(1)[8..]]),
+                cat(&[&header(1), &header(1)[9..]]),
                 "",
                 DocumentError::Protocol,
             ),
@@ -720,7 +765,7 @@ mod tests {
             ),
             (
                 "error code",
-                cat(&[&MAGIC, b"X\x03"]),
+                cat(&[&isolated(), b"X\x03"]),
                 "",
                 DocumentError::Protected,
             ),
@@ -732,7 +777,7 @@ mod tests {
             ),
             (
                 "unknown error code",
-                cat(&[&MAGIC, b"X\xFF"]),
+                cat(&[&isolated(), b"X\xFF"]),
                 "",
                 DocumentError::Protocol,
             ),
@@ -758,6 +803,38 @@ mod tests {
         for (name, stream, then, expected) in cases {
             let (r, _d) = run(&stream, then, &Limits::default());
             assert_eq!(r.err(), Some(expected), "{name}");
+        }
+        // Every error code at every stage: "not read" is only believed before the document is read.
+        let stages = [
+            MAGIC.to_vec(),
+            isolated(),
+            header(2),
+            cat(&[&header(2), &good]),
+        ];
+        let accepted = |stage: usize, code: u8| match (stage, code) {
+            (0, 1) => DocumentError::Isolation,
+            (0, 2) => DocumentError::Unavailable,
+            (0, 6) => DocumentError::AsRoot,
+            (1, 3) => DocumentError::Protected,
+            (1, 5) => DocumentError::TooLarge,
+            (1.., 4) => DocumentError::Invalid,
+            _ => DocumentError::Protocol,
+        };
+        for (i, before) in stages.iter().enumerate() {
+            for code in 0..=7 {
+                let (r, _d) = run(&cat(&[before, &[TAG_ERROR, code]]), "", &Limits::default());
+                assert_eq!(r.err(), Some(accepted(i, code)), "stage {i}, code {code}");
+            }
+        }
+        for (name, stream) in [
+            (
+                "header before isolation",
+                cat(&[&MAGIC, &header(1)[9..], &good, &end]),
+            ),
+            ("isolated twice", cat(&[&isolated(), b"I"])),
+        ] {
+            let (r, _d) = run(&stream, "", &Limits::default());
+            assert_eq!(r.err(), Some(DocumentError::Protocol), "{name}");
         }
         // The stream itself is valid: the cases above fail for the reason they name.
         let (r, _d) = run(&cat(&[&header(1), &good, &end]), "", &Limits::default());
@@ -846,6 +923,203 @@ mod tests {
                    while :; do i=$((i+1)); eval \"v$i=\\$x\"; /bin/sleep 0.01; done";
         let (r, _d) = run(&header(1), hog, &limits);
         assert_eq!(r.err(), Some(DocumentError::Memory));
+    }
+
+    #[test]
+    fn unmeasurable_worker_is_stopped() {
+        let limits = Limits {
+            measure: |_| None,
+            ..Limits::default()
+        };
+        let start = Instant::now();
+        let (r, _d) = run(&header(1), "exec /bin/sleep 60", &limits);
+        assert_eq!(r.err(), Some(DocumentError::Unwatched));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // A quick worker ends before the fifth failure.
+        let stream = [header(1), page(0, 1, 1, &[1, 2, 3]), vec![TAG_END]].concat();
+        let (r, _d) = run(&stream, "", &limits);
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    // ----- Interrupted or killed supervisor -----
+
+    /// Shell fragment turning the process into this test binary running only the test `name`.
+    fn exec_child_test(name: &str) -> String {
+        format!("exec \"$1\" --exact document::supervisor::tests::{name} --nocapture")
+    }
+
+    /// True for the re-executed process, false in a normal run of the test suite.
+    fn is_child() -> bool {
+        std::env::var_os("PB_TEST_DOCUMENT_CHILD").is_some()
+    }
+
+    /// Ended, or only waiting for its new parent to reap it.
+    fn gone(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return true;
+        }
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|s| s.rsplit(") ").next().is_some_and(|r| r.starts_with('Z')))
+    }
+
+    fn within(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + limit;
+        while !done() {
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// Not a test by itself: a worker stuck forever, with the parent watch of the real one.
+    #[test]
+    fn stuck_worker_child() {
+        if !is_child() {
+            return;
+        }
+        // SAFETY: getppid has no preconditions.
+        let parent = unsafe { libc::getppid() };
+        let limit = std::env::var("PB_TEST_DOCUMENT_LIMIT").unwrap();
+        let limit = Duration::from_millis(limit.parse().unwrap());
+        super::super::worker::watch_supervisor(parent, limit).unwrap();
+        std::fs::write(
+            std::env::var_os("PB_TEST_DOCUMENT_PID").unwrap(),
+            std::process::id().to_string(),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+        panic!("still there");
+    }
+
+    /// Not a test by itself: a supervisor whose worker is stuck, as in `command::run`.
+    #[test]
+    fn supervisor_child() {
+        if !is_child() {
+            return;
+        }
+        let dir = PathBuf::from(std::env::var_os("PB_TEST_DOCUMENT_DIR").unwrap());
+        // Starts its answer, then stays silent with the pipe open (descriptor 3).
+        let mut worker = sh(&format!(
+            "/bin/cat \"$0\"; exec 3>&1 >/dev/null; \
+             export PB_TEST_DOCUMENT_CHILD=1 PB_TEST_DOCUMENT_LIMIT=50000 PB_TEST_DOCUMENT_PID=\"$2\"; {}",
+            exec_child_test("stuck_worker_child")
+        ));
+        worker
+            .arg(dir.join("stream"))
+            .arg(std::env::current_exe().unwrap())
+            .arg(dir.join("pid"));
+        let r = {
+            let _interrupts = signals::Interrupts::catch().unwrap();
+            let out = dir.join("out");
+            convert(
+                &dir.join("rapport.pdf"),
+                Some(&out),
+                worker,
+                &Limits::default(),
+            )
+        };
+        // SAFETY: only reads the current action into a valid, zeroed struct.
+        let handler = unsafe {
+            let mut a: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut a);
+            a.sa_sigaction
+        };
+        let restored = handler == libc::SIG_DFL;
+        let text = format!("{:?} {restored}", r.map(|c| c.output));
+        std::fs::write(dir.join("result"), text).unwrap();
+    }
+
+    #[test]
+    fn worker_never_outlives_its_supervisor() {
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGKILL] {
+            let (d, _, out) = setup();
+            std::fs::write(d.path().join("stream"), header(1)).unwrap();
+            let mut supervisor = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "document::supervisor::tests::supervisor_child"])
+                .env("PB_TEST_DOCUMENT_CHILD", "1")
+                .env("PB_TEST_DOCUMENT_DIR", d.path())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut worker = None;
+            let started = within(Duration::from_secs(20), || {
+                worker = std::fs::read_to_string(d.path().join("pid"))
+                    .ok()
+                    .and_then(|s| s.parse::<libc::pid_t>().ok());
+                worker.is_some()
+            });
+            if !started {
+                let _ = supervisor.kill();
+                let _ = supervisor.wait();
+                panic!("signal {signal}: the worker did not start");
+            }
+            let worker = worker.unwrap();
+            assert!(!gone(worker) && names(&out).len() == 1, "signal {signal}");
+            // SAFETY: our own child, not reaped yet.
+            unsafe { libc::kill(supervisor.id() as libc::pid_t, signal) };
+            let ended = within(Duration::from_secs(10), || {
+                matches!(supervisor.try_wait(), Ok(Some(_)))
+            });
+            let _ = supervisor.kill();
+            let _ = supervisor.wait();
+            assert!(ended, "signal {signal}: supervisor still running");
+            let worker_gone = within(Duration::from_secs(5), || gone(worker));
+            assert!(worker_gone, "signal {signal}: worker still running");
+            if signal != libc::SIGKILL {
+                let r = std::fs::read_to_string(d.path().join("result")).unwrap();
+                assert_eq!(r, "Err(Interrupted) true", "signal {signal}");
+                assert_eq!(names(&out), [""; 0], "signal {signal}");
+            }
+        }
+        assert_eq!(DocumentError::Interrupted.code(), "interrupted");
+    }
+
+    #[test]
+    fn worker_ends_at_its_own_deadline() {
+        let d = tempfile::tempdir().unwrap();
+        let start = Instant::now();
+        let mut c = sh(&exec_child_test("stuck_worker_child"));
+        let mut child = c
+            .arg("sh")
+            .arg(std::env::current_exe().unwrap())
+            .env("PB_TEST_DOCUMENT_CHILD", "1")
+            .env("PB_TEST_DOCUMENT_LIMIT", "500")
+            .env("PB_TEST_DOCUMENT_PID", d.path().join("pid"))
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ended = within(Duration::from_secs(20), || {
+            matches!(child.try_wait(), Ok(Some(_)))
+        });
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        assert!(ended && status.code() == Some(1), "{status:?}");
+        assert!(start.elapsed() >= Duration::from_millis(500));
+        assert!(d.path().join("pid").exists());
+        // Orphan from the start: refused.
+        assert!(super::super::worker::watch_supervisor(1, Duration::from_secs(60)).is_err());
+    }
+
+    #[test]
+    fn worker_does_not_inherit_ignored_signals() {
+        // The shell reports a signal ignored at its start by failing to die from it.
+        let (d, source, out) = setup();
+        let seen = d.path().join("seen");
+        let mut inner = sh("kill -HUP $$; echo survived > \"$0\"");
+        inner.arg(&seen);
+        // SAFETY: async-signal-safe call between fork and exec; runs before the supervisor's own reset.
+        unsafe {
+            inner.pre_exec(|| {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        let r = convert(&source, Some(&out), inner, &Limits::default());
+        assert_eq!(r.err(), Some(DocumentError::Crashed));
+        assert!(!seen.exists());
     }
 
     #[test]
