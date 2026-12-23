@@ -271,7 +271,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
     /// `authserv-id` of the mail provider, set by hand in the configuration: kept when the app saves.
     public var authservId: String?
     /// Ollama library model (`name:tag`).
-    public var model: String = "qwen3:4b"
+    public var model: String = "qwen3:4b-instruct"
     public var idleMinutes: Int = 10
     public var requireAcPower: Bool = true
     public var intervalHours: Int = 6

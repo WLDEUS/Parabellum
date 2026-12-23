@@ -108,7 +108,7 @@
     "interval_hours": 6,
     "mailbox": "INBOX",
     "max_messages_per_run": 50,
-    "model": "qwen3:4b",
+    "model": "qwen3:4b-instruct",
     "notes_dir": "~/Documents/Parabellum RGPD",
     "require_ac_power": true
   },
