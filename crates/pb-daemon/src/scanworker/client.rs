@@ -509,6 +509,9 @@ struct Conn {
     scan_roots: Mutex<HashMap<u64, Vec<PathBuf>>>,
     /// `hdiutil attach` threads running for this worker (audit 2026-12, SBX-3).
     attaching: std::sync::atomic::AtomicUsize,
+    /// Vers le fil qui vérifie les empreintes avant écriture des `Clean` du worker (audit AN-9 ; le
+    /// [`CleanCache`] est tenu par ce fil et par le lecteur, qui le purge à l'arrêt du worker).
+    verify_tx: mpsc::SyncSender<CleanClaim>,
 }
 
 /// Concurrent `hdiutil attach` asked by one worker (it attaches one image at a time; a flood means a
@@ -517,6 +520,304 @@ const MAX_ATTACHING: usize = 4;
 
 /// Largest clean report a worker may store in the verdict cache.
 const MAX_CACHED_REPORT: usize = 64 * 1024;
+/// `CachePut` en attente du rapport du fichier qu'ils décrivent (le moteur envoie le `CachePut` juste
+/// avant le `Report` du même fichier) ; au-delà, les plus anciens sont oubliés.
+const MAX_CACHE_OFFERS: usize = 64;
+/// Fichiers dont le daemon vérifie l'empreinte en attente ; file pleine : pas de mise en cache.
+const VERIFY_QUEUE: usize = 256;
+/// Clés écrites pour un worker entre deux fins normales de requête ; au-delà, plus d'écriture.
+const MAX_CACHE_JOURNAL: usize = 200_000;
+/// Refus journalisés en `warn` par worker (les suivants en `debug` : un worker hostile ne noie pas
+/// le journal).
+const MAX_CACHE_WARNINGS: usize = 20;
+/// Contenu écrit à la place d'une entrée purgée : illisible comme `ScanReport`, donc un échec de
+/// cache (nouvelle analyse) pour le worker comme pour le moteur root ; l'entrée vieillit et disparaît
+/// avec `prune`.
+const CACHE_TOMBSTONE: &str = "null";
+
+/// Verdict `Clean` proposé par le worker, pas encore vérifié.
+struct CacheOffer {
+    digest: String,
+    key: String,
+    json: String,
+}
+
+/// Un fichier d'une requête en cours dont le worker veut mettre le verdict `Clean` en cache : le
+/// daemon recalcule lui-même son empreinte avant d'écrire.
+struct CleanClaim {
+    path: PathBuf,
+    roots: Vec<PathBuf>,
+    digest: String,
+    offers: Vec<CacheOffer>,
+}
+
+#[derive(Default)]
+struct CacheJournal {
+    keys: Vec<String>,
+    /// Worker arrêté : plus aucune écriture (une vérification en file ne réécrit pas après la purge).
+    closed: bool,
+}
+
+/// Cache de verdicts persistant vu du worker (audit AN-9). Ce cache est partagé avec le moteur root :
+/// le worker ne peut y écrire un `Clean` que pour un fichier d'une requête en cours, et seulement si
+/// l'empreinte de la clé est celle que le daemon relit lui-même sur ce fichier. Les clés écrites
+/// depuis la dernière fin normale de requête sont purgées si le worker s'arrête (plantage, délai,
+/// fin anormale).
+#[derive(Default)]
+struct CleanCache {
+    offers: Mutex<VecDeque<CacheOffer>>,
+    journal: Mutex<CacheJournal>,
+    refused: AtomicUsize,
+}
+
+/// Empreinte SHA-256 en tête d'une clé de verdict (`<sha256>:<type>:…`, voir `pb_engine`).
+fn key_digest(key: &str) -> Option<&str> {
+    let d = key.split(':').next()?;
+    (d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(d)
+}
+
+impl CleanCache {
+    fn refuse(&self, why: &str, key: &str) {
+        let shown: String = key.chars().take(80).collect();
+        if self.refused.fetch_add(1, Ordering::Relaxed) < MAX_CACHE_WARNINGS {
+            tracing::warn!(key = %shown, reason = why, "scan worker verdict cache write refused");
+        } else {
+            tracing::debug!(key = %shown, reason = why, "scan worker verdict cache write refused");
+        }
+    }
+
+    /// `CachePut` du worker : gardé en attente du rapport du fichier, jamais écrit tel quel.
+    fn offer(&self, key: String, report: &ScanReport, in_flight: bool) {
+        if !in_flight {
+            return self.refuse("aucune requête en cours", &key);
+        }
+        if key.len() > 512 || report.verdict != Verdict::Clean || !report.detections.is_empty() {
+            return self.refuse("pas un verdict Clean valide", &key);
+        }
+        let Some(digest) = key_digest(&key).map(str::to_string) else {
+            return self.refuse("clé sans empreinte", &key);
+        };
+        if report.sha256.as_deref() != Some(digest.as_str()) {
+            return self.refuse("empreinte du rapport différente de la clé", &key);
+        }
+        let Ok(json) = serde_json::to_string(report) else {
+            return;
+        };
+        // A clean report is a few hundred bytes: a huge one is a worker filling root's database
+        // (audit 2026-12, SBX-4).
+        if json.len() > MAX_CACHED_REPORT {
+            return self.refuse("rapport trop gros", &key);
+        }
+        let mut o = self.offers.lock().unwrap_or_else(|e| e.into_inner());
+        if o.len() >= MAX_CACHE_OFFERS {
+            o.pop_front();
+        }
+        o.push_back(CacheOffer { digest, key, json });
+    }
+
+    /// `Report` du worker pour une requête en cours (`roots` : ses racines, `None` si inconnue) :
+    /// les offres de même empreinte deviennent une demande de vérification.
+    fn claim(&self, report: &ScanReport, roots: Option<&[PathBuf]>) -> Option<CleanClaim> {
+        let h = report.sha256.as_deref()?;
+        let offers: Vec<CacheOffer> = {
+            let mut o = self.offers.lock().unwrap_or_else(|e| e.into_inner());
+            let (mine, rest): (Vec<_>, Vec<_>) = o.drain(..).partition(|x| x.digest == h);
+            o.extend(rest);
+            mine
+        };
+        let first = offers.first()?;
+        let clean = report.verdict == Verdict::Clean && report.detections.is_empty();
+        let top_level = !report.path.contains("!/");
+        match roots {
+            Some(r) if clean && top_level && path_allowed(&report.path, r) => Some(CleanClaim {
+                path: PathBuf::from(&report.path),
+                roots: r.to_vec(),
+                digest: h.to_string(),
+                offers,
+            }),
+            _ => {
+                self.refuse("fichier hors des requêtes en cours", &first.key);
+                None
+            }
+        }
+    }
+
+    /// Vérifie `claim` (empreinte relue par le daemon) puis écrit ses clés et les journalise.
+    fn verify(
+        &self,
+        claim: CleanClaim,
+        w: &WorkerCred,
+        store: &Mutex<Option<crate::store::Store>>,
+    ) {
+        if let Err(e) = verify_clean_claim(&claim.path, &claim.roots, w, &claim.digest) {
+            let key = claim.offers.first().map(|o| o.key.as_str()).unwrap_or("");
+            self.refuse(&format!("empreinte non confirmée ({e})"), key);
+            return;
+        }
+        let mut j = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+        if j.closed {
+            return;
+        }
+        let s = store.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = s.as_ref() else { return };
+        for o in claim.offers {
+            if j.keys.len() >= MAX_CACHE_JOURNAL {
+                tracing::debug!("scan worker verdict journal full: not cached");
+                break;
+            }
+            if s.verdict_put(&o.key, &o.json, pb_core::now_ts()).is_ok() {
+                j.keys.push(o.key);
+            }
+        }
+    }
+
+    /// Fin normale d'une requête sans autre requête en cours : ses écritures sont acquises.
+    fn settle(&self) {
+        self.journal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys
+            .clear();
+    }
+
+    /// Worker arrêté : neutralise les clés écrites depuis la dernière fin normale de requête et
+    /// refuse toute écriture ultérieure. Renvoie le nombre de clés purgées.
+    fn purge(&self, store: &Mutex<Option<crate::store::Store>>) -> usize {
+        let keys = {
+            let mut j = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+            j.closed = true;
+            std::mem::take(&mut j.keys)
+        };
+        self.offers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        if keys.is_empty() {
+            return 0;
+        }
+        let s = store.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = s.as_ref() else { return 0 };
+        let now = pb_core::now_ts();
+        keys.iter()
+            .filter(|k| s.verdict_put(k, CACHE_TOMBSTONE, now).is_ok())
+            .count()
+    }
+}
+
+/// Chemin absolu, sans lien, à ouvrir composant par composant pour vérifier `path` : la racine de
+/// requête qui le contient (choisie par le daemon) résolue par `canonicalize`, puis la suite écrite
+/// par le worker, faite seulement de noms (ni `.`, ni `..`). Une racine qui est le fichier même
+/// (`ScanFile`) : son dossier résolu, puis son nom.
+fn claim_target(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
+    use std::path::Component;
+    let root = roots
+        .iter()
+        .find(|r| path.starts_with(r))
+        .ok_or("hors des racines de la requête")?;
+    let rel = path.strip_prefix(root).map_err(|e| e.to_string())?;
+    if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err("chemin non normalisé".into());
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).map_err(|e| e.to_string());
+    if rel.as_os_str().is_empty() {
+        let name = root.file_name().ok_or("chemin sans nom")?;
+        let parent = root.parent().ok_or("chemin sans dossier")?;
+        Ok(canon(parent)?.join(name))
+    } else {
+        Ok(canon(root)?.join(rel))
+    }
+}
+
+/// Ouvre `target` (absolu) en descendant depuis `/` : chaque dossier par `openat(O_DIRECTORY |
+/// O_NOFOLLOW)` sur le descripteur du précédent, traversable par le worker d'après son `fstat`
+/// (comme `classify_refusal`), puis le fichier par `openat(O_NOFOLLOW | O_NONBLOCK)`, lisible par le
+/// worker. Un lien planté dans n'importe quel composant fait échouer l'ouverture (`ELOOP` /
+/// `ENOTDIR`) : root ne lit jamais un fichier que le worker ne pourrait pas lire lui-même, ni hors
+/// du chemin vérifié.
+fn open_as_worker_could(target: &Path, w: &WorkerCred) -> std::io::Result<std::fs::File> {
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Component;
+    let denied = |what: &str| Error::new(ErrorKind::PermissionDenied, what.to_string());
+    let openat = |dir: Option<&std::fs::File>, name: &[u8], flags: i32| {
+        let c = std::ffi::CString::new(name).map_err(|_| Error::from(ErrorKind::InvalidInput))?;
+        let base = dir.map_or(libc::AT_FDCWD, |d| d.as_raw_fd());
+        // SAFETY: chaîne C valide terminée par NUL ; `base` est un descripteur ouvert (emprunté) ou
+        // `AT_FDCWD` (jamais utilisé avec un nom relatif ici : le premier nom est `/`).
+        let fd = unsafe { libc::openat(base, c.as_ptr(), flags | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(Error::last_os_error());
+        }
+        // SAFETY: `fd` vient d'être ouvert et n'appartient à personne d'autre.
+        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    };
+    let mut comps = target.components();
+    if comps.next() != Some(Component::RootDir) {
+        return Err(Error::from(ErrorKind::InvalidInput));
+    }
+    let names: Vec<&[u8]> = comps
+        .map(|c| match c {
+            Component::Normal(n) => Ok(n.as_bytes()),
+            _ => Err(Error::from(ErrorKind::InvalidInput)),
+        })
+        .collect::<std::io::Result<_>>()?;
+    let (last, dirs) = names
+        .split_last()
+        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
+    let dir_flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
+    let mut dir = openat(None, b"/", dir_flags)?;
+    for name in dirs.iter().copied().map(Some).chain([None]) {
+        let node = Node::of(&dir.metadata()?);
+        if node.kind != NodeKind::Dir || !node.worker_has(w, 1) {
+            return Err(denied("dossier non traversable par le worker"));
+        }
+        match name {
+            Some(n) => dir = openat(Some(&dir), n, dir_flags)?,
+            None => break,
+        }
+    }
+    let f = openat(
+        Some(&dir),
+        last,
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    )?;
+    let node = Node::of(&f.metadata()?);
+    if node.kind != NodeKind::File || !node.worker_has(w, 4) {
+        return Err(denied("fichier illisible par le worker"));
+    }
+    Ok(f)
+}
+
+/// Le fichier `path` (rapporté par le worker) est sous une des `roots`, atteint sans lien par des
+/// dossiers que le worker traverse, lisible par lui, et son SHA-256 relu par le daemon depuis ce
+/// descripteur (volume local, taille bornée) vaut `digest`. Descente et lecture dans le fil borné
+/// des hachages ([`bounded_hash`]) : un volume qui bloque ne fige pas le fil appelant.
+fn verify_clean_claim(
+    path: &Path,
+    roots: &[PathBuf],
+    w: &WorkerCred,
+    digest: &str,
+) -> Result<(), String> {
+    let (path, roots, w) = (path.to_path_buf(), roots.to_vec(), w.clone());
+    let fb = bounded_hash(HASH_FALLBACK_BUDGET, move || {
+        let mut fb = Fallback {
+            size: 0,
+            dir: false,
+            sha: Ok(String::new()),
+        };
+        fb.sha = claim_target(&path, &roots)
+            .map_err(std::io::Error::other)
+            .and_then(|t| open_as_worker_could(&t, &w))
+            .and_then(|f| hash_opened(f, HASH_FALLBACK_BUDGET, None, &mut fb.size, &mut fb.dir));
+        fb
+    });
+    match fb.sha {
+        Ok(h) if h == digest => Ok(()),
+        Ok(_) => Err("contenu différent de la clé".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
 
 /// Work folder announced by the worker: `<tmp>/parabellum-scan-<uid>-<id>` and nothing else
 /// (audit 2026-12, SBX-2: a worker could otherwise move the allowed mount root anywhere).
@@ -968,6 +1269,8 @@ impl WorkerEngine {
                 })
                 .ok();
         }
+        let cache = Arc::new(CleanCache::default());
+        let (verify_tx, verify_rx) = mpsc::sync_channel::<CleanClaim>(VERIFY_QUEUE);
         let conn = Arc::new(Conn {
             child: Mutex::new(child),
             stdin: Mutex::new(stdin),
@@ -981,7 +1284,20 @@ impl WorkerEngine {
             attached: Mutex::new(Vec::new()),
             scan_roots: Mutex::new(HashMap::new()),
             attaching: std::sync::atomic::AtomicUsize::new(0),
+            verify_tx,
         });
+        {
+            let (cache, shared) = (cache.clone(), self.shared.clone());
+            let cred = conn.cred();
+            std::thread::Builder::new()
+                .name("scan-worker-cache".into())
+                .spawn(move || {
+                    for claim in verify_rx {
+                        cache.verify(claim, &cred, &shared.store);
+                    }
+                })
+                .map_err(|e| (None, format!("thread : {e}")))?;
+        }
         // The worker loads its engine with the first message: the (scrubbed) configuration.
         let wc = worker_config(cfg);
         let json = serde_json::to_string(&wc).unwrap_or_default();
@@ -996,7 +1312,7 @@ impl WorkerEngine {
         let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("scan-worker-io".into())
-            .spawn(move || reader_loop(stdout, reader_conn, shared, ready_tx))
+            .spawn(move || reader_loop(stdout, reader_conn, shared, cache, ready_tx))
             .map_err(|e| (None, format!("thread : {e}")))?;
 
         match ready_rx.recv_timeout(READY_TIMEOUT) {
@@ -1448,10 +1764,13 @@ fn bounded_sha256(path: &Path, budget: Duration) -> std::io::Result<String> {
 /// appel ne tient pas le créneau de l'appelant au-delà du budget.
 fn fallback_hash(path: &Path, budget: Duration, pin: Option<Pin>) -> Fallback {
     let p = path.to_path_buf();
+    bounded_hash(budget, move || fallback_hash_now(&p, budget, pin))
+}
+
+/// `hash` (ouvertures et lectures comprises) dans un fil borné ([`run_bounded`], [`MAX_HASHING`]).
+fn bounded_hash(budget: Duration, hash: impl FnOnce() -> Fallback + Send + 'static) -> Fallback {
     let wait = budget.saturating_add(Duration::from_millis(200));
-    match run_bounded(&HASHING, MAX_HASHING, wait, move || {
-        fallback_hash_now(&p, budget, pin)
-    }) {
+    match run_bounded(&HASHING, MAX_HASHING, wait, hash) {
         Ok(mut fb) => {
             if fb
                 .sha
@@ -1495,23 +1814,36 @@ fn fallback_hash_into(
     size_out: &mut u64,
     dir_out: &mut bool,
 ) -> std::io::Result<String> {
-    use std::io::{Error, ErrorKind};
     use std::os::unix::fs::OpenOptionsExt;
-    let remote = || {
-        Error::new(
-            ErrorKind::Unsupported,
-            "volume non fiable (réseau, FUSE, image montée par l'utilisateur) : empreinte non calculée, non analysé",
-        )
-    };
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         if !local_path(parent)? {
-            return Err(remote());
+            return Err(remote_volume_error());
         }
     }
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)?;
+    hash_opened(f, budget, pin, size_out, dir_out)
+}
+
+fn remote_volume_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "volume non fiable (réseau, FUSE, image montée par l'utilisateur) : empreinte non calculée, non analysé",
+    )
+}
+
+/// Suite de [`fallback_hash_into`] sur un descripteur déjà ouvert : `fstat`, identité `pin`, fichier
+/// régulier, ni « dataless » ni trop gros ou creux, volume local, puis SHA-256 borné.
+fn hash_opened(
+    f: std::fs::File,
+    budget: Duration,
+    pin: Option<Pin>,
+    size_out: &mut u64,
+    dir_out: &mut bool,
+) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
     let m = f.metadata()?;
     *size_out = m.len();
     if m.is_dir() {
@@ -1544,7 +1876,7 @@ fn fallback_hash_into(
         ));
     }
     if !local_volume(&f) {
-        return Err(remote());
+        return Err(remote_volume_error());
     }
     hash_reader(f, budget)
 }
@@ -1695,6 +2027,7 @@ fn reader_loop(
     stdout: std::process::ChildStdout,
     conn: std::sync::Weak<Conn>,
     shared: Shared,
+    cache: Arc<CleanCache>,
     ready: mpsc::Sender<WorkerInfo>,
 ) {
     let mut r = BufReader::with_capacity(256 * 1024, stdout);
@@ -1783,28 +2116,40 @@ fn reader_loop(
                 let _ = c.send(&ToWorker::CacheReply { rid, report });
             }
             FromWorker::CachePut { key, report } => {
-                // Only clean verdicts are ever cached by the engine; anything else is refused here.
-                if key.len() <= 512
-                    && report.verdict == Verdict::Clean
-                    && report.detections.is_empty()
-                {
-                    if let (Some(s), Ok(json)) = (
-                        shared
-                            .store
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref(),
-                        serde_json::to_string(&report),
-                    ) {
-                        // A clean report is a few hundred bytes: a huge one is a worker filling
-                        // root's database (audit 2026-12, SBX-4).
-                        if json.len() <= MAX_CACHED_REPORT {
-                            let _ = s.verdict_put(&key, &json, pb_core::now_ts());
+                // Only clean verdicts are ever cached by the engine, and only for a file of a request
+                // in flight whose hash the daemon checks itself (audit AN-9): held until its report.
+                let in_flight = !c
+                    .scan_roots
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty();
+                cache.offer(key, &report, in_flight);
+            }
+            other => {
+                if let FromWorker::Report { id, report } = &other {
+                    let roots = c
+                        .scan_roots
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(id)
+                        .cloned();
+                    if let Some(claim) = cache.claim(report, roots.as_deref()) {
+                        if c.verify_tx.try_send(claim).is_err() {
+                            tracing::debug!("verdict check queue full: not cached");
                         }
                     }
                 }
-            }
-            other => {
+                if let FromWorker::Done { id } = &other {
+                    let others = c
+                        .scan_roots
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .keys()
+                        .any(|k| k != id);
+                    if !others {
+                        cache.settle();
+                    }
+                }
                 let id = match &other {
                     FromWorker::Report { id, .. }
                     | FromWorker::Done { id }
@@ -1824,6 +2169,14 @@ fn reader_loop(
                 }
             }
         }
+    }
+    // Worker gone (crash, kill, protocol error): its unsettled clean verdicts are not trusted.
+    let purged = cache.purge(&shared.store);
+    if purged > 0 {
+        tracing::warn!(
+            purged,
+            "scan worker stopped: clean verdicts it wrote since its last finished request purged"
+        );
     }
     if let Some(c) = conn.upgrade() {
         c.alive.store(false, Ordering::SeqCst);
@@ -2137,6 +2490,230 @@ impl Drop for WorkerEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Worker du propriétaire des fichiers de test.
+    fn owner_worker() -> WorkerCred {
+        // SAFETY: geteuid / getegid have no preconditions.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        WorkerCred {
+            uid,
+            gids: vec![gid],
+        }
+    }
+
+    fn clean_report(sha: &str) -> ScanReport {
+        ScanReport {
+            sha256: Some(sha.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn verdict_store() -> Mutex<Option<crate::store::Store>> {
+        Mutex::new(Some(crate::store::Store::open_in_memory().unwrap()))
+    }
+
+    fn cached(store: &Mutex<Option<crate::store::Store>>, key: &str) -> Option<ScanReport> {
+        let s = store.lock().unwrap();
+        let json = s.as_ref().unwrap().verdict_get(key).unwrap()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Le parcours du lecteur pour un `CachePut` puis le `Report` du même fichier, vérification
+    /// comprise (synchrone ici).
+    fn worker_puts(
+        cache: &CleanCache,
+        store: &Mutex<Option<crate::store::Store>>,
+        key: &str,
+        report: ScanReport,
+        roots: Option<&[PathBuf]>,
+    ) {
+        cache.offer(key.to_string(), &report, roots.is_some());
+        if let Some(claim) = cache.claim(&report, roots) {
+            cache.verify(claim, &owner_worker(), store);
+        }
+    }
+
+    /// AN-9 : le worker ne fait écrire un `Clean` persistant que pour l'empreinte réelle d'un fichier
+    /// d'une requête en cours.
+    #[test]
+    fn worker_cannot_persist_clean_for_foreign_key() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("scan");
+        std::fs::create_dir(&root).unwrap();
+        let f = root.join("doc.txt");
+        std::fs::write(&f, b"contenu ordinaire").unwrap();
+        let outside = d.path().join("ailleurs.txt");
+        std::fs::write(&outside, b"hors analyse").unwrap();
+        let real = pb_engine::sha256_file(&f).unwrap();
+        let out_sha = pb_engine::sha256_file(&outside).unwrap();
+        let malware = "ab".repeat(32);
+        let roots = vec![root.clone()];
+        let store = verdict_store();
+        let cache = CleanCache::default();
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+
+        // Empreinte étrangère (un malware connu) annoncée pour un fichier de la requête : refusée.
+        let foreign = format!("{malware}:Unknown:0:0:1:2");
+        let mut r = clean_report(&malware);
+        r.path = path(&f);
+        worker_puts(&cache, &store, &foreign, r, Some(&roots));
+        assert!(cached(&store, &foreign).is_none());
+
+        // Aucune requête en cours : refusée, même avec la bonne empreinte.
+        let real_key = format!("{real}:Unknown:0:0:1:2");
+        let mut r = clean_report(&real);
+        r.path = path(&f);
+        worker_puts(&cache, &store, &real_key, r, None);
+        assert!(cached(&store, &real_key).is_none());
+
+        // Fichier hors des racines de la requête : refusé.
+        let out_key = format!("{out_sha}:Unknown:0:0:1:2");
+        let mut r = clean_report(&out_sha);
+        r.path = path(&outside);
+        worker_puts(&cache, &store, &out_key, r, Some(&roots));
+        assert!(cached(&store, &out_key).is_none());
+
+        // Clé sans empreinte, ou empreinte du rapport différente : refusées.
+        let mut r = clean_report(&real);
+        r.path = path(&f);
+        worker_puts(&cache, &store, "nimporte-quoi", r, Some(&roots));
+        assert!(cached(&store, "nimporte-quoi").is_none());
+        let mut r = clean_report(&malware);
+        r.path = path(&f);
+        worker_puts(&cache, &store, &real_key, r, Some(&roots));
+        assert!(cached(&store, &real_key).is_none());
+
+        // Un CachePut sans rapport du fichier n'est jamais écrit.
+        cache.offer(foreign.clone(), &clean_report(&malware), true);
+        assert!(cached(&store, &foreign).is_none());
+
+        // Le cas légitime : empreinte relue par le daemon égale à la clé.
+        let mut r = clean_report(&real);
+        r.path = path(&f);
+        worker_puts(&cache, &store, &real_key, r, Some(&roots));
+        assert!(cached(&store, &real_key).is_some());
+        assert!(cache.refused.load(Ordering::Relaxed) >= 5);
+    }
+
+    /// Un worker d'un autre utilisateur (classe « autres » pour les fichiers de test).
+    fn foreign_worker() -> WorkerCred {
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        WorkerCred {
+            uid: if uid == 4242 { 4243 } else { 4242 },
+            gids: vec![],
+        }
+    }
+
+    /// AN-9 : root ne confirme pas l'empreinte d'un fichier que le worker ne pourrait pas lire
+    /// lui-même (dossier ancêtre 0700) : pas d'oracle « ce fichier privé vaut-il H ? ».
+    #[test]
+    fn clean_claim_refused_under_an_untraversable_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("scan");
+        let private = root.join("prive");
+        std::fs::create_dir_all(&private).unwrap();
+        let f = private.join("secret");
+        std::fs::write(&f, b"secret").unwrap();
+        for (p, mode) in [
+            (d.path(), 0o755),
+            (root.as_path(), 0o755),
+            (&private, 0o700),
+        ] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let sha = pb_engine::sha256_file(&f).unwrap();
+        let roots = vec![root.clone()];
+        assert_eq!(
+            verify_clean_claim(&f, &roots, &owner_worker(), &sha),
+            Ok(())
+        );
+        let err = verify_clean_claim(&f, &roots, &foreign_worker(), &sha).unwrap_err();
+        assert!(err.contains("traversable"), "{err}");
+
+        // Par le cache : rien d'écrit pour ce worker.
+        let store = verdict_store();
+        let cache = CleanCache::default();
+        let key = format!("{sha}:Unknown:0:0:1:2");
+        let mut r = clean_report(&sha);
+        r.path = f.to_string_lossy().into_owned();
+        cache.offer(key.clone(), &r, true);
+        let claim = cache.claim(&r, Some(&roots)).unwrap();
+        cache.verify(claim, &foreign_worker(), &store);
+        assert!(cached(&store, &key).is_none());
+    }
+
+    /// AN-9 : un lien planté dans un composant du chemin (même vers un dossier des racines) fait
+    /// refuser la vérification : la descente `openat(O_NOFOLLOW)` ne le suit jamais.
+    #[test]
+    fn clean_claim_refused_through_a_planted_link() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("scan");
+        let real = root.join("vrai");
+        std::fs::create_dir_all(&real).unwrap();
+        let f = real.join("doc.txt");
+        std::fs::write(&f, b"doc").unwrap();
+        let outside = d.path().join("ailleurs");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("doc.txt"), b"doc").unwrap();
+        std::os::unix::fs::symlink(&real, root.join("lien")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("dehors")).unwrap();
+        let sha = pb_engine::sha256_file(&f).unwrap();
+        let roots = vec![root.clone()];
+        let w = owner_worker();
+        assert_eq!(verify_clean_claim(&f, &roots, &w, &sha), Ok(()));
+        for via in ["lien", "dehors"] {
+            let p = root.join(via).join("doc.txt");
+            assert!(verify_clean_claim(&p, &roots, &w, &sha).is_err(), "{via}");
+        }
+        // Le fichier final en lien : refusé aussi.
+        let l = real.join("lien.txt");
+        std::os::unix::fs::symlink(&f, &l).unwrap();
+        assert!(verify_clean_claim(&l, &roots, &w, &sha).is_err());
+    }
+
+    /// AN-9 : après un arrêt anormal du worker, ses `Clean` non acquis sont purgés et plus rien
+    /// n'est écrit ; ceux d'une requête terminée normalement restent.
+    #[test]
+    fn worker_crash_purges_its_unsettled_clean_verdicts() {
+        let d = tempfile::tempdir().unwrap();
+        let a = d.path().join("a.txt");
+        let b = d.path().join("b.txt");
+        std::fs::write(&a, b"premier").unwrap();
+        std::fs::write(&b, b"second").unwrap();
+        let (sa, sb) = (
+            pb_engine::sha256_file(&a).unwrap(),
+            pb_engine::sha256_file(&b).unwrap(),
+        );
+        let roots = vec![d.path().to_path_buf()];
+        let store = verdict_store();
+        let cache = CleanCache::default();
+        let (ka, kb) = (
+            format!("{sa}:Unknown:0:0:1:2"),
+            format!("{sb}:Unknown:0:0:1:2"),
+        );
+
+        let mut r = clean_report(&sa);
+        r.path = a.to_string_lossy().into_owned();
+        worker_puts(&cache, &store, &ka, r, Some(&roots));
+        cache.settle(); // requête terminée normalement
+        let mut r = clean_report(&sb);
+        r.path = b.to_string_lossy().into_owned();
+        worker_puts(&cache, &store, &kb, r.clone(), Some(&roots));
+        assert!(cached(&store, &kb).is_some());
+
+        assert_eq!(cache.purge(&store), 1);
+        assert!(cached(&store, &ka).is_some(), "requête acquise : gardée");
+        assert!(
+            cached(&store, &kb).is_none(),
+            "écrite avant le plantage : purgée"
+        );
+        // Une vérification encore en file après la purge n'écrit plus rien.
+        worker_puts(&cache, &store, &kb, r, Some(&roots));
+        assert!(cached(&store, &kb).is_none());
+    }
 
     fn get_or_load<T: Clone>(
         slot: &IdleSlot<T>,

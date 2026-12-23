@@ -32,6 +32,12 @@ pub struct EsProcessInfo {
     /// ES `codesigning_flags` (CS_VALID = 0x1, CS_ADHOC = 0x2, CS_RUNTIME = 0x10000…).
     pub codesigning_flags: u32,
     pub uid: u32,
+    /// `st_dev` / `st_ino` of the executable when it ran (ES `executable.stat`): tells a file swapped in at
+    /// the same path from the image that actually executed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_dev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_ino: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
