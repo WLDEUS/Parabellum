@@ -1,0 +1,400 @@
+ 22 |     /// Data younger than this is not reloaded when a screen appears (the refresh button always reloads).
+ 23 |     static let freshFor: TimeInterval = 30
+    |                `- note: static property declared here
+ 24 | 
+ 25 |     // MARK: - Freshness API (also for the feature stores)
+ 26 | 
+ 27 |     /// True when `key` was never loaded, was invalidated, or is older than `maxAge`.
+ 28 |     func needsRefresh(_ key: String, maxAge: TimeInterval = AppModel.freshFor) -> Bool {
+    |                                                                      `- warning: main actor-isolated static property 'freshFor' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+ 29 |         freshness.needsRefresh(key, maxAge: maxAge)
+ 30 |     }
+[115/121] Compiling Parabellum WidgetBridge.swift
+/Users/runner/work/Parabellum/Parabellum/app/Sources/Parabellum/AppModel+Freshness.swift:28:70: warning: main actor-isolated static property 'freshFor' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+ 21 | extension AppModel {
+ 22 |     /// Data younger than this is not reloaded when a screen appears (the refresh button always reloads).
+ 23 |     static let freshFor: TimeInterval = 30
+    |                `- note: static property declared here
+ 24 | 
+ 25 |     // MARK: - Freshness API (also for the feature stores)
+ 26 | 
+ 27 |     /// True when `key` was never loaded, was invalidated, or is older than `maxAge`.
+ 28 |     func needsRefresh(_ key: String, maxAge: TimeInterval = AppModel.freshFor) -> Bool {
+    |                                                                      `- warning: main actor-isolated static property 'freshFor' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+ 29 |         freshness.needsRefresh(key, maxAge: maxAge)
+ 30 |     }
+[116/121] Compiling Parabellum WindowFitter.swift
+/Users/runner/work/Parabellum/Parabellum/app/Sources/Parabellum/AppModel+Freshness.swift:28:70: warning: main actor-isolated static property 'freshFor' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+ 21 | extension AppModel {
+ 22 |     /// Data younger than this is not reloaded when a screen appears (the refresh button always reloads).
+ 23 |     static let freshFor: TimeInterval = 30
+    |                `- note: static property declared here
+ 24 | 
+ 25 |     // MARK: - Freshness API (also for the feature stores)
+ 26 | 
+ 27 |     /// True when `key` was never loaded, was invalidated, or is older than `maxAge`.
+ 28 |     func needsRefresh(_ key: String, maxAge: TimeInterval = AppModel.freshFor) -> Bool {
+    |                                                                      `- warning: main actor-isolated static property 'freshFor' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+ 29 |         freshness.needsRefresh(key, maxAge: maxAge)
+ 30 |     }
+[116/121] Write Objects.LinkFileList
+[117/121] Linking Parabellum
+[118/121] Applying Parabellum
+[120/124] Compiling ParabellumAppTests WindowAccessorTests.swift
+[121/124] Emitting module ParabellumAppTests
+[122/124] Compiling ParabellumAppTests FormRunnerTests.swift
+[122/124] Write Objects.LinkFileList
+[123/124] Linking ParabellumPackageTests
+Build complete! (34.47s)
+Test Suite 'All tests' started at 2026-12-23 07:42:07.623.
+Test Suite 'ParabellumPackageTests.xctest' started at 2026-12-23 07:42:07.625.
+Test Suite 'CleanReportTests' started at 2026-12-23 07:42:07.625.
+Test Case '-[ParabellumKitTests.CleanReportTests testActivityReportDecodes]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testActivityReportDecodes]' passed (0.006 seconds).
+Test Case '-[ParabellumKitTests.CleanReportTests testActivityReportToleratesMissingFields]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testActivityReportToleratesMissingFields]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.CleanReportTests testCleanApplyDecodes]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testCleanApplyDecodes]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.CleanReportTests testCleanPlanEncodesLikeSerde]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testCleanPlanEncodesLikeSerde]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.CleanReportTests testCleanScanDecodes]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testCleanScanDecodes]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.CleanReportTests testReportAlertCarriesSection]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testReportAlertCarriesSection]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.CleanReportTests testSectionLinkAndMonthOffset]' started.
+Test Case '-[ParabellumKitTests.CleanReportTests testSectionLinkAndMonthOffset]' passed (0.001 seconds).
+Test Suite 'CleanReportTests' passed at 2026-12-23 07:42:07.636.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'ClientTests' started at 2026-12-23 07:42:07.636.
+Test Case '-[ParabellumKitTests.ClientTests testAuthIsSentAndAuthRequiredIsReported]' started.
+Test Case '-[ParabellumKitTests.ClientTests testAuthIsSentAndAuthRequiredIsReported]' passed (0.005 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testCallRoundTrip]' started.
+Test Case '-[ParabellumKitTests.ClientTests testCallRoundTrip]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testConcurrentCallsAreCorrelatedById]' started.
+Test Case '-[ParabellumKitTests.ClientTests testConcurrentCallsAreCorrelatedById]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testLineBufferEnforcesMaxLine]' started.
+Test Case '-[ParabellumKitTests.ClientTests testLineBufferEnforcesMaxLine]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testLineBufferSplitsAcrossChunks]' started.
+Test Case '-[ParabellumKitTests.ClientTests testLineBufferSplitsAcrossChunks]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testNotRunning]' started.
+Test Case '-[ParabellumKitTests.ClientTests testNotRunning]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testSubscriptionDeliversConnectedThenEvents]' started.
+Test Case '-[ParabellumKitTests.ClientTests testSubscriptionDeliversConnectedThenEvents]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testSubscriptionReportsDisconnected]' started.
+Test Case '-[ParabellumKitTests.ClientTests testSubscriptionReportsDisconnected]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testTimeout]' started.
+Test Case '-[ParabellumKitTests.ClientTests testTimeout]' passed (0.390 seconds).
+Test Case '-[ParabellumKitTests.ClientTests testVoidCallAndDaemonError]' started.
+Test Case '-[ParabellumKitTests.ClientTests testVoidCallAndDaemonError]' passed (0.006 seconds).
+Test Suite 'ClientTests' passed at 2026-12-23 07:42:08.046.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.409 (0.410) seconds
+Test Suite 'CoffreKeysTests' started at 2026-12-23 07:42:08.046.
+Test Case '-[ParabellumKitTests.CoffreKeysTests testKeyFileSealsAndOpensThePassword]' started.
+Test Case '-[ParabellumKitTests.CoffreKeysTests testKeyFileSealsAndOpensThePassword]' passed (0.004 seconds).
+Test Case '-[ParabellumKitTests.CoffreKeysTests testKeysRoundTripOnDisk]' started.
+Test Case '-[ParabellumKitTests.CoffreKeysTests testKeysRoundTripOnDisk]' passed (0.011 seconds).
+Test Case '-[ParabellumKitTests.CoffreKeysTests testOtherKeyFilesAndGarbageAreRefused]' started.
+Test Case '-[ParabellumKitTests.CoffreKeysTests testOtherKeyFilesAndGarbageAreRefused]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.CoffreKeysTests testTouchIDSlotNeedsTheSecureEnclave]' started.
+Test Case '-[ParabellumKitTests.CoffreKeysTests testTouchIDSlotNeedsTheSecureEnclave]' passed (0.037 seconds).
+Test Suite 'CoffreKeysTests' passed at 2026-12-23 07:42:08.100.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.053 (0.054) seconds
+Test Suite 'FormModelsTests' started at 2026-12-23 07:42:08.100.
+Test Case '-[ParabellumKitTests.FormModelsTests testBlockingRules]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testBlockingRules]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.FormModelsTests testClassification]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FormModelsTests testOriginsAreExact]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testOriginsAreExact]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FormModelsTests testPlan]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testPlan]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.FormModelsTests testReportAndSettings]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testReportAndSettings]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.FormModelsTests testReportedAddressHasNoQuery]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testReportedAddressHasNoQuery]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FormModelsTests testUnknownValuesNeverSendAlone]' started.
+Test Case '-[ParabellumKitTests.FormModelsTests testUnknownValuesNeverSendAlone]' passed (0.000 seconds).
+Test Suite 'FormModelsTests' passed at 2026-12-23 07:42:08.106.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'FormRunnerTests' started at 2026-12-23 07:42:08.106.
+Test Case '-[ParabellumAppTests.FormRunnerTests testChangesDuringTheReviewStopTheSending]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testChangesDuringTheReviewStopTheSending]' passed (8.606 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testFillsAndSends]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testFillsAndSends]' passed (1.451 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testFormAimedElsewhereAtTheLastMomentIsNotSent]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testFormAimedElsewhereAtTheLastMomentIsNotSent]' passed (1.424 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testFormsThatNeedAnotherSiteAreLeftToTheUser]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testFormsThatNeedAnotherSiteAreLeftToTheUser]' passed (10.420 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testLeavingTheOriginsStopsEverything]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testLeavingTheOriginsStopsEverything]' passed (3.832 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testPageChecks]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testPageChecks]' passed (17.383 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testPlanOutsideItsOriginsIsNotLoaded]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testPlanOutsideItsOriginsIsNotLoaded]' passed (0.018 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testReviewModeFillsOnlyAfterSend]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testReviewModeFillsOnlyAfterSend]' passed (2.293 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testReviewModeRefusesInvalidPageWithoutFilling]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testReviewModeRefusesInvalidPageWithoutFilling]' passed (6.062 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testRulesStopEveryKindOfLoad]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testRulesStopEveryKindOfLoad]' passed (4.159 seconds).
+Test Case '-[ParabellumAppTests.FormRunnerTests testRunnerKeepsFilledValuesOnTheSite]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testRunnerKeepsFilledValuesOnTheSite]' passed (2.712 seconds).
+Test Suite 'FormRunnerTests' passed at 2026-12-23 07:43:06.468.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 58.360 (58.362) seconds
+Test Suite 'FreshnessTests' started at 2026-12-23 07:43:06.469.
+Test Case '-[ParabellumKitTests.FreshnessTests testFailureState]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testFailureState]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.FreshnessTests testFreshUntilMaxAge]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testFreshUntilMaxAge]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FreshnessTests testInvalidationKeepsDataDisplayable]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testInvalidationKeepsDataDisplayable]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FreshnessTests testOnlyTheLatestLoadMayApply]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testOnlyTheLatestLoadMayApply]' passed (0.000 seconds).
+Test Suite 'FreshnessTests' passed at 2026-12-23 07:43:06.471.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'IntelligenceTests' started at 2026-12-23 07:43:06.471.
+Test Case '-[ParabellumKitTests.IntelligenceTests testConfigSectionAndClassification]' started.
+Test Case '-[ParabellumKitTests.IntelligenceTests testConfigSectionAndClassification]' passed (0.007 seconds).
+Test Case '-[ParabellumKitTests.IntelligenceTests testDefaultStatusAndVerdicts]' started.
+Test Case '-[ParabellumKitTests.IntelligenceTests testDefaultStatusAndVerdicts]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.IntelligenceTests testIntelligenceStatus]' started.
+Test Case '-[ParabellumKitTests.IntelligenceTests testIntelligenceStatus]' passed (0.001 seconds).
+Test Suite 'IntelligenceTests' passed at 2026-12-23 07:43:06.482.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'LanPermissionsTests' started at 2026-12-23 07:43:06.482.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testConfigSectionsRoundTrip]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testConfigSectionsRoundTrip]' passed (0.006 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testExtensionsAndResetDecode]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testExtensionsAndResetDecode]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanEventDecodes]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanEventDecodes]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanStatusDecodes]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanStatusDecodes]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testPermissionsReportDecodes]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testPermissionsReportDecodes]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testRequestsClassification]' passed (0.000 seconds).
+Test Suite 'LanPermissionsTests' passed at 2026-12-23 07:43:06.499.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.016 (0.017) seconds
+Test Suite 'MlModelInfoTests' started at 2026-12-23 07:43:06.499.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testMinimalModelInfo]' started.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testMinimalModelInfo]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.MlModelInfoTests testOlderDaemonWithoutModels]' started.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testOlderDaemonWithoutModels]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.MlModelInfoTests testStatusFixtureCarriesModels]' started.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testStatusFixtureCarriesModels]' passed (0.002 seconds).
+Test Suite 'MlModelInfoTests' passed at 2026-12-23 07:43:06.503.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'ModelDecodingTests' started at 2026-12-23 07:43:06.503.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testAlerts]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testAlerts]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testComponentsDnsAdblock]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testComponentsDnsAdblock]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDailyReport]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDailyReport]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDefaultedCollections]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDefaultedCollections]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDevices]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDevices]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testEnumRawValuesMatchRust]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testEnumRawValuesMatchRust]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testFormatting]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testFormatting]' passed (0.006 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testJobs]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testJobs]' passed (0.004 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPersistence]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPersistence]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPosture]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPosture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testQuarantine]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testQuarantine]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testScanReport]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testScanReport]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testStatus]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testStatus]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testUnknownEnumValuesAreTolerated]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testUnknownEnumValuesAreTolerated]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testWeeklyReportAndPing]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testWeeklyReportAndPing]' passed (0.001 seconds).
+Test Suite 'ModelDecodingTests' passed at 2026-12-23 07:43:06.528.
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.024 (0.025) seconds
+Test Suite 'PasswordPolicyTests' started at 2026-12-23 07:43:06.528.
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testAcceptsReasonablePasswords]' started.
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testAcceptsReasonablePasswords]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testRejectsWeakPasswords]' started.
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testRejectsWeakPasswords]' passed (0.001 seconds).
+Test Suite 'PasswordPolicyTests' passed at 2026-12-23 07:43:06.530.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'ProtectionTests' started at 2026-12-23 07:43:06.530.
+Test Case '-[ParabellumKitTests.ProtectionTests testBehaviorAlert]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testBehaviorAlert]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testCanReply]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testCanReply]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testCliOutputsDecode]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testCliOutputsDecode]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testComplaintBreachesAliases]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testComplaintBreachesAliases]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testGuardStatusAndSnapshots]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testGuardStatusAndSnapshots]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testIdentityAndBrokers]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testIdentityAndBrokers]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testMailDraftEml]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testMailDraftEml]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testNetworksAndServices]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testNetworksAndServices]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testNewRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testNewRequestsClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testOptionalRequestFieldsOmitted]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testOptionalRequestFieldsOmitted]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionConfigDefaults]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionConfigDefaults]' passed (0.006 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionValidationMirrorsRust]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionValidationMirrorsRust]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testPwnedPasswordsHashing]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testPwnedPasswordsHashing]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testRemovalRequestsAndSummary]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testRemovalRequestsAndSummary]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testSyntaxHelpers]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testSyntaxHelpers]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatus]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatus]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatusDefaultOmitsOptionals]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatusDefaultOmitsOptionals]' passed (0.001 seconds).
+Test Suite 'ProtectionTests' passed at 2026-12-23 07:43:06.555.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.024 (0.025) seconds
+Test Suite 'ProtocolTests' started at 2026-12-23 07:43:06.555.
+Test Case '-[ParabellumKitTests.ProtocolTests testAuthIsEncodedNextToId]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testAuthIsEncodedNextToId]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigFixtureDecodesToRustDefaults]' started.
+/Users/runner/work/Parabellum/Parabellum/app/Tests/ParabellumKitTests/ProtocolTests.swift:254: error: -[ParabellumKitTests.ProtocolTests testConfigFixtureDecodesToRustDefaults] : XCTAssertEqual failed: ("Config(scan: ParabellumKit.ScanConfig(maxFileSizeMb: 200, archiveMaxDepth: 3, archiveMaxTotalMb: 1024, archiveMaxEntries: 20000, watchPaths: ["~/Downloads", "~/Desktop", "~/Documents", "/Applications", "~/Applications", "~/Library/Mail", "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads", "/private/tmp", "$TMPDIR"], excludePaths: [], clamavOnDemand: true, clamavRealtime: true, mountDmg: true, expandPkg: true, threads: 0, clamavEngine: "clamd", clamdIdleMinutes: 10, isolation: "sandbox", watchSkipDirs: [".git", "node_modules", ".venv", "__pycache__"]), fullScan: ParabellumKit.FullScanConfig(auto: true, intervalDays: 7, idleMinutes: 10, requireAcPower: true, clamav: true, externalVolumes: false), realtime: ParabellumKit.RealtimeConfig(enabled: true, eslogger: true, fsevents: true, autoQuarantine: true, scanOnExec: true, killMaliciousProcesses: true), ml: ParabellumKit.MlConfig(enabled: true, suspiciousThreshold: 0.85, onlyUntrusted: true), dns: ParabellumKit.DnsConfig(enabled: false, listen: "127.0.0.1:53", upstreamServers: ["cloudflare", "quad9-doh-ip4-port443-filter-pri"], blockMalware: true, blockAds: true, blockTrackers: true, customAllow: [], customBlock: []), devices: ParabellumKit.DevicesConfig(scanVolumes: true, alertNewHid: true, blockNewHid: false, alertBluetooth: true, alertNetworkInterfaces: true, alertThunderbolt: true, alertWifiNetworks: true, alertOtherUsb: true), persistence: ParabellumKit.PersistenceConfig(enabled: true, fullScanIntervalMinutes: 360, osqueryHunting: true), updates: ParabellumKit.UpdatesConfig(dbBaseUrl: "https://github.com/WLDEUS/Parabellum/releases/download/db-latest", appReleasesApi: "https://api.github.com/repos/WLDEUS/Parabellum/releases", githubToken: nil, dailyHour: 3, autoUpdateComponents: true, autoUpdateApp: false, freshclam: true), energy: ParabellumKit.EnergyConfig(pauseOnBatteryBelow: 20, backgroundQos: true), privacy: ParabellumKit.PrivacyConfig(virustotalLookup: false, virustotalApiKey: nil), notifications: ParabellumKit.NotificationsConfig(enabled: true, minSeverity: ParabellumKit.Severity.medium), security: ParabellumKit.SecurityConfig(spywareScanWeekly: true, spywareScanWeekday: 3, spywareScanHour: 13, postureChecks: true), vpn: ParabellumKit.VpnConfig(mode: ParabellumKit.VpnMode.off, backend: ParabellumKit.VpnBackend.singBox, externalService: nil, externalServerAddresses: [], trustedNetworks: [], killSwitch: false, allowLan: true, tunnelIpv6: true, leakTestIntervalMinutes: 60), behaviorGuard: ParabellumKit.GuardConfig(stealerDetection: true, killOnDetection: true, trustedTeamIds: [], ransomwareDetection: true, suspendRansomware: true, snapshots: true, snapshotIntervalMinutes: 60), networkGuard: ParabellumKit.NetworkGuardConfig(enabled: true, pollSeconds: 20), dataRemoval: ParabellumKit.DataRemovalConfig(enabled: false, regions: ["eu", "global"], sendMode: ParabellumKit.SendMode.drafts, smtpHost: "", smtpPort: 587, smtpUsername: "", smtpPassword: nil, fromAddress: "", maxEmailsPerDay: 20, reminderAfterDays: 30, escalateAfterDays: 15, language: "fr", repeatEveryDays: 180), mailAgent: ParabellumKit.MailAgentConfig(enabled: false, imapHost: "", imapPort: 993, imapUsername: "", imapPassword: nil, mailbox: "INBOX", model: "qwen3:4b", idleMinutes: 10, requireAcPower: true, intervalHours: 6, notesDir: "~/Documents/Parabellum RGPD", maxMessagesPerRun: 50), breach: ParabellumKit.BreachConfig(enabled: false, emails: [], provider: ParabellumKit.BreachProvider.xposedOrNot, hibpApiKey: nil, checkIntervalHours: 168), aliases: ParabellumKit.AliasConfig(provider: ParabellumKit.AliasProvider.disabled, apiKey: nil, baseUrl: "", domain: ""), intelligence: ParabellumKit.IntelligenceConfig(domainModel: true, domainAlerts: true, blockMlDomains: false, domainAllowlist: [], behaviorAnomaly: true, learningDays: 7, anomalyThreshold: 0.75, maxAnomalyAlertsPerDay: 10), lan: ParabellumKit.LanConfig(enabled: true, scanIntervalMinutes: 15, activeOnTrusted: true, alertNewDevices: true), permissionsAudit: ParabellumKit.PermissionsAuditConfig(enabled: true, intervalHours: 24, alertHighRisk: true), travel: ParabellumKit.TravelConfig(suggestOnUntrusted: true, autoEnable: false, blockAllIncoming: false, airdropOff: true, bluetoothOff: false), dailyReport: ParabellumKit.DailyReportConfig(enabled: true, hour: 8, aiSummary: true, notify: true))") is not equal to ("Config(scan: ParabellumKit.ScanConfig(maxFileSizeMb: 200, archiveMaxDepth: 3, archiveMaxTotalMb: 1024, archiveMaxEntries: 20000, watchPaths: ["~/Downloads", "~/Desktop", "~/Documents", "/Applications", "~/Applications", "~/Library/Mail", "~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads", "/private/tmp", "$TMPDIR"], excludePaths: [], clamavOnDemand: true, clamavRealtime: true, mountDmg: true, expandPkg: true, threads: 0, clamavEngine: "clamd", clamdIdleMinutes: 10, isolation: "sandbox", watchSkipDirs: [".git", "node_modules", ".venv", "__pycache__"]), fullScan: ParabellumKit.FullScanConfig(auto: true, intervalDays: 7, idleMinutes: 10, requireAcPower: true, clamav: true, externalVolumes: false), realtime: ParabellumKit.RealtimeConfig(enabled: true, eslogger: true, fsevents: true, autoQuarantine: true, scanOnExec: true, killMaliciousProcesses: true), ml: ParabellumKit.MlConfig(enabled: true, suspiciousThreshold: 0.85, onlyUntrusted: true), dns: ParabellumKit.DnsConfig(enabled: false, listen: "127.0.0.1:53", upstreamServers: ["cloudflare", "quad9-doh-ip4-port443-filter-pri"], blockMalware: true, blockAds: true, blockTrackers: true, customAllow: [], customBlock: []), devices: ParabellumKit.DevicesConfig(scanVolumes: true, alertNewHid: true, blockNewHid: false, alertBluetooth: true, alertNetworkInterfaces: true, alertThunderbolt: true, alertWifiNetworks: true, alertOtherUsb: true), persistence: ParabellumKit.PersistenceConfig(enabled: true, fullScanIntervalMinutes: 360, osqueryHunting: true), updates: ParabellumKit.UpdatesConfig(dbBaseUrl: "https://github.com/WLDEUS/Parabellum/releases/download/db-latest", appReleasesApi: "https://api.github.com/repos/WLDEUS/Parabellum/releases", githubToken: nil, dailyHour: 3, autoUpdateComponents: true, autoUpdateApp: false, freshclam: true), energy: ParabellumKit.EnergyConfig(pauseOnBatteryBelow: 20, backgroundQos: true), privacy: ParabellumKit.PrivacyConfig(virustotalLookup: false, virustotalApiKey: nil), notifications: ParabellumKit.NotificationsConfig(enabled: true, minSeverity: ParabellumKit.Severity.medium), security: ParabellumKit.SecurityConfig(spywareScanWeekly: true, spywareScanWeekday: 3, spywareScanHour: 13, postureChecks: true), vpn: ParabellumKit.VpnConfig(mode: ParabellumKit.VpnMode.off, backend: ParabellumKit.VpnBackend.singBox, externalService: nil, externalServerAddresses: [], trustedNetworks: [], killSwitch: false, allowLan: true, tunnelIpv6: true, leakTestIntervalMinutes: 60), behaviorGuard: ParabellumKit.GuardConfig(stealerDetection: true, killOnDetection: true, trustedTeamIds: [], ransomwareDetection: true, suspendRansomware: true, snapshots: true, snapshotIntervalMinutes: 60), networkGuard: ParabellumKit.NetworkGuardConfig(enabled: true, pollSeconds: 20), dataRemoval: ParabellumKit.DataRemovalConfig(enabled: false, regions: ["eu", "global"], sendMode: ParabellumKit.SendMode.drafts, smtpHost: "", smtpPort: 587, smtpUsername: "", smtpPassword: nil, fromAddress: "", maxEmailsPerDay: 20, reminderAfterDays: 30, escalateAfterDays: 15, language: "fr", repeatEveryDays: 180), mailAgent: ParabellumKit.MailAgentConfig(enabled: false, imapHost: "", imapPort: 993, imapUsername: "", imapPassword: nil, mailbox: "INBOX", model: "qwen3:4b-instruct", idleMinutes: 10, requireAcPower: true, intervalHours: 6, notesDir: "~/Documents/Parabellum RGPD", maxMessagesPerRun: 50), breach: ParabellumKit.BreachConfig(enabled: false, emails: [], provider: ParabellumKit.BreachProvider.xposedOrNot, hibpApiKey: nil, checkIntervalHours: 168), aliases: ParabellumKit.AliasConfig(provider: ParabellumKit.AliasProvider.disabled, apiKey: nil, baseUrl: "", domain: ""), intelligence: ParabellumKit.IntelligenceConfig(domainModel: true, domainAlerts: true, blockMlDomains: false, domainAllowlist: [], behaviorAnomaly: true, learningDays: 7, anomalyThreshold: 0.75, maxAnomalyAlertsPerDay: 10), lan: ParabellumKit.LanConfig(enabled: true, scanIntervalMinutes: 15, activeOnTrusted: true, alertNewDevices: true), permissionsAudit: ParabellumKit.PermissionsAuditConfig(enabled: true, intervalHours: 24, alertHighRisk: true), travel: ParabellumKit.TravelConfig(suggestOnUntrusted: true, autoEnable: false, blockAllIncoming: false, airdropOff: true, bluetoothOff: false), dailyReport: ParabellumKit.DailyReportConfig(enabled: true, hour: 8, aiSummary: true, notify: true))") - les valeurs par défaut Swift doivent être celles de Rust
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigFixtureDecodesToRustDefaults]' failed (0.530 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigRoundTripKeepsEveryField]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigRoundTripKeepsEveryField]' passed (0.004 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigValidationMirrorsRust]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigValidationMirrorsRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testMutatingClassificationMatchesRust]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testMutatingClassificationMatchesRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testOptionalFieldsOmitted]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testOptionalFieldsOmitted]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testPartialConfigUsesDefaults]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testPartialConfigUsesDefaults]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestLineIsSingleLine]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestLineIsSingleLine]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestsMatchRustEncoding]' started.
+/Users/runner/work/Parabellum/Parabellum/app/Tests/ParabellumKitTests/ProtocolTests.swift:153: error: -[ParabellumKitTests.ProtocolTests testRequestsMatchRustEncoding] : XCTAssertTrue failed - commande set_config :
+ attendu object(["config": ParabellumKit.JSONValue.object(["full_scan": ParabellumKit.JSONValue.object(["idle_minutes": ParabellumKit.JSONValue.int(10), "require_ac_power": ParabellumKit.JSONValue.bool(true), "auto": ParabellumKit.JSONValue.bool(true), "external_volumes": ParabellumKit.JSONValue.bool(false), "clamav": ParabellumKit.JSONValue.bool(true), "interval_days": ParabellumKit.JSONValue.int(7)]), "aliases": ParabellumKit.JSONValue.object(["domain": ParabellumKit.JSONValue.string(""), "api_key": ParabellumKit.JSONValue.null, "base_url": ParabellumKit.JSONValue.string(""), "provider": ParabellumKit.JSONValue.string("none")]), "data_removal": ParabellumKit.JSONValue.object(["repeat_every_days": ParabellumKit.JSONValue.int(180), "smtp_host": ParabellumKit.JSONValue.string(""), "regions": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string("eu"), ParabellumKit.JSONValue.string("global")]), "smtp_username": ParabellumKit.JSONValue.string(""), "enabled": ParabellumKit.JSONValue.bool(false), "language": ParabellumKit.JSONValue.string("fr"), "max_emails_per_day": ParabellumKit.JSONValue.int(20), "from_address": ParabellumKit.JSONValue.string(""), "smtp_password": ParabellumKit.JSONValue.null, "reminder_after_days": ParabellumKit.JSONValue.int(30), "escalate_after_days": ParabellumKit.JSONValue.int(15), "send_mode": ParabellumKit.JSONValue.string("drafts"), "smtp_port": ParabellumKit.JSONValue.int(587)]), "intelligence": ParabellumKit.JSONValue.object(["domain_alerts": ParabellumKit.JSONValue.bool(true), "max_anomaly_alerts_per_day": ParabellumKit.JSONValue.int(10), "domain_allowlist": ParabellumKit.JSONValue.array([]), "behavior_anomaly": ParabellumKit.JSONValue.bool(true), "anomaly_threshold": ParabellumKit.JSONValue.double(0.75), "learning_days": ParabellumKit.JSONValue.int(7), "domain_model": ParabellumKit.JSONValue.bool(true), "block_ml_domains": ParabellumKit.JSONValue.bool(false)]), "travel": ParabellumKit.JSONValue.object(["airdrop_off": ParabellumKit.JSONValue.bool(true), "bluetooth_off": ParabellumKit.JSONValue.bool(false), "auto_enable": ParabellumKit.JSONValue.bool(false), "block_all_incoming": ParabellumKit.JSONValue.bool(false), "suggest_on_untrusted": ParabellumKit.JSONValue.bool(true)]), "security": ParabellumKit.JSONValue.object(["spyware_scan_weekday": ParabellumKit.JSONValue.int(3), "spyware_scan_hour": ParabellumKit.JSONValue.int(13), "posture_checks": ParabellumKit.JSONValue.bool(true), "spyware_scan_weekly": ParabellumKit.JSONValue.bool(true)]), "lan": ParabellumKit.JSONValue.object(["active_on_trusted": ParabellumKit.JSONValue.bool(true), "enabled": ParabellumKit.JSONValue.bool(true), "alert_new_devices": ParabellumKit.JSONValue.bool(true), "scan_interval_minutes": ParabellumKit.JSONValue.int(15)]), "notifications": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "min_severity": ParabellumKit.JSONValue.string("medium")]), "breach": ParabellumKit.JSONValue.object(["check_interval_hours": ParabellumKit.JSONValue.int(168), "provider": ParabellumKit.JSONValue.string("xposed_or_not"), "emails": ParabellumKit.JSONValue.array([]), "enabled": ParabellumKit.JSONValue.bool(false), "hibp_api_key": ParabellumKit.JSONValue.null]), "vpn": ParabellumKit.JSONValue.object(["leak_test_interval_minutes": ParabellumKit.JSONValue.int(60), "allow_lan": ParabellumKit.JSONValue.bool(true), "trusted_networks": ParabellumKit.JSONValue.array([]), "external_service": ParabellumKit.JSONValue.null, "tunnel_ipv6": ParabellumKit.JSONValue.bool(true), "backend": ParabellumKit.JSONValue.string("sing_box"), "kill_switch": ParabellumKit.JSONValue.bool(false), "external_server_addresses": ParabellumKit.JSONValue.array([]), "mode": ParabellumKit.JSONValue.string("off")]), "scan": ParabellumKit.JSONValue.object(["archive_max_entries": ParabellumKit.JSONValue.int(20000), "max_file_size_mb": ParabellumKit.JSONValue.int(200), "clamav_engine": ParabellumKit.JSONValue.string("clamd"), "exclude_paths": ParabellumKit.JSONValue.array([]), "watch_paths": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string("~/Downloads"), ParabellumKit.JSONValue.string("~/Desktop"), ParabellumKit.JSONValue.string("~/Documents"), ParabellumKit.JSONValue.string("/Applications"), ParabellumKit.JSONValue.string("~/Applications"), ParabellumKit.JSONValue.string("~/Library/Mail"), ParabellumKit.JSONValue.string("~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads"), ParabellumKit.JSONValue.string("/private/tmp"), ParabellumKit.JSONValue.string("$TMPDIR")]), "expand_pkg": ParabellumKit.JSONValue.bool(true), "watch_skip_dirs": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string(".git"), ParabellumKit.JSONValue.string("node_modules"), ParabellumKit.JSONValue.string(".venv"), ParabellumKit.JSONValue.string("__pycache__")]), "archive_max_total_mb": ParabellumKit.JSONValue.int(1024), "mount_dmg": ParabellumKit.JSONValue.bool(true), "clamav_on_demand": ParabellumKit.JSONValue.bool(true), "archive_max_depth": ParabellumKit.JSONValue.int(3), "isolation": ParabellumKit.JSONValue.string("sandbox"), "clamav_realtime": ParabellumKit.JSONValue.bool(true), "threads": ParabellumKit.JSONValue.int(0), "clamd_idle_minutes": ParabellumKit.JSONValue.int(10)]), "daily_report": ParabellumKit.JSONValue.object(["ai_summary": ParabellumKit.JSONValue.bool(true), "hour": ParabellumKit.JSONValue.int(8), "enabled": ParabellumKit.JSONValue.bool(true), "notify": ParabellumKit.JSONValue.bool(true)]), "updates": ParabellumKit.JSONValue.object(["auto_update_components": ParabellumKit.JSONValue.bool(true), "github_token": ParabellumKit.JSONValue.null, "auto_update_app": ParabellumKit.JSONValue.bool(false), "app_releases_api": ParabellumKit.JSONValue.string("https://api.github.com/repos/WLDEUS/Parabellum/releases"), "daily_hour": ParabellumKit.JSONValue.int(3), "db_base_url": ParabellumKit.JSONValue.string("https://github.com/WLDEUS/Parabellum/releases/download/db-latest"), "freshclam": ParabellumKit.JSONValue.bool(true)]), "ml": ParabellumKit.JSONValue.object(["only_untrusted": ParabellumKit.JSONValue.bool(true), "suspicious_threshold": ParabellumKit.JSONValue.double(0.85), "enabled": ParabellumKit.JSONValue.bool(true)]), "persistence": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "full_scan_interval_minutes": ParabellumKit.JSONValue.int(360), "osquery_hunting": ParabellumKit.JSONValue.bool(true)]), "mail_agent": ParabellumKit.JSONValue.object(["model": ParabellumKit.JSONValue.string("qwen3:4b"), "enabled": ParabellumKit.JSONValue.bool(false), "idle_minutes": ParabellumKit.JSONValue.int(10), "mailbox": ParabellumKit.JSONValue.string("INBOX"), "notes_dir": ParabellumKit.JSONValue.string("~/Documents/Parabellum RGPD"), "imap_username": ParabellumKit.JSONValue.string(""), "imap_host": ParabellumKit.JSONValue.string(""), "interval_hours": ParabellumKit.JSONValue.int(6), "imap_port": ParabellumKit.JSONValue.int(993), "require_ac_power": ParabellumKit.JSONValue.bool(true), "imap_password": ParabellumKit.JSONValue.null, "max_messages_per_run": ParabellumKit.JSONValue.int(50)]), "energy": ParabellumKit.JSONValue.object(["pause_on_battery_below": ParabellumKit.JSONValue.int(20), "background_qos": ParabellumKit.JSONValue.bool(true)]), "permissions": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "alert_high_risk": ParabellumKit.JSONValue.bool(true), "interval_hours": ParabellumKit.JSONValue.int(24)]), "devices": ParabellumKit.JSONValue.object(["alert_bluetooth": ParabellumKit.JSONValue.bool(true), "block_new_hid": ParabellumKit.JSONValue.bool(false), "alert_new_hid": ParabellumKit.JSONValue.bool(true), "alert_wifi_networks": ParabellumKit.JSONValue.bool(true), "scan_volumes": ParabellumKit.JSONValue.bool(true), "alert_thunderbolt": ParabellumKit.JSONValue.bool(true), "alert_other_usb": ParabellumKit.JSONValue.bool(true), "alert_network_interfaces": ParabellumKit.JSONValue.bool(true)]), "dns": ParabellumKit.JSONValue.object(["upstream_servers": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string("cloudflare"), ParabellumKit.JSONValue.string("quad9-doh-ip4-port443-filter-pri")]), "block_trackers": ParabellumKit.JSONValue.bool(true), "custom_block": ParabellumKit.JSONValue.array([]), "block_malware": ParabellumKit.JSONValue.bool(true), "enabled": ParabellumKit.JSONValue.bool(false), "listen": ParabellumKit.JSONValue.string("127.0.0.1:53"), "custom_allow": ParabellumKit.JSONValue.array([]), "block_ads": ParabellumKit.JSONValue.bool(true)]), "guard": ParabellumKit.JSONValue.object(["snapshots": ParabellumKit.JSONValue.bool(true), "trusted_team_ids": ParabellumKit.JSONValue.array([]), "suspend_ransomware": ParabellumKit.JSONValue.bool(true), "ransomware_detection": ParabellumKit.JSONValue.bool(true), "stealer_detection": ParabellumKit.JSONValue.bool(true), "snapshot_interval_minutes": ParabellumKit.JSONValue.int(60), "kill_on_detection": ParabellumKit.JSONValue.bool(true)]), "realtime": ParabellumKit.JSONValue.object(["scan_on_exec": ParabellumKit.JSONValue.bool(true), "auto_quarantine": ParabellumKit.JSONValue.bool(true), "enabled": ParabellumKit.JSONValue.bool(true), "fsevents": ParabellumKit.JSONValue.bool(true), "kill_malicious_processes": ParabellumKit.JSONValue.bool(true), "eslogger": ParabellumKit.JSONValue.bool(true)]), "privacy": ParabellumKit.JSONValue.object(["virustotal_api_key": ParabellumKit.JSONValue.null, "virustotal_lookup": ParabellumKit.JSONValue.bool(false)]), "network": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "poll_seconds": ParabellumKit.JSONValue.int(20)])]), "id": ParabellumKit.JSONValue.int(27), "cmd": ParabellumKit.JSONValue.string("set_config")])
+ obtenu  object(["id": ParabellumKit.JSONValue.int(27), "cmd": ParabellumKit.JSONValue.string("set_config"), "config": ParabellumKit.JSONValue.object(["ml": ParabellumKit.JSONValue.object(["suspicious_threshold": ParabellumKit.JSONValue.double(0.85), "enabled": ParabellumKit.JSONValue.bool(true), "only_untrusted": ParabellumKit.JSONValue.bool(true)]), "full_scan": ParabellumKit.JSONValue.object(["interval_days": ParabellumKit.JSONValue.int(7), "require_ac_power": ParabellumKit.JSONValue.bool(true), "clamav": ParabellumKit.JSONValue.bool(true), "auto": ParabellumKit.JSONValue.bool(true), "external_volumes": ParabellumKit.JSONValue.bool(false), "idle_minutes": ParabellumKit.JSONValue.int(10)]), "breach": ParabellumKit.JSONValue.object(["provider": ParabellumKit.JSONValue.string("xposed_or_not"), "check_interval_hours": ParabellumKit.JSONValue.int(168), "hibp_api_key": ParabellumKit.JSONValue.null, "emails": ParabellumKit.JSONValue.array([]), "enabled": ParabellumKit.JSONValue.bool(false)]), "devices": ParabellumKit.JSONValue.object(["alert_new_hid": ParabellumKit.JSONValue.bool(true), "alert_wifi_networks": ParabellumKit.JSONValue.bool(true), "alert_bluetooth": ParabellumKit.JSONValue.bool(true), "alert_other_usb": ParabellumKit.JSONValue.bool(true), "alert_network_interfaces": ParabellumKit.JSONValue.bool(true), "block_new_hid": ParabellumKit.JSONValue.bool(false), "scan_volumes": ParabellumKit.JSONValue.bool(true), "alert_thunderbolt": ParabellumKit.JSONValue.bool(true)]), "privacy": ParabellumKit.JSONValue.object(["virustotal_lookup": ParabellumKit.JSONValue.bool(false), "virustotal_api_key": ParabellumKit.JSONValue.null]), "energy": ParabellumKit.JSONValue.object(["pause_on_battery_below": ParabellumKit.JSONValue.int(20), "background_qos": ParabellumKit.JSONValue.bool(true)]), "guard": ParabellumKit.JSONValue.object(["suspend_ransomware": ParabellumKit.JSONValue.bool(true), "stealer_detection": ParabellumKit.JSONValue.bool(true), "trusted_team_ids": ParabellumKit.JSONValue.array([]), "kill_on_detection": ParabellumKit.JSONValue.bool(true), "snapshot_interval_minutes": ParabellumKit.JSONValue.int(60), "snapshots": ParabellumKit.JSONValue.bool(true), "ransomware_detection": ParabellumKit.JSONValue.bool(true)]), "lan": ParabellumKit.JSONValue.object(["scan_interval_minutes": ParabellumKit.JSONValue.int(15), "enabled": ParabellumKit.JSONValue.bool(true), "active_on_trusted": ParabellumKit.JSONValue.bool(true), "alert_new_devices": ParabellumKit.JSONValue.bool(true)]), "data_removal": ParabellumKit.JSONValue.object(["escalate_after_days": ParabellumKit.JSONValue.int(15), "repeat_every_days": ParabellumKit.JSONValue.int(180), "regions": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string("eu"), ParabellumKit.JSONValue.string("global")]), "from_address": ParabellumKit.JSONValue.string(""), "send_mode": ParabellumKit.JSONValue.string("drafts"), "smtp_host": ParabellumKit.JSONValue.string(""), "smtp_password": ParabellumKit.JSONValue.null, "enabled": ParabellumKit.JSONValue.bool(false), "max_emails_per_day": ParabellumKit.JSONValue.int(20), "reminder_after_days": ParabellumKit.JSONValue.int(30), "smtp_username": ParabellumKit.JSONValue.string(""), "smtp_port": ParabellumKit.JSONValue.int(587), "language": ParabellumKit.JSONValue.string("fr")]), "updates": ParabellumKit.JSONValue.object(["github_token": ParabellumKit.JSONValue.null, "db_base_url": ParabellumKit.JSONValue.string("https://github.com/WLDEUS/Parabellum/releases/download/db-latest"), "auto_update_components": ParabellumKit.JSONValue.bool(true), "auto_update_app": ParabellumKit.JSONValue.bool(false), "app_releases_api": ParabellumKit.JSONValue.string("https://api.github.com/repos/WLDEUS/Parabellum/releases"), "daily_hour": ParabellumKit.JSONValue.int(3), "freshclam": ParabellumKit.JSONValue.bool(true)]), "mail_agent": ParabellumKit.JSONValue.object(["model": ParabellumKit.JSONValue.string("qwen3:4b-instruct"), "interval_hours": ParabellumKit.JSONValue.int(6), "idle_minutes": ParabellumKit.JSONValue.int(10), "imap_host": ParabellumKit.JSONValue.string(""), "imap_password": ParabellumKit.JSONValue.null, "enabled": ParabellumKit.JSONValue.bool(false), "imap_username": ParabellumKit.JSONValue.string(""), "notes_dir": ParabellumKit.JSONValue.string("~/Documents/Parabellum RGPD"), "mailbox": ParabellumKit.JSONValue.string("INBOX"), "max_messages_per_run": ParabellumKit.JSONValue.int(50), "imap_port": ParabellumKit.JSONValue.int(993), "require_ac_power": ParabellumKit.JSONValue.bool(true)]), "realtime": ParabellumKit.JSONValue.object(["auto_quarantine": ParabellumKit.JSONValue.bool(true), "scan_on_exec": ParabellumKit.JSONValue.bool(true), "eslogger": ParabellumKit.JSONValue.bool(true), "fsevents": ParabellumKit.JSONValue.bool(true), "enabled": ParabellumKit.JSONValue.bool(true), "kill_malicious_processes": ParabellumKit.JSONValue.bool(true)]), "aliases": ParabellumKit.JSONValue.object(["base_url": ParabellumKit.JSONValue.string(""), "domain": ParabellumKit.JSONValue.string(""), "provider": ParabellumKit.JSONValue.string("none"), "api_key": ParabellumKit.JSONValue.null]), "vpn": ParabellumKit.JSONValue.object(["external_service": ParabellumKit.JSONValue.null, "backend": ParabellumKit.JSONValue.string("sing_box"), "trusted_networks": ParabellumKit.JSONValue.array([]), "tunnel_ipv6": ParabellumKit.JSONValue.bool(true), "mode": ParabellumKit.JSONValue.string("off"), "leak_test_interval_minutes": ParabellumKit.JSONValue.int(60), "kill_switch": ParabellumKit.JSONValue.bool(false), "external_server_addresses": ParabellumKit.JSONValue.array([]), "allow_lan": ParabellumKit.JSONValue.bool(true)]), "travel": ParabellumKit.JSONValue.object(["auto_enable": ParabellumKit.JSONValue.bool(false), "airdrop_off": ParabellumKit.JSONValue.bool(true), "suggest_on_untrusted": ParabellumKit.JSONValue.bool(true), "bluetooth_off": ParabellumKit.JSONValue.bool(false), "block_all_incoming": ParabellumKit.JSONValue.bool(false)]), "persistence": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "osquery_hunting": ParabellumKit.JSONValue.bool(true), "full_scan_interval_minutes": ParabellumKit.JSONValue.int(360)]), "network": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "poll_seconds": ParabellumKit.JSONValue.int(20)]), "notifications": ParabellumKit.JSONValue.object(["min_severity": ParabellumKit.JSONValue.string("medium"), "enabled": ParabellumKit.JSONValue.bool(true)]), "dns": ParabellumKit.JSONValue.object(["block_trackers": ParabellumKit.JSONValue.bool(true), "block_malware": ParabellumKit.JSONValue.bool(true), "block_ads": ParabellumKit.JSONValue.bool(true), "enabled": ParabellumKit.JSONValue.bool(false), "listen": ParabellumKit.JSONValue.string("127.0.0.1:53"), "upstream_servers": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string("cloudflare"), ParabellumKit.JSONValue.string("quad9-doh-ip4-port443-filter-pri")]), "custom_block": ParabellumKit.JSONValue.array([]), "custom_allow": ParabellumKit.JSONValue.array([])]), "security": ParabellumKit.JSONValue.object(["spyware_scan_weekday": ParabellumKit.JSONValue.int(3), "spyware_scan_hour": ParabellumKit.JSONValue.int(13), "spyware_scan_weekly": ParabellumKit.JSONValue.bool(true), "posture_checks": ParabellumKit.JSONValue.bool(true)]), "permissions": ParabellumKit.JSONValue.object(["alert_high_risk": ParabellumKit.JSONValue.bool(true), "interval_hours": ParabellumKit.JSONValue.int(24), "enabled": ParabellumKit.JSONValue.bool(true)]), "scan": ParabellumKit.JSONValue.object(["archive_max_depth": ParabellumKit.JSONValue.int(3), "max_file_size_mb": ParabellumKit.JSONValue.int(200), "watch_skip_dirs": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string(".git"), ParabellumKit.JSONValue.string("node_modules"), ParabellumKit.JSONValue.string(".venv"), ParabellumKit.JSONValue.string("__pycache__")]), "threads": ParabellumKit.JSONValue.int(0), "archive_max_total_mb": ParabellumKit.JSONValue.int(1024), "mount_dmg": ParabellumKit.JSONValue.bool(true), "exclude_paths": ParabellumKit.JSONValue.array([]), "isolation": ParabellumKit.JSONValue.string("sandbox"), "clamav_on_demand": ParabellumKit.JSONValue.bool(true), "archive_max_entries": ParabellumKit.JSONValue.int(20000), "clamav_realtime": ParabellumKit.JSONValue.bool(true), "watch_paths": ParabellumKit.JSONValue.array([ParabellumKit.JSONValue.string("~/Downloads"), ParabellumKit.JSONValue.string("~/Desktop"), ParabellumKit.JSONValue.string("~/Documents"), ParabellumKit.JSONValue.string("/Applications"), ParabellumKit.JSONValue.string("~/Applications"), ParabellumKit.JSONValue.string("~/Library/Mail"), ParabellumKit.JSONValue.string("~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads"), ParabellumKit.JSONValue.string("/private/tmp"), ParabellumKit.JSONValue.string("$TMPDIR")]), "clamav_engine": ParabellumKit.JSONValue.string("clamd"), "expand_pkg": ParabellumKit.JSONValue.bool(true), "clamd_idle_minutes": ParabellumKit.JSONValue.int(10)]), "intelligence": ParabellumKit.JSONValue.object(["domain_model": ParabellumKit.JSONValue.bool(true), "domain_alerts": ParabellumKit.JSONValue.bool(true), "learning_days": ParabellumKit.JSONValue.int(7), "max_anomaly_alerts_per_day": ParabellumKit.JSONValue.int(10), "behavior_anomaly": ParabellumKit.JSONValue.bool(true), "block_ml_domains": ParabellumKit.JSONValue.bool(false), "domain_allowlist": ParabellumKit.JSONValue.array([]), "anomaly_threshold": ParabellumKit.JSONValue.double(0.75)]), "daily_report": ParabellumKit.JSONValue.object(["enabled": ParabellumKit.JSONValue.bool(true), "notify": ParabellumKit.JSONValue.bool(true), "ai_summary": ParabellumKit.JSONValue.bool(true), "hour": ParabellumKit.JSONValue.int(8)])])])
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestsMatchRustEncoding]' failed (0.030 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminEdgeCases]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminEdgeCases]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminMatchesRust]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminMatchesRust]' passed (0.004 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testServerLines]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testServerLines]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testSetConfigPreservesUnknownKeys]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testSetConfigPreservesUnknownKeys]' passed (0.009 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testUnknownEventIsTolerated]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testUnknownEventIsTolerated]' passed (0.000 seconds).
+Test Suite 'ProtocolTests' failed at 2026-12-23 07:43:07.139.
+	 Executed 14 tests, with 2 failures (0 unexpected) in 0.583 (0.584) seconds
+Test Suite 'RecoveryKeyFormTests' started at 2026-12-23 07:43:07.139.
+Test Case '-[ParabellumKitTests.RecoveryKeyFormTests testChosenPasswordStoredAsItWillBeTyped]' started.
+Test Case '-[ParabellumKitTests.RecoveryKeyFormTests testChosenPasswordStoredAsItWillBeTyped]' passed (0.000 seconds).
+Test Suite 'RecoveryKeyFormTests' passed at 2026-12-23 07:43:07.139.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'RouterAdminTests' started at 2026-12-23 07:43:07.139.
+Test Case '-[ParabellumKitTests.RouterAdminTests testFreeboxFromFixture]' started.
+Test Case '-[ParabellumKitTests.RouterAdminTests testFreeboxFromFixture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.RouterAdminTests testGenericRouterUsesPrivateGatewayIP]' started.
+Test Case '-[ParabellumKitTests.RouterAdminTests testGenericRouterUsesPrivateGatewayIP]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.RouterAdminTests testPrivateIPv4]' started.
+Test Case '-[ParabellumKitTests.RouterAdminTests testPrivateIPv4]' passed (0.001 seconds).
+Test Suite 'RouterAdminTests' passed at 2026-12-23 07:43:07.142.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'SearchTests' started at 2026-12-23 07:43:07.142.
+Test Case '-[ParabellumKitTests.SearchTests testAllTermsMustMatchAndRanking]' started.
+Test Case '-[ParabellumKitTests.SearchTests testAllTermsMustMatchAndRanking]' passed (0.004 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testDamerauDistance]' started.
+Test Case '-[ParabellumKitTests.SearchTests testDamerauDistance]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testExactPrefixFuzzyAndAccents]' started.
+Test Case '-[ParabellumKitTests.SearchTests testExactPrefixFuzzyAndAccents]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testFiltersPhrasesExclusions]' started.
+Test Case '-[ParabellumKitTests.SearchTests testFiltersPhrasesExclusions]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testFoldingAndTokens]' started.
+Test Case '-[ParabellumKitTests.SearchTests testFoldingAndTokens]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testHighlightRanges]' started.
+Test Case '-[ParabellumKitTests.SearchTests testHighlightRanges]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testPrivacyDocumentsFromDaemonPayloads]' started.
+Test Case '-[ParabellumKitTests.SearchTests testPrivacyDocumentsFromDaemonPayloads]' passed (0.003 seconds).
+Test Suite 'SearchTests' passed at 2026-12-23 07:43:07.153.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'SocketTrustTests' started at 2026-12-23 07:43:07.153.
+Test Case '-[ParabellumKitTests.SocketTrustTests testTrustedServerUIDs]' started.
+Test Case '-[ParabellumKitTests.SocketTrustTests testTrustedServerUIDs]' passed (0.000 seconds).
+Test Suite 'SocketTrustTests' passed at 2026-12-23 07:43:07.153.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'TravelShortcutsTests' started at 2026-12-23 07:43:07.153.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testDnsPauseLinks]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testDnsPauseLinks]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testFinderURLActions]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testFinderURLActions]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testLocalPlanEnableAndRestore]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testLocalPlanEnableAndRestore]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testStatusInfoTravelFlag]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testStatusInfoTravelFlag]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelConfigDefaultsMatchRust]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelConfigDefaultsMatchRust]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelRequestsClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusDefaultFixture]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusDefaultFixture]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusFixture]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusFixture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLActions]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLActions]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLExamplesAllParse]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLExamplesAllParse]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyLoweringActionsNeedConfirmationAndFreshAuth]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyLoweringActionsNeedConfirmationAndFreshAuth]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyMatchesRequestClassification]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyMatchesRequestClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyScanNeverRetriesAuth]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyScanNeverRetriesAuth]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLRejectsOddInput]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLRejectsOddInput]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLScanPaths]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLScanPaths]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testWidgetSnapshotWireFormatAndPath]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testWidgetSnapshotWireFormatAndPath]' passed (0.001 seconds).
+Test Suite 'TravelShortcutsTests' passed at 2026-12-23 07:43:07.163.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.010 (0.010) seconds
+Test Suite 'VaultTests' started at 2026-12-23 07:43:07.163.
+Test Case '-[ParabellumKitTests.VaultTests testAbsentVaultOmitsOptionals]' started.
+Test Case '-[ParabellumKitTests.VaultTests testAbsentVaultOmitsOptionals]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testErrorEnvelopeIsThrown]' started.
+Test Case '-[ParabellumKitTests.VaultTests testErrorEnvelopeIsThrown]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testLocationArguments]' started.
+Test Case '-[ParabellumKitTests.VaultTests testLocationArguments]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testOpenVaultStatus]' started.
+Test Case '-[ParabellumKitTests.VaultTests testOpenVaultStatus]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyNormalization]' started.
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyNormalization]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyShape]' started.
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyShape]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testShredReports]' started.
+Test Case '-[ParabellumKitTests.VaultTests testShredReports]' passed (0.001 seconds).
+Test Suite 'VaultTests' passed at 2026-12-23 07:43:07.167.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'WindowAccessorTests' started at 2026-12-23 07:43:07.167.
+Test Case '-[ParabellumAppTests.WindowAccessorTests testReportsTheWindowAgainWhenItBecomesKey]' started.
+Test Case '-[ParabellumAppTests.WindowAccessorTests testReportsTheWindowAgainWhenItBecomesKey]' passed (0.032 seconds).
+Test Suite 'WindowAccessorTests' passed at 2026-12-23 07:43:07.199.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.032 (0.032) seconds
+Test Suite 'ParabellumPackageTests.xctest' failed at 2026-12-23 07:43:07.199.
+	 Executed 139 tests, with 2 failures (0 unexpected) in 59.562 (59.574) seconds
+Test Suite 'All tests' failed at 2026-12-23 07:43:07.199.
+	 Executed 139 tests, with 2 failures (0 unexpected) in 59.562 (59.576) seconds
+◇ Test run started.
+↳ Testing Library Version: 124.4
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests passed after 0.001 seconds.
