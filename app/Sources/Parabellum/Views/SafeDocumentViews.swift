@@ -46,7 +46,12 @@ final class SafeDocumentStore: ObservableObject {
     /// File named by a `parabellum://` link (any app or web page can open one): nothing runs without a click.
     func offer(_ path: String) {
         isPresented = true
-        guard !isConverting, checkRegularFile(path) else { return }
+        guard !isConverting else { return }
+        guard checkRegularFile(path) else {
+            // Without the path: a web page could put its own message there.
+            if case .failed(_, let message) = phase { phase = .failed(path: "", message: message) }
+            return
+        }
         phase = .pending(path: path)
     }
 
@@ -183,7 +188,9 @@ struct SafeDocumentCard: View {
         case .done(let report):
             resultView(report)
         case .failed(let path, let message):
-            pathText(path)
+            if !path.isEmpty {
+                pathText(path)
+            }
             Label(message, systemImage: "xmark.octagon.fill")
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
@@ -226,17 +233,21 @@ struct SafeDocumentCard: View {
         }
     }
 
-    /// Full path; invisible formatting characters (right-to-left override…) are shown as « � » so that a
-    /// file name cannot disguise itself.
+    /// Path; line breaks, control and invisible formatting characters (right-to-left override…) are shown as
+    /// « � » so that a file name cannot disguise itself.
     private func pathText(_ path: String) -> some View {
         var shown = String.UnicodeScalarView()
         for scalar in path.unicodeScalars {
-            shown.append(scalar.properties.generalCategory == .format ? "\u{FFFD}" : scalar)
+            switch scalar.properties.generalCategory {
+            case .format, .control, .lineSeparator, .paragraphSeparator: shown.append("\u{FFFD}")
+            default: shown.append(scalar)
+            }
         }
         return Text(String(shown))
             .font(.caption.monospaced())
             .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(3)
+            .truncationMode(.middle)
     }
 
     private func pickDocument() {

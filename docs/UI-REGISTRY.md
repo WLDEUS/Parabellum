@@ -137,8 +137,8 @@ Compteurs : action 228, ipc 90, screen 18, sheet 13, tab 18, view 143
 | `view:RequestRow` | app/Sources/Parabellum/Views/PrivacyView.swift:666 | `view:RequestsCard` | Pill |
 | `view:RequestsCard` | app/Sources/Parabellum/Views/PrivacyView.swift:497 | `view:RemovalTab` | Card, RequestRow, ComplaintSheet |
 | `view:RouterAdminButton` | app/Sources/Parabellum/Views/LanView.swift:132 | `view:LanHeaderCard` | — |
-| `view:SafeDocumentCard` | app/Sources/Parabellum/Views/SafeDocumentViews.swift:121 | `view:SafeDocumentRow` | Card |
-| `view:SafeDocumentRow` | app/Sources/Parabellum/Views/SafeDocumentViews.swift:81 | `view:ScanView` | SafeDocumentCard |
+| `view:SafeDocumentCard` | app/Sources/Parabellum/Views/SafeDocumentViews.swift:126 | `view:SafeDocumentRow` | Card |
+| `view:SafeDocumentRow` | app/Sources/Parabellum/Views/SafeDocumentViews.swift:86 | `view:ScanView` | SafeDocumentCard |
 | `view:ScanView` | app/Sources/Parabellum/Views/ScanView.swift:5 | `screen:scan` | SafeDocumentRow, RefreshButton, JobRow, FindingsList |
 | `view:ScansWidgetView` | app/Widget/ParabellumWidget.swift:245 | `view:ParabellumScansWidget` | — |
 | `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | `screen:settings` | LanguageSettingsSection, TravelSettingsSection, ShortcutsSettingsSection, StringListEditor, FinderExtensionStatusView |

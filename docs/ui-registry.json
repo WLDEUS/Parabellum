@@ -2848,8 +2848,8 @@
    "kind": "view",
    "title": "SafeDocumentRow",
    "file": "app/Sources/Parabellum/Views/SafeDocumentViews.swift",
-   "line": 81,
-   "end_line": 117,
+   "line": 86,
+   "end_line": 122,
    "children": [
     "view:SafeDocumentCard"
    ],
@@ -2865,8 +2865,8 @@
    "kind": "view",
    "title": "SafeDocumentCard",
    "file": "app/Sources/Parabellum/Views/SafeDocumentViews.swift",
-   "line": 121,
-   "end_line": 253,
+   "line": 126,
+   "end_line": 264,
    "children": [
     "view:Card"
    ],
@@ -2879,7 +2879,7 @@
    "kind": "sheet",
    "title": "SafeDocumentCard",
    "file": "app/Sources/Parabellum/Views/SafeDocumentViews.swift",
-   "line": 121,
+   "line": 126,
    "view": "view:SafeDocumentCard",
    "presented_by": [
     "view:SafeDocumentRow"
@@ -7524,7 +7524,7 @@
    "kind": "action",
    "title": "SafeDocumentStore.checkRegularFile",
    "file": "app/Sources/Parabellum/Views/SafeDocumentViews.swift",
-   "line": 59,
+   "line": 64,
    "prev": "action:ReportStore.title",
    "next": "action:SafeDocumentStore.convert"
   },
@@ -7542,7 +7542,7 @@
    "kind": "action",
    "title": "SafeDocumentStore.message",
    "file": "app/Sources/Parabellum/Views/SafeDocumentViews.swift",
-   "line": 67,
+   "line": 72,
    "prev": "action:SafeDocumentStore.convert",
    "next": "action:SafeDocumentStore.offer"
   },
@@ -7560,7 +7560,7 @@
    "kind": "action",
    "title": "SafeDocumentStore.reset",
    "file": "app/Sources/Parabellum/Views/SafeDocumentViews.swift",
-   "line": 53,
+   "line": 58,
    "prev": "action:SafeDocumentStore.offer",
    "next": "action:TravelStore.activate"
   },
