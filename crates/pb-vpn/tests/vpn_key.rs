@@ -195,9 +195,11 @@ fn through_proxy(proxy: u16, target: u16) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// The launcher announces the sharing once logged in, just before the remote port opens.
+/// The launcher announces the sharing once logged in, just before the remote port opens. It retries when the
+/// port is refused: for 30 s after a run under another account (the CI runs this test as a user, then as
+/// root), macOS does not let `sshd` take over a port whose last connections are in TIME_WAIT.
 fn assert_shared(proxy: u16, target: u16) {
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(45);
     loop {
         match through_proxy(proxy, target) {
             Ok(body) => return assert_eq!(body, "hello"),
