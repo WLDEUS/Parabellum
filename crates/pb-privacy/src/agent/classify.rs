@@ -148,13 +148,14 @@ pub fn sanitize_summary(s: &str) -> String {
 
 /// Registrable part of a domain, roughly (`mail.acme.co.uk` -> `acme.co.uk`, `x.acme.fr` -> `acme.fr`).
 pub fn base_domain(d: &str) -> String {
+    let d = d.to_ascii_lowercase();
     let labels: Vec<&str> = d
         .trim_end_matches('.')
         .split('.')
         .filter(|l| !l.is_empty())
         .collect();
     if labels.len() <= 2 {
-        return labels.join(".").to_ascii_lowercase();
+        return labels.join(".");
     }
     let n = labels.len();
     let second = labels[n - 2];
@@ -167,7 +168,7 @@ pub fn base_domain(d: &str) -> String {
     } else {
         2
     };
-    labels[n - take..].join(".").to_ascii_lowercase()
+    labels[n - take..].join(".")
 }
 
 /// `true` when `host` is `domain`'s registrable domain or below it.
@@ -177,24 +178,37 @@ pub fn same_site(host: &str, domain: &str) -> bool {
     !b.is_empty() && (h == b || h.ends_with(&format!(".{b}")))
 }
 
-/// A form URL is kept only when it is https, appears verbatim in the message and is on the broker's site.
+/// A form URL is kept only when it appears verbatim in the message and passes [`check_form_url`]. The
+/// parser's serialisation is returned: what is opened is what was checked.
 fn accept_form_url(u: &str, input: &ClassifyInput<'_>) -> Option<String> {
     let u = u.trim();
-    if u.len() > 500
+    if !input.body.contains(u) {
+        return None;
+    }
+    check_form_url(u, input.broker_domain)
+}
+
+/// An https URL without user info, on the default port, whose host (read by the URL parser) is a domain
+/// on the broker's site. Returns the parser's serialisation.
+pub(crate) fn check_form_url(u: &str, broker_domain: &str) -> Option<String> {
+    const MAX: usize = 500;
+    if u.len() > MAX
         || !u.starts_with("https://")
         || u.chars().any(|c| c.is_control() || c.is_whitespace())
-        || !input.body.contains(u)
     {
         return None;
     }
-    let host = u["https://".len()..]
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
-    if host.contains('@') || host.contains(':') {
+    let url = reqwest::Url::parse(u).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.as_str().len() > MAX
+    {
         return None;
     }
-    same_site(host, input.broker_domain).then(|| u.to_string())
+    // `domain()` is None for IP addresses.
+    same_site(url.domain()?, broker_domain).then(|| url.as_str().to_string())
 }
 
 /// Labels decided by the headers alone (no model call).
@@ -266,6 +280,44 @@ mod tests {
         assert!(same_site("support.acme.fr", "privacy.acme.fr"));
         assert!(!same_site("acme.fr.evil.example", "acme.fr"));
         assert!(!same_site("notacme.fr", "acme.fr"));
+    }
+
+    #[test]
+    fn form_url_host_is_parsed_strictly() {
+        let check = |u: &str| {
+            let body = format!("Formulaire : {u} .");
+            accept_form_url(u, &input(&body))
+        };
+        for u in [
+            "https://evil.example\\.acme.example/f",
+            "https://evil.example\\@acme.example/f",
+            "https://acme.example@evil.example/f",
+            "https://user:pw@acme.example/f",
+            "https://acme.example:8443/f",
+            "https://192.0.2.1/f",
+            "https://[2001:db8::1]/f",
+            "https://acme.example.evil.example/f",
+            "http://acme.example/f",
+        ] {
+            assert_eq!(check(u), None, "{u}");
+        }
+        assert_eq!(
+            check("https://WWW.Acme.EXAMPLE/Rgpd?x=1").as_deref(),
+            Some("https://www.acme.example/Rgpd?x=1")
+        );
+        assert_eq!(
+            check("https://acme.example/f").as_deref(),
+            Some("https://acme.example/f")
+        );
+        let other = input("https://acme.example/f");
+        assert_eq!(accept_form_url("https://ACME.example/f", &other), None);
+    }
+
+    #[test]
+    fn domains_ignore_case() {
+        assert_eq!(base_domain("www.acme.CO.uk"), "acme.co.uk");
+        assert!(!same_site("evil.co.uk", "www.acme.CO.uk"));
+        assert!(same_site("Support.ACME.co.UK", "www.acme.CO.uk"));
     }
 
     #[test]
