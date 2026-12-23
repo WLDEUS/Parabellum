@@ -269,7 +269,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
     public var imapPassword: String?
     public var mailbox: String = "INBOX"
     /// Ollama library model (`name:tag`).
-    public var model: String = "qwen3:4b"
+    public var model: String = "qwen3:4b-instruct"
     public var idleMinutes: Int = 10
     public var requireAcPower: Bool = true
     public var intervalHours: Int = 6

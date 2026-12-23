@@ -731,6 +731,15 @@ private struct RequestRow: View {
                 .disabled(model.isBusy("draft-\(request.id)"))
                 .help("Ouvre l'e-mail prêt à envoyer dans Mail (autorisation administrateur : il contient ton identité)")
             }
+            if request.canReply {
+                Button {
+                    Task { await model.openDraft(for: request) }
+                } label: {
+                    Label("Répondre", systemImage: "arrowshape.turn.up.left")
+                }
+                .disabled(model.isBusy("draft-\(request.id)"))
+                .help("Ouvre dans Mail une réponse prête à relire. Rien n'est envoyé sans toi.")
+            }
             if request.status == .needsForm {
                 Button {
                     Task { await model.fillForm(for: request) }

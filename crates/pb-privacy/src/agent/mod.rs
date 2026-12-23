@@ -3,7 +3,9 @@
 //! ```text
 //! IMAP (EXAMINE, BODY.PEEK) ──> parse ──> match to a request (reference in the subject, our Message-ID in
 //!   In-Reply-To/References, else the broker's domain when unambiguous) ──> label (headers, else the local
-//!   model, JSON schema with a closed enum) ──> decide (fixed table below) ──> request status + alert
+//!   model on the answer without our quoted letter: JSON schema with closed enums) ──> triage (a closing
+//!   label needs a citation found in the message and a second yes) ──> decide (fixed table below)
+//!   ──> request status + alert
 //! ```
 //!
 //! Safety rules, whatever a message says:
@@ -12,12 +14,16 @@
 //! * messages that match no request are not shown to the model at all;
 //! * a message your mail provider did not authenticate (DKIM/DMARC) is ignored (spoofed sender), except a
 //!   bounce quoting the Message-ID of one of your letters;
+//! * the model alone never closes a request: a citation that is not in the message, or a second look that
+//!   does not agree, leaves the answer for you to read ([`triage`]);
 //! * a closed request (erased, refused, failed) is never reopened by a message.
 
 pub mod classify;
 pub mod imap;
 pub mod ollama;
 pub mod parse;
+pub mod text;
+pub mod triage;
 pub mod vault;
 
 use crate::requests::StoredRequest;
@@ -385,6 +391,10 @@ pub(crate) mod tests {
             next_attempt_at: None,
             escalated_at: None,
             form_source: None,
+            reply_needs: Vec::new(),
+            reply_ground: None,
+            reply_ticket: None,
+            reply_drafted: false,
         }
     }
 
@@ -579,6 +589,13 @@ pub(crate) mod tests {
             &self,
             _: &classify::ClassifyInput<'_>,
         ) -> Result<classify::Classification, String> {
+            panic!("called for an unauthenticated message")
+        }
+        async fn confirm(
+            &self,
+            _: &classify::ClassifyInput<'_>,
+            _: classify::Claim,
+        ) -> Result<bool, String> {
             panic!("called for an unauthenticated message")
         }
     }
