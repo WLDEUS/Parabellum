@@ -8,9 +8,9 @@
 //! One thread runs the operation, the calling one writes its events. An interruption triggers a
 //! [`CancellationToken`]; the operation then ends by itself, so that every temporary file is removed on the way.
 
-use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::io::{self, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex, OnceLock, PoisonError};
@@ -19,9 +19,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use clap::{Args, Subcommand};
 use pb_core::ipc::{JobStarted, Request};
+use pb_privacy::metadata;
+use pb_transfer::zeroize::Zeroize;
 use pb_transfer::{
-    CancellationToken, ExposeSecret, FetchEvent, Limits, Manifest, Outcome, Received, SecretString,
-    ServeEvent, ServeOptions, Source, TorConfig, TransferError, TransferKey, TransferLink,
+    CancellationToken, ExposeSecret, FetchEvent, Filter, Limits, Manifest, Outcome, Received,
+    SecretString, ServeEvent, ServeOptions, Source, TorConfig, TransferError, TransferKey,
+    TransferLink, Zeroizing,
 };
 use serde::Serialize;
 use tokio::runtime::Runtime;
@@ -49,8 +52,6 @@ const STAGING_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const MAX_LISTED_NAMES: usize = 4 * 1024 * 1024;
 /// Names shown for each list on a terminal.
 const MAX_SHOWN_NAMES: usize = 20;
-/// `pb_transfer::pack` refuses deeper trees: no need to copy them.
-const MAX_COPY_DEPTH: usize = 40;
 /// An operation that ended without what was asked, yet without an error.
 const EXIT_EXPIRED: i32 = 1;
 
@@ -156,6 +157,8 @@ enum Event {
     },
     Received {
         folder: String,
+        /// Files received; `files` may be cut short, see [`MAX_LISTED_NAMES`].
+        count: u64,
         files: Vec<String>,
         bytes: u64,
         scan: Scan,
@@ -240,9 +243,9 @@ impl Event {
             Self::Link { link } => link.clone(),
             Self::Forgotten => "État de Tor effacé.".into(),
             Self::Opening => "Déchiffrement…".into(),
-            Self::Received { folder, files, bytes: size, scan } => {
+            Self::Received { folder, count, files, bytes: size, scan } => {
                 let mut text = format!("Reçu dans : {} ({})", printable(folder), bytes(*size));
-                push_names(&mut text, "Fichiers", files);
+                push_names(&mut text, &format!("Fichiers ({count})"), files);
                 text.push('\n');
                 match scan {
                     Scan::Started { job_id } => text.push_str(&format!(
@@ -324,23 +327,11 @@ impl Events {
         self.send(Event::Progress { done, total });
     }
 
-    fn sealed(&self, manifest: Manifest, copies: Option<&CleanCopies>) {
-        let mut skipped = manifest.skipped;
-        let (mut cleaned, mut not_cleaned) = (Vec::new(), Vec::new());
-        if let Some(copies) = copies {
-            let names = |list: &[Place]| -> Vec<String> {
-                list.iter()
-                    .map(|place| place.name(&manifest.items))
-                    .collect()
-            };
-            skipped.extend(names(&copies.skipped));
-            cleaned = names(&copies.cleaned);
-            not_cleaned = names(&copies.not_cleaned);
-        }
+    fn sealed(&self, manifest: Manifest, cleaned: Vec<String>, not_cleaned: Vec<String>) {
         self.send(Event::Sealed {
             bytes: manifest.bytes,
             files: manifest.files,
-            skipped: listed(skipped),
+            skipped: listed(manifest.skipped),
             cleaned: listed(cleaned),
             not_cleaned: listed(not_cleaned),
         });
@@ -502,12 +493,12 @@ impl Secrets {
         let token = cancel.clone();
         // Never joined: it may stay blocked in a read until the process ends.
         thread::spawn(move || {
-            let mut input = BufReader::new(input);
-            while let Some(line) = read_line(&mut input) {
+            let mut input = Lines::new(input);
+            while let Some(line) = input.next() {
                 let failed = line.is_err();
                 if sender.send(line).is_err() || failed {
                     // Nothing more to read but the end.
-                    let _ = io::copy(&mut input, &mut io::sink());
+                    input.skip_to_end();
                     break;
                 }
             }
@@ -538,7 +529,7 @@ impl Secrets {
                     typed = receiver => typed,
                 };
                 match typed {
-                    Ok(Ok(text)) => Ok(Some(text.into())),
+                    Ok(Ok(text)) => Ok(Some(Zeroizing::new(text).as_str().into())),
                     _ => Err(Failure::new("input", "lecture du terminal impossible")),
                 }
             }
@@ -573,30 +564,71 @@ impl Secrets {
     }
 }
 
-/// One line without its `\n`; `None` at the end of the input. The errors do not repeat what was read.
-fn read_line(input: &mut impl BufRead) -> Option<Result<SecretString>> {
-    // Never reallocated: no copy of a secret left behind.
-    let mut line = Vec::with_capacity(MAX_LINE + 1);
-    let read = input.take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line);
-    match read {
-        Ok(0) | Err(_) => return None,
-        Ok(_) => {}
+/// Reads lines through one buffer of its own, wiped as soon as a line is taken and never reallocated: no copy of a
+/// secret read on stdin stays behind in memory.
+struct Lines {
+    input: Box<dyn Read + Send>,
+    /// Always `MAX_LINE + 1` long.
+    buffer: Zeroizing<Vec<u8>>,
+    /// Bytes read and not taken yet, at the start of `buffer`.
+    filled: usize,
+}
+
+impl Lines {
+    fn new(input: Box<dyn Read + Send>) -> Self {
+        Self {
+            input,
+            buffer: Zeroizing::new(vec![0; MAX_LINE + 1]),
+            filled: 0,
+        }
     }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-    } else if line.len() > MAX_LINE {
-        return Some(Err(Failure::new(
-            "input",
-            "ligne trop longue sur l'entrée standard",
-        )));
+
+    /// One line without its `\n`; `None` at the end of the input. The errors do not repeat what was read.
+    fn next(&mut self) -> Option<Result<SecretString>> {
+        loop {
+            let read = &self.buffer[..self.filled];
+            if let Some(end) = read.iter().position(|byte| *byte == b'\n') {
+                return Some(self.take(end, end + 1));
+            }
+            if self.filled == self.buffer.len() {
+                return Some(Err(Failure::new(
+                    "input",
+                    "ligne trop longue sur l'entrée standard",
+                )));
+            }
+            match self.input.read(&mut self.buffer[self.filled..]) {
+                Ok(0) if self.filled == 0 => return None,
+                Ok(0) => return Some(self.take(self.filled, self.filled)),
+                Ok(n) => self.filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
     }
-    Some(match String::from_utf8(line) {
-        Ok(text) => Ok(text.into()),
-        Err(_) => Err(Failure::new(
-            "input",
-            "l'entrée standard n'est pas en UTF-8",
-        )),
-    })
+
+    /// The first `len` bytes as a secret; the first `used` ones leave the buffer.
+    fn take(&mut self, len: usize, used: usize) -> Result<SecretString> {
+        // `SecretString::from(&str)` allocates the exact size, and wipes it in the end.
+        let line = std::str::from_utf8(&self.buffer[..len])
+            .map(SecretString::from)
+            .map_err(|_| Failure::new("input", "l'entrée standard n'est pas en UTF-8"));
+        self.buffer.copy_within(used..self.filled, 0);
+        self.buffer[self.filled - used..self.filled].zeroize();
+        self.filled -= used;
+        line
+    }
+
+    /// Waits for the end of the input, whatever comes.
+    fn skip_to_end(&mut self) {
+        loop {
+            match self.input.read(&mut self.buffer) {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
 }
 
 /// Puts the terminal back as it was: an interrupted prompt leaves it without echo.
@@ -637,7 +669,7 @@ struct Env {
     /// Tor's state, kept from one transfer to the next.
     tor: PathBuf,
     downloads: PathBuf,
-    /// Encrypted temporary files (already unlinked) and copies being cleaned.
+    /// Encrypted temporary files, already unlinked.
     temp: PathBuf,
 }
 
@@ -670,7 +702,9 @@ pub fn run(
     let (input, _terminal) = if io::stdin().is_terminal() {
         (Input::Terminal, TerminalState::save())
     } else {
-        (Input::Lines(Box::new(io::stdin())), None)
+        // Not `Stdin`, whose own buffer would keep the secrets.
+        let stdin = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        (Input::Lines(Box::new(stdin)), None)
     };
     let code = drive(&runtime, cli.json, io, &args.action, input, &env, &cancel);
     // Tor's background tasks hold nothing that has to be cleaned.
@@ -752,15 +786,7 @@ async fn perform(
         } => {
             let password = secrets.new_password().await?;
             let sealed = tempfile::tempfile_in(&env.temp)?;
-            let key = seal(
-                paths,
-                password,
-                *clean_metadata,
-                &sealed,
-                events,
-                env,
-                cancel,
-            )?;
+            let key = seal(paths, password, *clean_metadata, &sealed, events, cancel)?;
             send(
                 sealed,
                 key,
@@ -789,15 +815,7 @@ async fn perform(
             }
             let password = secrets.new_password().await?;
             let file = NewFile::create(&output_dir)?;
-            let key = seal(
-                paths,
-                password,
-                *clean_metadata,
-                &file.file,
-                events,
-                env,
-                cancel,
-            )?;
+            let key = seal(paths, password, *clean_metadata, &file.file, events, cancel)?;
             file.file.sync_all()?;
             let bytes = file.file.metadata()?.len();
             let link = secret_url(Source::File, key)?;
@@ -896,29 +914,27 @@ fn free_space(path: &Path) -> io::Result<u64> {
 // Sending
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Encrypts `paths` into `out`. The clear copies made for the cleaning are gone when this returns.
+/// Encrypts `paths` into `out`, the only thing written.
 fn seal(
     paths: &[PathBuf],
     password: Option<SecretString>,
     clean_metadata: bool,
     out: &File,
     events: &Events,
-    env: &Env,
     cancel: &CancellationToken,
 ) -> Result<TransferKey> {
     events.send(Event::Sealing);
-    let copies = match clean_metadata {
-        true => Some(or_cancelled(
-            CleanCopies::make(paths, &env.temp, cancel),
-            cancel,
-        )?),
-        false => None,
+    let mut cleaner = Cleaner {
+        cancel,
+        cleaned: Vec::new(),
+        not_cleaned: Vec::new(),
     };
-    let paths = copies.as_ref().map_or(paths, |copies| &copies.paths);
+    let filter = clean_metadata.then_some(&mut cleaner as &mut dyn Filter);
     let out = Cancellable { inner: out, cancel };
-    let (key, manifest) = or_cancelled(pb_transfer::seal(paths, password, out), cancel)?;
+    let sealed = pb_transfer::seal_filtered(paths, password, out, filter);
+    let (key, manifest) = or_cancelled(sealed, cancel)?;
     check(cancel)?;
-    events.sealed(manifest, copies.as_ref());
+    events.sealed(manifest, cleaner.cleaned, cleaner.not_cleaned);
     Ok(key)
 }
 
@@ -1029,254 +1045,45 @@ fn tor_config(folder: &Path) -> Result<TorConfig> {
 // Cleaning the metadata of what is sent
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Position of a file among the chosen items.
-struct Place {
-    item: usize,
-    /// Below the item; empty for the item itself.
-    below: PathBuf,
+/// Cleans the files on their way into the archive, in memory: no clear copy on the disk. Only the formats that
+/// `pb_privacy` handles itself; `exiftool` needs files, and leaves metadata that nobody can list.
+struct Cleaner<'a> {
+    cancel: &'a CancellationToken,
+    /// Names in the archive.
+    cleaned: Vec<String>,
+    /// Unknown format, failure, or something left: at best cleaned in part.
+    not_cleaned: Vec<String>,
 }
 
-impl Place {
-    /// Relative name as the recipient sees it: `items` are the final names, without duplicates.
-    fn name(&self, items: &[String]) -> String {
-        let item = Path::new(items.get(self.item).map_or("?", String::as_str));
-        self.on(item).display().to_string()
+impl Filter for Cleaner<'_> {
+    fn wants(&mut self, name: &str, start: &[u8], size: u64) -> bool {
+        let wanted = size <= metadata::MAX_NATIVE && metadata::may_be_native(start);
+        if !wanted {
+            self.not_cleaned.push(name.to_owned());
+        }
+        wanted
     }
 
-    /// Path of this file when the item is at `root`.
-    fn on(&self, root: &Path) -> PathBuf {
-        match self.below.as_os_str().is_empty() {
-            true => root.to_owned(),
-            false => root.join(&self.below),
+    fn apply(&mut self, name: &str, content: Vec<u8>) -> Vec<u8> {
+        if self.cancel.is_cancelled() {
+            // The next write stops everything.
+            return content;
         }
-    }
-}
-
-enum Kind {
-    Folder,
-    File(u64),
-    Other,
-}
-
-/// Copies of the chosen files without their metadata, in a private folder deleted on drop.
-struct CleanCopies {
-    /// One per chosen item, in order, for [`pb_transfer::seal`].
-    paths: Vec<PathBuf>,
-    cleaned: Vec<Place>,
-    /// Unknown format, or failure: sent as they are.
-    not_cleaned: Vec<Place>,
-    /// Left out, as in [`Manifest::skipped`].
-    skipped: Vec<Place>,
-    _folder: tempfile::TempDir,
-}
-
-impl CleanCopies {
-    fn make(
-        paths: &[PathBuf],
-        temp: &Path,
-        cancel: &CancellationToken,
-    ) -> std::result::Result<Self, TransferError> {
-        // The same choice as `pb_transfer::pack`, which checks the names, depth and number again on the copies.
-        let items: Vec<(&Path, &OsStr)> = paths
-            .iter()
-            .filter_map(|path| match path.file_name() {
-                Some(name) if is_mac_litter(name) => None,
-                Some(name) => Some(Ok((path.as_path(), name))),
-                None => Some(Err(TransferError::UnsupportedName {
-                    name: path.display().to_string(),
-                    reason: "choisissez un fichier ou un dossier précis",
-                })),
-            })
-            .collect::<std::result::Result<_, _>>()?;
-        let mut plan = Vec::new();
-        for (item, (path, name)) in items.iter().enumerate() {
-            let place = Place {
-                item,
-                below: PathBuf::new(),
-            };
-            let first = plan.len();
-            list(path, name, place, 0, &mut plan, cancel)?;
-            if let Some((_, Kind::Other)) = plan.get(first) {
-                return Err(TransferError::UnsupportedSource { name: shown(name) });
-            }
-        }
-
-        // The copies, then the encrypted file next to them.
-        let total = plan.iter().fold(0u64, |total, (_, kind)| match kind {
-            Kind::File(size) => total.saturating_add(*size),
-            _ => total,
-        });
-        let needed = total.saturating_mul(2).saturating_add(total / 8);
-        if free_space(temp)? < needed {
-            return Err(TransferError::DiskFull);
-        }
-
-        let folder = tempfile::Builder::new()
-            .prefix("parabellum-")
-            .permissions(Permissions::from_mode(0o700))
-            .tempdir_in(temp)?;
-        let private = |path: &Path| DirBuilder::new().mode(0o700).create(path);
-        let mut copies = Self {
-            paths: Vec::new(),
-            cleaned: Vec::new(),
-            not_cleaned: Vec::new(),
-            skipped: Vec::new(),
-            _folder: folder,
-        };
-        let root = copies._folder.path().to_owned();
-        for (item, (_, name)) in items.iter().enumerate() {
-            // A folder each: two items may have the same name.
-            let parent = root.join(item.to_string());
-            private(&parent)?;
-            copies.paths.push(parent.join(name));
-        }
-        for (place, kind) in plan {
-            check(cancel)?;
-            let (source, name) = items[place.item];
-            let copy = place.on(&copies.paths[place.item]);
-            // A disk that ignores case, unlike the one of the originals.
-            if fs::symlink_metadata(&copy).is_ok() {
-                return Err(TransferError::NameCollision);
-            }
-            match kind {
-                Kind::Folder => private(&copy)?,
-                Kind::Other => copies.skipped.push(place),
-                Kind::File(_) => {
-                    let label = shown(place.on(Path::new(name)).as_os_str());
-                    // Cleaned apart: whatever a failed cleaning leaves next to the file is not sent.
-                    let work = root.join(work_name(name, &place));
-                    if !copy_file(&place.on(source), &work, &label, cancel)? {
-                        copies.skipped.push(place);
-                        continue;
-                    }
-                    let report = pb_privacy::metadata::clean_file(&work, true);
-                    if report.error.is_some() || is_pdf(&work)? {
-                        copies.not_cleaned.push(place);
-                    } else if !report.removed.is_empty() {
-                        copies.cleaned.push(place);
-                    }
-                    fs::rename(&work, &copy)?;
+        match metadata::clean_bytes(&content) {
+            Some(Ok(clean)) => {
+                if !clean.remaining.is_empty() {
+                    self.not_cleaned.push(name.to_owned());
+                } else if !clean.removed.is_empty() {
+                    self.cleaned.push(name.to_owned());
                 }
+                clean.data
+            }
+            Some(Err(_)) | None => {
+                self.not_cleaned.push(name.to_owned());
+                content
             }
         }
-        Ok(copies)
     }
-}
-
-/// Adds `path` and what is below it to `plan`, without following links. Folders come before their content.
-fn list(
-    path: &Path,
-    name: &OsStr,
-    place: Place,
-    depth: usize,
-    plan: &mut Vec<(Place, Kind)>,
-    cancel: &CancellationToken,
-) -> std::result::Result<(), TransferError> {
-    check(cancel)?;
-    if plan.len() as u64 >= pb_transfer::archive::MAX_ENTRIES {
-        return Err(TransferError::TooManyEntries {
-            max: pb_transfer::archive::MAX_ENTRIES,
-        });
-    }
-    let unreadable = |source| TransferError::SourceRead {
-        name: shown(place.on(Path::new(name)).as_os_str()),
-        source,
-    };
-    let meta = fs::symlink_metadata(path).map_err(unreadable)?;
-    if !meta.is_dir() {
-        let kind = match meta.is_file() {
-            true => Kind::File(meta.len()),
-            false => Kind::Other,
-        };
-        plan.push((place, kind));
-        return Ok(());
-    }
-    let children: Vec<OsString> = if depth < MAX_COPY_DEPTH {
-        fs::read_dir(path)
-            .and_then(|entries| entries.map(|entry| Ok(entry?.file_name())).collect())
-            .map_err(unreadable)?
-    } else {
-        Vec::new()
-    };
-    let (item, below) = (place.item, place.below.clone());
-    plan.push((place, Kind::Folder));
-    for child in children {
-        if is_mac_litter(&child) {
-            continue;
-        }
-        let place = Place {
-            item,
-            below: below.join(&child),
-        };
-        list(&path.join(&child), name, place, depth + 1, plan, cancel)?;
-    }
-    Ok(())
-}
-
-/// Same rule as `pb_transfer::pack` (Finder's own files).
-fn is_mac_litter(name: &OsStr) -> bool {
-    name == ".DS_Store" || name == "Icon\r" || name.as_encoded_bytes().starts_with(b"._")
-}
-
-fn shown(name: &OsStr) -> String {
-    printable(&name.to_string_lossy())
-}
-
-/// Neutral and short, with the extension that `exiftool` relies on.
-fn work_name(item: &OsStr, place: &Place) -> String {
-    let path = place.on(Path::new(item));
-    match path.extension().and_then(OsStr::to_str) {
-        Some(e) if e.len() <= 8 && e.bytes().all(|b| b.is_ascii_alphanumeric()) => {
-            format!("fichier.{e}")
-        }
-        _ => "fichier".into(),
-    }
-}
-
-/// Copies the content only: no date, attribute or resource fork. `false` when it is no longer an ordinary file.
-fn copy_file(
-    from: &Path,
-    to: &Path,
-    label: &str,
-    cancel: &CancellationToken,
-) -> std::result::Result<bool, TransferError> {
-    let unreadable = |source| TransferError::SourceRead {
-        name: label.to_owned(),
-        source,
-    };
-    let source = open_plain(from).map_err(unreadable)?;
-    let meta = source.metadata().map_err(unreadable)?;
-    if !meta.is_file() {
-        return Ok(false);
-    }
-    let mut copy = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(to)?;
-    // One byte more than announced shows that the file grew.
-    let mut source = Cancellable {
-        inner: source.take(meta.len().saturating_add(1)),
-        cancel,
-    };
-    let mut buffer = vec![0; 64 * 1024];
-    let mut copied = 0;
-    loop {
-        let n = match source.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(unreadable(e)),
-        };
-        copy.write_all(&buffer[..n])?;
-        copied += n as u64;
-    }
-    if copied != meta.len() {
-        return Err(TransferError::SourceChanged {
-            name: label.to_owned(),
-        });
-    }
-    Ok(true)
 }
 
 /// Never follows a link nor waits on a FIFO; the caller checks what was opened.
@@ -1285,13 +1092,6 @@ fn open_plain(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)
-}
-
-/// `exiftool` only hides the old metadata of a PDF: it can be recovered.
-fn is_pdf(path: &Path) -> io::Result<bool> {
-    let mut start = Vec::new();
-    File::open(path)?.take(1024).read_to_end(&mut start)?;
-    Ok(start.windows(5).any(|bytes| bytes == b"%PDF-"))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1343,6 +1143,7 @@ async fn receive(
     };
     events.send(Event::Received {
         folder: received.folder.display().to_string(),
+        count: received.files.len() as u64,
         files: listed(received.files),
         bytes: received.bytes,
         scan,
@@ -1481,6 +1282,7 @@ fn request_scan(socket: PathBuf, folder: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::io::{BufRead, BufReader};
     use std::os::unix::fs::symlink;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::rc::Rc;
@@ -1693,7 +1495,7 @@ mod tests {
         assert_eq!(names(&events), ["opening", "received"]);
         assert_eq!(
             events[1],
-            json!({"event": "received", "folder": folder, "files": ["files/sous-dossier/note é.txt"],
+            json!({"event": "received", "folder": folder, "count": 1, "files": ["files/sous-dossier/note é.txt"],
                    "bytes": 7, "scan": {"state": "unavailable"}})
         );
         let received = Path::new(&folder).join("files/sous-dossier/note é.txt");
@@ -2023,6 +1825,79 @@ mod tests {
         assert_eq!(entries(&mac.path("deposit")).len(), 1);
     }
 
+    fn zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        for (name, data) in parts {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn office_documents_are_cleaned_inside_or_announced() {
+        // EXIF with a GPS position, then a scan of one byte.
+        let exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x88\x25\0\x04\0\0\0\x01\0\0\0\x1aPOSITION";
+        let mut photo = b"\xFF\xD8\xFF\xE1".to_vec();
+        photo.extend((exif.len() as u16 + 2).to_be_bytes());
+        photo.extend(exif);
+        photo.extend(b"\xFF\xDA\0\x02\x12\xFF\xD9");
+        let types: (&str, &[u8]) = ("[Content_Types].xml", b"<Types/>");
+        let core: (&str, &[u8]) = ("docProps/core.xml", b"<cp:coreProperties/>");
+        let mac = Mac::new();
+        let with_photo = zip(&[types, core, ("word/media/image1.jpeg", &photo)]);
+        fs::write(mac.path("files/photo.docx"), with_photo).unwrap();
+        let comment = br#"<w:comments><w:comment w:author="Personne Exemple"/></w:comments>"#;
+        let commented = zip(&[types, core, ("word/comments.xml", comment)]);
+        fs::write(mac.path("files/relu.docx"), commented).unwrap();
+        fs::write(mac.path("files/film.mov"), "x").unwrap();
+        fs::write(mac.path("files/coupé.png"), &png()[..40]).unwrap();
+
+        let (packed, events) = mac.pack(&["--clean-metadata"], "");
+        assert_eq!(events[1]["cleaned"], json!(["files/photo.docx"]));
+        assert_eq!(
+            events[1]["not_cleaned"],
+            json!(["files/coupé.png", "files/film.mov", "files/relu.docx"])
+        );
+        let (code, events) = mac.run(
+            &["receive", "--file", packed["file"].as_str().unwrap()],
+            &format!("{}\n", packed["link"].as_str().unwrap()),
+        );
+        assert_eq!((code, &events[1]["count"]), (EXIT_OK, &json!(4)));
+        let received = Path::new(events[1]["folder"].as_str().unwrap()).join("files/photo.docx");
+        let mut document = zip::ZipArchive::new(File::open(received).unwrap()).unwrap();
+        let mut image = Vec::new();
+        document
+            .by_name("word/media/image1.jpeg")
+            .unwrap()
+            .read_to_end(&mut image)
+            .unwrap();
+        assert_eq!(image, b"\xFF\xD8\xFF\xDA\0\x02\x12\xFF\xD9");
+    }
+
+    #[test]
+    fn stdin_lines_leave_nothing_in_the_buffer() {
+        let mut lines = Lines::new(Box::new(io::Cursor::new("un\n\nmot de passe\nfin")));
+        let mut next = || match lines.next() {
+            Some(Ok(line)) => Some(line.expose_secret().to_owned()),
+            Some(Err(failure)) => panic!("{}", failure.message),
+            None => None,
+        };
+        assert_eq!(next().as_deref(), Some("un"));
+        assert_eq!(next().as_deref(), Some(""));
+        assert_eq!(next().as_deref(), Some("mot de passe"));
+        assert_eq!(next().as_deref(), Some("fin"));
+        assert_eq!(next(), None);
+        assert!(lines.buffer.iter().all(|byte| *byte == 0));
+
+        let accepted = |text: Vec<u8>| Lines::new(Box::new(io::Cursor::new(text))).next();
+        let longest = [vec![b'x'; MAX_LINE], b"\n".to_vec()].concat();
+        assert!(accepted(longest).unwrap().is_ok());
+        assert!(accepted(vec![b'x'; MAX_LINE + 1]).unwrap().is_err());
+        assert!(accepted(b"\xff\n".to_vec()).unwrap().is_err());
+    }
+
     #[test]
     fn output_inside_a_source_is_refused() {
         let mac = Mac::new();
@@ -2189,6 +2064,7 @@ mod tests {
             Event::PasswordRequired { retry: false },
             Event::Received {
                 folder: text(),
+                count: 0,
                 files: vec![],
                 bytes: 0,
                 scan: Scan::Started { job_id: text() },

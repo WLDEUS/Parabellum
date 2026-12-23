@@ -78,4 +78,16 @@ passé en argument de commande (visible des autres programmes), seulement sur l'
   réécrits) ; le transfert suivant démarre alors plus lentement.
 - Le Mac de l'expéditeur doit rester allumé et connecté pendant un transfert direct.
 - L'anonymat du réseau ne retire pas ce que contient le fichier : nom de l'auteur, position d'une photo… L'option de
-  nettoyage couvre JPEG, PNG, WebP et documents Office, pas les PDF ni les vidéos.
+  nettoyage couvre JPEG, PNG, WebP et documents Office récents (docx, xlsx, pptx…), en mémoire : aucune copie en clair
+  n'est écrite sur le disque. Dans un document Office, elle retire auteur, dates, société, propriétés personnalisées et
+  vignette, et nettoie les images JPEG, PNG et WebP incluses.
+- Un document n'est annoncé « nettoyé » que si aucune partie douteuse ne reste. Commentaires, suivi des modifications,
+  objets incorporés, macros, données XML personnalisées, chemins de dossiers, modèle ou fichier externe lié, autres
+  formats d'image ou document anormalement volumineux le classent
+  parmi les fichiers **non nettoyés**, comme les PDF, les vidéos et tout autre format (`exiftool` n'est pas utilisé pour
+  les transferts) : ces fichiers partent quand même, à vérifier avant de donner le lien.
+- Le nettoyage ne touche pas ce qui fait partie du document : texte, titre, texte de remplacement des images, noms des
+  fichiers, ni les identifiants de révision internes de Word et les profils de couleur des images.
+- Si la recherche VirusTotal (désactivée par défaut) est activée, l'empreinte d'un fichier reçu jugé suspect part sans
+  passer par Tor. Le service garde aussi dans son historique le chemin des dossiers analysés, que `parabellum transfer
+  forget` n'efface pas.

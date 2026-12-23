@@ -30,6 +30,8 @@ const MAX_PATH_LEN: usize = 1024;
 
 const BLOCK: usize = 512;
 const COPY_BUFFER: usize = 64 * 1024;
+/// Bytes shown to [`Filter::wants`].
+const FILTER_START: usize = 16;
 
 /// What [`pack`] put in the archive.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -112,16 +114,37 @@ fn check_name(name: &str) -> std::result::Result<(), &'static str> {
 // Sending
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Changes the content of some files on their way into the archive, in memory: the clear content never goes back to
+/// the disk. The names are those of the archive, below [`ROOT`].
+pub trait Filter {
+    /// Whether [`Filter::apply`] should get this file, held in memory as a whole. `start`: its first bytes, 16 at
+    /// most.
+    fn wants(&mut self, name: &str, start: &[u8], size: u64) -> bool;
+    /// The content to send instead.
+    fn apply(&mut self, name: &str, content: Vec<u8>) -> Vec<u8>;
+}
+
 /// Writes `paths` (files, or folders with their content) as a padded tar stream. Nothing but names, contents and
 /// folder structure goes in: no owner, date, mode, extended attribute or parent folder. After an error the output
 /// is incomplete and must be thrown away.
 pub fn pack(paths: &[PathBuf], out: impl Write) -> Result<Manifest> {
+    pack_filtered(paths, out, None)
+}
+
+/// [`pack`] with the contents changed by `filter`. Everything else about the archive stays the same; the sizes, in it
+/// and in the [`Manifest`], are those of the contents sent.
+pub fn pack_filtered(
+    paths: &[PathBuf],
+    out: impl Write,
+    filter: Option<&mut dyn Filter>,
+) -> Result<Manifest> {
     let mut packer = Packer {
         tar: tar::Builder::new(Counting {
             inner: out,
             count: 0,
         }),
         manifest: Manifest::default(),
+        filter,
     };
     let mut started = false;
     let mut taken = HashSet::new();
@@ -157,12 +180,13 @@ pub fn pack(paths: &[PathBuf], out: impl Write) -> Result<Manifest> {
     Ok(packer.manifest)
 }
 
-struct Packer<W: Write> {
+struct Packer<'a, W: Write> {
     tar: tar::Builder<Counting<W>>,
     manifest: Manifest,
+    filter: Option<&'a mut dyn Filter>,
 }
 
-impl<W: Write> Packer<W> {
+impl<W: Write> Packer<'_, W> {
     /// Adds a file or a folder as `name` (relative path in the archive). `false`: neither one nor the other.
     fn add(&mut self, path: &Path, name: &str, depth: usize) -> Result<bool> {
         let refused = |reason| {
@@ -218,14 +242,36 @@ impl<W: Write> Packer<W> {
             name,
             failure: None,
         };
-        let written = self.entry(name, EntryType::Regular, meta.len(), &mut content);
+        let written = self.file(name, meta.len(), &mut content);
         if let Some(failure) = content.failure {
             return Err(failure);
         }
-        written?;
+        self.manifest.bytes += written?;
         self.manifest.files += 1;
-        self.manifest.bytes += meta.len();
         Ok(true)
+    }
+
+    /// Adds a file and gives the size of what was sent.
+    fn file(&mut self, name: &str, size: u64, content: &mut dyn Read) -> Result<u64> {
+        let Some(filter) = &mut self.filter else {
+            self.entry(name, EntryType::Regular, size, content)?;
+            return Ok(size);
+        };
+        let mut start = Vec::with_capacity(FILTER_START);
+        (&mut *content)
+            .take(FILTER_START as u64)
+            .read_to_end(&mut start)?;
+        if !filter.wants(name, &start, size) {
+            let mut content = io::Cursor::new(start).chain(content);
+            self.entry(name, EntryType::Regular, size, &mut content)?;
+            return Ok(size);
+        }
+        let mut whole = start;
+        content.read_to_end(&mut whole)?;
+        let sent = filter.apply(name, whole);
+        let size = sent.len() as u64;
+        self.entry(name, EntryType::Regular, size, &mut &sent[..])?;
+        Ok(size)
     }
 
     fn entry(
@@ -1022,6 +1068,78 @@ mod tests {
         }
         let error = pack(std::slice::from_ref(&path), Grow(path.clone())).unwrap_err();
         assert_eq!(error.code(), "source_changed");
+    }
+
+    /// Shouts the files that start with "min".
+    #[derive(Default)]
+    struct Upper(Vec<(String, Vec<u8>, u64)>);
+
+    impl Filter for Upper {
+        fn wants(&mut self, name: &str, start: &[u8], size: u64) -> bool {
+            self.0.push((name.to_owned(), start.to_vec(), size));
+            start.starts_with(b"min")
+        }
+
+        fn apply(&mut self, _name: &str, mut content: Vec<u8>) -> Vec<u8> {
+            content.make_ascii_uppercase();
+            content.extend_from_slice(b"!!");
+            content
+        }
+    }
+
+    #[test]
+    fn filter_changes_contents_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let long = "x".repeat(200_000);
+        write(src.join("a"), format!("min{long}"));
+        write(src.join("b"), format!("maj{long}"));
+        write(src.join("c"), "min");
+        write(src.join("vide"), "");
+        symlink("/etc/passwd", src.join("lien")).unwrap();
+        let mut filter = Upper::default();
+        let mut out = Vec::new();
+        let paths = std::slice::from_ref(&src);
+        let manifest = pack_filtered(paths, &mut out, Some(&mut filter)).unwrap();
+        assert_eq!(manifest.skipped, ["src/lien"]);
+        assert_eq!((manifest.files, manifest.bytes), (4, 2 * 200_003 + 2 + 5));
+        assert_eq!(out.len() as u64, padme(out.len() as u64));
+        assert_eq!(
+            filter.0[0],
+            ("src/a".into(), b"minxxxxxxxxxxxxx".to_vec(), 200_003)
+        );
+        assert_eq!(filter.0[3], ("src/vide".into(), vec![], 0));
+        for entry in tar::Archive::new(&out[..]).entries().unwrap() {
+            let header = entry.unwrap().header().clone();
+            assert_eq!((header.uid().unwrap(), header.mtime().unwrap()), (0, 0));
+        }
+        let received = extract(&out, dir.path()).unwrap();
+        assert_eq!(received.bytes, manifest.bytes);
+        let read = |name: &str| fs::read_to_string(received.folder.join("src").join(name)).unwrap();
+        assert_eq!(read("a"), format!("MIN{}!!", long.to_uppercase()));
+        assert_eq!(read("b"), format!("maj{long}"));
+        assert_eq!((read("c"), read("vide")), ("MIN!!".into(), String::new()));
+
+        // A source that changes while it is read is still an error.
+        for (start, announced) in [("min", 1000), ("min", 5), ("maj", 1000), ("maj", 5)] {
+            let path = write(dir.path().join("f"), format!("{start}{}", "x".repeat(97)));
+            let mut packer = Packer {
+                tar: tar::Builder::new(Counting {
+                    inner: io::sink(),
+                    count: 0,
+                }),
+                manifest: Manifest::default(),
+                filter: Some(&mut filter),
+            };
+            let mut content = ExactReader {
+                file: File::open(&path).unwrap(),
+                left: announced,
+                name: "f",
+                failure: None,
+            };
+            assert!(packer.file("f", announced, &mut content).is_err());
+            assert_eq!(content.failure.unwrap().code(), "source_changed");
+        }
     }
 
     #[test]

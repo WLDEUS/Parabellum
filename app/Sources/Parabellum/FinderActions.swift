@@ -45,13 +45,17 @@ final class FinderActions: ObservableObject {
         let reports = await model.cleanMetadata(urls: files)
         let outputs = reports.compactMap(\.output).map { URL(fileURLWithPath: $0) }
         let failed = reports.filter { $0.error != nil }
+        let incomplete = reports.filter(\.isIncomplete)
         if !outputs.isEmpty {
             NSWorkspace.shared.activateFileViewerSelecting(outputs)
         }
-        if failed.isEmpty {
+        if let first = incomplete.first, failed.isEmpty {
+            let name = (first.input as NSString).lastPathComponent
+            notify(String(localized: "\(outputs.count) copie(s) créée(s), dont \(incomplete.count) au nettoyage incomplet. Dans « \(name) », il peut rester : \(first.remaining.joined(separator: ", "))."), isError: true)
+        } else if failed.isEmpty {
             notify(String(localized: "\(outputs.count) copie(s) sans métadonnées créée(s) à côté des originaux."), isError: false)
         } else {
-            notify(String(localized: "\(outputs.count) fichier(s) nettoyé(s), \(failed.count) en échec : \(failed[0].error ?? "")"), isError: true)
+            notify(String(localized: "\(outputs.count - incomplete.count) fichier(s) nettoyé(s), \(incomplete.count) incomplet(s), \(failed.count) en échec : \(failed[0].error ?? "")"), isError: true)
         }
     }
 

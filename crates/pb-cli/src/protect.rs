@@ -1164,6 +1164,12 @@ pub fn local(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
                         )),
                         (None, None) => o.push_str(&format!("{} : inchangé\n", r.input.display())),
                     }
+                    if r.error.is_none() && !r.remaining.is_empty() {
+                        o.push_str(&format!(
+                            "  ATTENTION, nettoyage incomplet, il peut rester : {}\n",
+                            r.remaining.join(", ")
+                        ));
+                    }
                 }
                 o
             })?;

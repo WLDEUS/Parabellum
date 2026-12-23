@@ -22,11 +22,12 @@ pub mod tor;
 
 use std::io;
 
+pub use age::secrecy::zeroize::{self, Zeroizing};
 pub use age::secrecy::{ExposeSecret, SecretString};
-pub use archive::{pack, padme, unpack, Limits, Manifest, Received};
+pub use archive::{pack, padme, unpack, Filter, Limits, Manifest, Received};
 pub use fetch::{fetch, FetchEvent, Fetched};
 pub use link::{Source, TransferKey, TransferLink};
-pub use seal::{open, seal};
+pub use seal::{open, seal, seal_filtered};
 pub use serve::{serve, Outcome, ServeEvent, ServeOptions};
 pub use tokio_util::sync::CancellationToken;
 pub use tor::{forget_tor_state, TorConfig};

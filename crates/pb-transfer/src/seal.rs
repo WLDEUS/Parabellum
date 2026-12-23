@@ -10,7 +10,7 @@ use std::rc::Rc;
 use age::secrecy::{ExposeSecret, SecretString};
 use age::{DecryptError, Decryptor, Encryptor};
 
-use crate::archive::{self, Limits, Manifest, Received};
+use crate::archive::{self, Filter, Limits, Manifest, Received};
 use crate::{Result, TransferError, TransferKey};
 
 /// First bytes of every age file. The archive always starts with `transfert/`, so they tell whether there is a
@@ -33,12 +33,22 @@ const MAX_HEADER_LEN: u64 = 64 * 1024;
 pub fn seal(
     paths: &[PathBuf],
     password: Option<SecretString>,
+    out: impl Write,
+) -> Result<(TransferKey, Manifest)> {
+    seal_filtered(paths, password, out, None)
+}
+
+/// [`seal`] with the contents changed by `filter` on their way, see [`archive::pack_filtered`].
+pub fn seal_filtered(
+    paths: &[PathBuf],
+    password: Option<SecretString>,
     mut out: impl Write,
+    filter: Option<&mut dyn Filter>,
 ) -> Result<(TransferKey, Manifest)> {
     let key = TransferKey::generate();
     let mut outer = encryptor(&key.identity().to_public())?.wrap_output(&mut out)?;
     let manifest = match password {
-        None => archive::pack(paths, &mut outer)?,
+        None => archive::pack_filtered(paths, &mut outer, filter)?,
         Some(password) => {
             if password.expose_secret().is_empty() {
                 return Err(TransferError::EmptyPassword);
@@ -46,7 +56,7 @@ pub fn seal(
             let mut recipient = age::scrypt::Recipient::new(password);
             recipient.set_work_factor(SCRYPT_LOG_N);
             let mut inner = encryptor(&recipient)?.wrap_output(&mut outer)?;
-            let manifest = archive::pack(paths, &mut inner)?;
+            let manifest = archive::pack_filtered(paths, &mut inner, filter)?;
             inner.finish()?;
             manifest
         }

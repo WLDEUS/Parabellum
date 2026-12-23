@@ -37,6 +37,7 @@
 "%lld arbres" = "%lld trees";
 "%lld autorisations accordées · audit %@ · bases lues : " = "%lld permissions granted · audit %@ · databases read: ";
 "%lld clavier(s)/HID non vérifié(s)" = "%lld unverified keyboard(s)/HID";
+"%lld copie(s) créée(s), dont %lld au nettoyage incomplet. Dans « %@ », il peut rester : %@." = "%lld copy(ies) created, %lld of them not fully cleaned. “%@” may still contain: %@.";
 "%lld copie(s) sans métadonnées créée(s) à côté des originaux." = "%lld copy(ies) without metadata created next to the originals.";
 "%lld demande(s) d'effacement abouties sur %lld — %lld envoyée(s) et %lld aboutie(s) sur la période." = "%lld erasure request(s) completed out of %lld — %lld sent and %lld completed over the period.";
 "%lld demande(s) d'effacement en file d'attente sur %lld." = "%lld erasure request(s) queued out of %lld.";
@@ -45,7 +46,7 @@
 "%lld e-mail(s) prêts dans Téléchargements › Parabellum-RGPD : ouvre chacun dans Mail et envoie-le, puis marque les demandes comme envoyées." = "%lld e-mail(s) ready in Downloads › Parabellum-RGPD: open each one in Mail and send it, then mark the requests as sent.";
 "%lld en place" = "%lld in place";
 "%lld fichier(s)" = "%lld file(s)";
-"%lld fichier(s) nettoyé(s), %lld en échec : %@" = "%lld file(s) cleaned, %lld failed: %@";
+"%lld fichier(s) nettoyé(s), %lld incomplet(s), %lld en échec : %@" = "%lld file(s) cleaned, %lld incomplete, %lld failed: %@";
 "%lld fil(s)" = "%lld thread(s)";
 "%lld fuite(s) de données trouvée(s) : %@" = "%lld data breach(es) found: %@";
 "%lld Go" = "%lld GB";
@@ -508,6 +509,7 @@
 "Copie ce texte dans le formulaire en ligne de l'autorité et joins-y ta demande initiale et ta relance." = "Copy this text into the authority's online form and attach your initial request and your reminder.";
 "Copie en cours…" = "Copying…";
 "Copie restaurée : %@" = "Copy restored: %@";
+"Copie écrite (%@)." = "Copy written (%@).";
 "Copie écrite (%@), rien d'identifiant trouvé." = "Copy written (%@), nothing identifying found.";
 "Copier" = "Copy";
 "Copier l'adresse IP" = "Copy the IP address";
@@ -1099,6 +1101,7 @@
 "Ne plus considérer comme connu" = "Stop treating as known";
 "Ne plus jamais signaler ni bloquer %@ (autorisation administrateur)" = "Never flag or block %@ again (administrator authorization)";
 "Nettoyage" = "Cleanup";
+"Nettoyage incomplet, il peut rester : %@" = "Not fully cleaned, may still contain: %@";
 "Nettoyage terminé" = "Cleanup finished";
 "Nettoyage terminé avec des erreurs" = "Cleanup finished with errors";
 "Nettoyer" = "Clean";

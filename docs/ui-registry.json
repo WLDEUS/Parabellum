@@ -4781,7 +4781,7 @@
    "title": "PrivacyToolsTab",
    "file": "app/Sources/Parabellum/Views/PrivacyToolsViews.swift",
    "line": 285,
-   "end_line": 407,
+   "end_line": 426,
    "children": [
     "view:Card"
    ],
