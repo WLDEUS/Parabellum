@@ -431,33 +431,6 @@ mod tests {
         fn signal(&self, _: i32, _: i32) {
             unreachable!()
         }
-        async fn run_with_env(
-            &self,
-            _: &str,
-            _: &[&str],
-            _: &[(&str, &str)],
-            _: Duration,
-        ) -> Result<CmdOutput, String> {
-            unreachable!()
-        }
-        async fn spawn_as(
-            &self,
-            _: &Path,
-            _: &[String],
-            _: &Path,
-            _: &crate::sys::SshAccount,
-        ) -> Result<Box<dyn ProcessHandle>, String> {
-            unreachable!()
-        }
-        fn ssh_account(&self) -> Result<crate::sys::SshAccount, String> {
-            unreachable!()
-        }
-        async fn tcp_listener_uid(&self, _: u16) -> Option<u32> {
-            unreachable!()
-        }
-        async fn tcp_listener_peer(&self, _: u16, _: u16) -> Option<IpAddr> {
-            unreachable!()
-        }
     }
 
     fn pf_status(sys: &FakeSystem, status: &str) {
