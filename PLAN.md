@@ -213,6 +213,13 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
+- [x] **T18 · Attacher une image : copie privée ouverte par le daemon**
+  - Goal: Le daemon ouvre lui-même l'image qu'il attache pour le worker, contrôle le fichier ouvert puis en passe à `hdiutil` un clone ou une copie bornée placée dans un dossier que le worker ne peut pas modifier, supprimée après le détachement.
+  - Files: `crates/pb-daemon/src/scanworker/client.rs`
+  - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::attach_uses_a_private_copy -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
 ## Bouton panique
 
 Un seul geste verrouille le coffre et les dossiers chiffrés, coupe le réseau et verrouille le Mac. Rien
