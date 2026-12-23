@@ -57,7 +57,7 @@ pub fn status_text(s: &IdentityStatus) -> String {
                 "réglées sur « coupées », sans effet garanti avant un redémarrage du Mac"
             }
             (Some(false), false) => "actives",
-            (Some(false), true) => "réactivées après un redémarrage du Mac",
+            (Some(false), true) => "réglées sur « actives », au plus tard au prochain redémarrage ; considérez qu'elles le sont déjà",
         },
     );
     line(
@@ -158,7 +158,7 @@ fn exit_code(s: &IdentityStatus, action: Option<&IdentityCmd>) -> i32 {
         Some(IdentityCmd::On { quiet_bonjour }) => {
             !s.names_neutral || (*quiet_bonjour && s.bonjour_quiet != Some(true))
         }
-        Some(IdentityCmd::Off) => s.active,
+        Some(IdentityCmd::Off) => s.active || s.record_lost,
         _ => false,
     };
     if failed {
@@ -253,6 +253,9 @@ mod tests {
         assert_eq!(exit_code(&s, off), EXIT_ERROR);
         assert_eq!(exit_code(&s, None), EXIT_OK);
         s.active = false;
+        s.record_lost = true;
+        assert_eq!(exit_code(&s, off), EXIT_ERROR);
+        s.record_lost = false;
         s.warnings.push("port".into());
         assert_eq!(exit_code(&s, off), EXIT_OK);
         let on = |quiet_bonjour| IdentityCmd::On { quiet_bonjour };

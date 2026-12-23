@@ -29,7 +29,8 @@ quelque chose qui est seulement réduit. Des gens peuvent dépendre de cette ré
 - **Nom Windows (NetBIOS)** : dérivé par macOS du nom local, un peu après lui (`configd`,
   `smb-configuration.c`), sauf s'il est fixé à la main (Réglages Système › Réseau › Détails › WINS) ou tiré du
   DNS inverse. Le nom effectif est lu dans `com.apple.smb.server.plist` : s'il reste différent, les noms ne sont
-  pas annoncés neutres.
+  pas annoncés neutres. `configd` l'écrit 5 s après le changement (`SMB_DEBOUNCE_DELAY`), jusqu'à une minute
+  juste après le démarrage : le masquage attend environ 8 s.
 - **Identifiant client DHCP** : saisi à la main dans les réglages réseau, il part tel quel vers la box.
   Parabellum ne le vérifie pas ; l'écran et la CLI le disent.
 - **Bonjour** : `mDNSResponder(8)`, clé `NoMulticastAdvertisements` dans
@@ -61,7 +62,13 @@ seulement avec un essai réel, paquets capturés depuis une autre machine.
 - Bonjour n'est annoncé coupé que si mDNSResponder a démarré avec la clé : plist lisible par tous, modifié
   (contenu ou droits) avant le démarrage du Mac, et aucun changement noté depuis. Dans le doute : redémarrage
   requis.
-- Port filaire illisible : dit comme tel, jamais « aucun câble ».
+- La clé Bonjour ne compte que si c'est un booléen : mDNSResponder ignore une chaîne ou un entier, que
+  `defaults read` affiche pourtant « 1 ».
+- Limite : `kern.boottime` suit les corrections d'horloge. Si l'horloge est avancée après le démarrage, une clé
+  posée hors de Parabellum depuis ce démarrage peut paraître plus ancienne que lui. Les changements faits par
+  Parabellum sont notés avec l'identifiant du démarrage, qui ne dépend pas de l'horloge.
+- « Aucun câble » seulement si tous les ports filaires ont répondu « inactive ». Un port illisible, sans état
+  ou écarté de la liste : « impossible à lire », ou un avertissement si un autre port est actif.
 - Le nom d'avant n'est jamais renvoyé par le daemon : le montrer annulerait le masquage.
 - Rétablir demande l'administrateur. La désinstallation rétablit les noms avant d'effacer l'état.
 - Rien ne touche à SIP, au numéro de série, à l'adresse MAC ni aux réglages réseau.

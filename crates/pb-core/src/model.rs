@@ -2046,7 +2046,8 @@ pub struct IdentityStatus {
     #[serde(default)]
     pub wifi: WifiAddressState,
     /// Names of the active wired ports (their factory address is visible), e.g. `USB 10/100/1000 LAN`.
-    /// `None` = unreadable: never to be shown as "no cable".
+    /// Empty only when every wired port was read as inactive; `None` = some could not be checked and none is
+    /// known to be active: never to be shown as "no cable".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wired: Option<Vec<String>>,
     /// What could not be done or read, French.
@@ -2055,6 +2056,10 @@ pub struct IdentityStatus {
     /// Outcome of the last change, French.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The restore just done only erased an unreadable record: the names are to be put back by hand. For the
+    /// exit code of the CLI (the text is in `warnings`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_lost: bool,
 }
 
 // ---------------------------------------------------------------------------------------------

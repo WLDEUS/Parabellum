@@ -314,6 +314,7 @@ fn identity_status() -> IdentityStatus {
         wired: Some(vec!["USB 10/100/1000 LAN".into()]),
         warnings: vec!["Le nom d'hôte n'a pas pu être changé.".into()],
         message: Some("Modifié entre-temps, conservé tel quel : nom de l'ordinateur.".into()),
+        record_lost: false,
     }
 }
 

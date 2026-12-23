@@ -36,7 +36,8 @@ public struct IdentityStatus: Codable, Sendable, Hashable {
     /// The Bonjour setting changed since the last start of the Mac, or nothing proves that it did not.
     public let restartNeeded: Bool
     public let wifi: IdentityWifi
-    /// Active wired ports: their factory address is visible. nil = could not be read, never "no cable".
+    /// Active wired ports: their factory address is visible. Empty only when every
+    /// wired port was read as inactive; nil = could not be checked, never "no cable".
     public let wired: [String]?
     public let warnings: [String]
     /// Outcome of the last change.

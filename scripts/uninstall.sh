@@ -146,8 +146,7 @@ fi
 # 1b. Names of the Mac and Bonjour announcements: "identity off" (root = administrator) puts back the values
 #     from before. When it fails, print the saved names (the administrator needs them to do it by hand).
 identity_state="$ROOT/state/identity.json"
-show_saved_identity() {
-    [[ -f "$identity_state" ]] || return 0
+saved_identity() {
     local entry key label value
     for entry in "computer_name:Nom de l'ordinateur" "local_host_name:Nom local" "host_name:Nom d'hôte"; do
         key="${entry%%:*}"
@@ -164,15 +163,15 @@ show_saved_identity() {
     fi
 }
 if [[ -f "$identity_state" ]]; then
-    # An unreadable record is only erased by "identity off": the names are then still to be put back by hand.
-    identity_readable=1
-    /usr/bin/plutil -extract entries json -o - "$identity_state" >/dev/null 2>&1 || identity_readable=0
-    if [[ -n "$cli" ]] && run_with_timeout 60 "$cli" --timeout 55 identity off >/dev/null &&
-        ((identity_readable == 1)); then
+    # Read before "identity off", which erases the record; shown only when it fails.
+    identity_before="$(saved_identity || true)"
+    if [[ -n "$cli" ]] && run_with_timeout 60 "$cli" --timeout 55 identity off >/dev/null; then
         note "parabellum identity off : OK"
     else
         warn "les noms d'origine du Mac n'ont pas tous été rétablis : remettez-les dans Réglages Système > Général (Informations, et Partage pour le nom local)"
-        show_saved_identity || true
+        if [[ -n "$identity_before" ]]; then
+            printf '%s\n' "$identity_before"
+        fi
     fi
 fi
 

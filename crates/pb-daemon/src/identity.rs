@@ -37,6 +37,11 @@ const CMD_TIMEOUT: Duration = Duration::from_secs(5);
 const NEUTRAL: &str = "Mac";
 /// The names are read back from the dynamic store, updated a moment after `scutil --set`.
 const READ_BACK_TRIES: u32 = 10;
+/// `configd` writes the Windows name 5 s after the last name change (`SMB_DEBOUNCE_DELAY`; up to a minute
+/// just after the start, not waited for): about 8 s.
+const NETBIOS_TRIES: u32 = 27;
+/// …unless masking already took that long: the CLI waits 25 s for the answer.
+const MASK_BUDGET: Duration = Duration::from_secs(15);
 /// Hardware ports looked at.
 const MAX_PORTS: usize = 32;
 
@@ -44,7 +49,8 @@ const WARN_CORRUPT_CLEARED: &str = "Les valeurs d'avant étaient illisibles, leu
 const WARN_NOT_SAVED: &str =
     "L'enregistrement des valeurs d'avant n'a pas pu être mis à jour sur le disque.";
 const WARN_KEY_FILE: &str = "Bonjour est réglé sur « coupé », mais le service de macOS ne peut pas lire ce réglage : les annonces sont peut-être encore actives. Relancez le masquage en coupant Bonjour, puis redémarrez le Mac.";
-const WARN_NETBIOS: &str = "Le nom Windows (NetBIOS) identifie encore ce Mac sur le réseau local. Changez-le dans Réglages Système › Réseau › Détails › WINS.";
+const WARN_NETBIOS: &str = "Le nom Windows (NetBIOS) identifie encore ce Mac sur le réseau local. macOS peut mettre quelques secondes à le changer : actualisez. S'il ne change pas, modifiez-le dans Réglages Système › Réseau › Détails › WINS.";
+const WARN_WIRED_INCOMPLETE: &str = "D'autres ports filaires n'ont pas pu être vérifiés : considérez que leur adresse d'usine est visible aussi.";
 const WARN_NETBIOS_UNREADABLE: &str =
     "Nom Windows (NetBIOS) impossible à lire : considérez qu'il identifie encore ce Mac.";
 
@@ -201,10 +207,11 @@ pub struct KeyFile {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Links {
     pub wifi: WifiAddressState,
-    /// Names of the active wired ports; `None` when they could not all be read.
+    /// Names of the active wired ports; empty only when every one was read as inactive, `None` when none was
+    /// seen active but some could not be checked.
     pub wired: Option<Vec<String>>,
-    /// Ports that do not say whether a cable is plugged in.
-    pub unverified: Vec<String>,
+    /// Some wired ports could not be checked.
+    pub wired_incomplete: bool,
 }
 
 /// Side effects.
@@ -267,6 +274,8 @@ struct Inner {
     /// Outcome of the last operation, shown until the next one.
     warnings: Vec<String>,
     message: Option<String>,
+    /// The last restore only erased an unreadable record.
+    record_lost: bool,
 }
 
 /// Identity traces state, owned by [`Ctx`].
@@ -330,6 +339,7 @@ impl Identity {
         let mut g = self.lock();
         g.warnings = warnings;
         g.message = message;
+        g.record_lost = false;
     }
 
     /// Values in force now.
@@ -360,14 +370,20 @@ impl Identity {
             warnings.push(warn_corrupt());
         }
         warnings.extend(g.warnings.iter().cloned());
+        // mDNSResponder started with the file as it is now.
+        let older_than_boot = matches!((key_file, boot_time), (Some(f), Some(b)) if f.changed < b);
         // An unknown boot or value counts as "restart needed": never claim that a setting is in force.
         let mut restart_needed = g.saved.bonjour_at_boot.as_ref().is_some_and(|m| {
-            (m.boot.is_none() || boot.is_none() || m.boot == boot)
-                && bonjour_quiet.is_none_or(|q| q != m.quiet)
+            let since_change = match (&m.boot, &boot) {
+                (Some(m), Some(b)) => m == b,
+                (Some(_), None) => true,
+                (None, _) => !older_than_boot,
+            };
+            since_change && bonjour_quiet.is_none_or(|q| q != m.quiet)
         });
         if bonjour_quiet == Some(true) {
             // Whoever set the key: only a file older than the start was read by mDNSResponder.
-            restart_needed |= !matches!((key_file, boot_time), (Some(f), Some(b)) if f.changed < b);
+            restart_needed |= !older_than_boot;
             if !key_file.is_some_and(|f| f.readable) {
                 bonjour_quiet = None;
                 warnings.push(WARN_KEY_FILE.into());
@@ -383,11 +399,9 @@ impl Identity {
                 .into(),
             );
         }
-        if !links.unverified.is_empty() {
-            warnings.push(format!(
-                "Port filaire non vérifié ({}) : considérez que son adresse d'usine est visible.",
-                links.unverified.join(", ")
-            ));
+        // Without any active port, `wired: None` says it.
+        if links.wired_incomplete && links.wired.is_some() {
+            warnings.push(WARN_WIRED_INCOMPLETE.into());
         }
         IdentityStatus {
             // A lost record too: the app must then offer "restore", the only way to clear it.
@@ -403,6 +417,7 @@ impl Identity {
             wired: links.wired,
             warnings,
             message: g.message.clone(),
+            record_lost: g.record_lost,
         }
     }
 
@@ -415,6 +430,7 @@ impl Identity {
         now: i64,
     ) -> Result<(), String> {
         let _op = self.op.lock().await;
+        let started = std::time::Instant::now();
         let mut saved = {
             let g = self.lock();
             if g.corrupt {
@@ -481,9 +497,11 @@ impl Identity {
         }
         // `configd` derives the Windows name a moment later.
         if plan.iter().any(|f| *f != Field::Bonjour) {
-            for _ in 0..READ_BACK_TRIES {
+            for _ in 0..NETBIOS_TRIES {
                 match b.netbios().await {
-                    Reading::Value(v) if !is_neutral_netbios(&v) => {
+                    Reading::Value(v)
+                        if !is_neutral_netbios(&v) && started.elapsed() < MASK_BUDGET =>
+                    {
                         tokio::time::sleep(b.read_back_delay()).await
                     }
                     _ => break,
@@ -518,6 +536,7 @@ impl Identity {
                 }
             }
             self.finish(warnings, None);
+            self.lock().record_lost = true;
             return;
         }
         let mut kept = Vec::new();
@@ -598,7 +617,8 @@ async fn read_back(b: &dyn IdentityBackend, f: Field, ok: impl Fn(&Reading) -> b
 /// not leave a key that looks in force.
 async fn note_bonjour(saved: &mut Saved, now: bool, b: &dyn IdentityBackend) {
     let boot = b.boot_id().await;
-    if !matches!(&saved.bonjour_at_boot, Some(m) if m.boot == boot) {
+    // Two unknown boots are not known to be the same one.
+    if !matches!(&saved.bonjour_at_boot, Some(m) if m.boot.is_some() && m.boot == boot) {
         saved.bonjour_at_boot = Some(BonjourAtBoot { boot, quiet: now });
     }
 }
@@ -638,11 +658,36 @@ fn parse_value(o: &CmdOutput) -> Reading {
     }
 }
 
-/// `defaults read` of a boolean; another type is not ours to change.
+/// `defaults read` of a boolean.
 fn parse_flag(r: Reading) -> Reading {
     match r {
         Reading::Value(v) if v != "1" && v != "0" => Reading::Unreadable,
         r => r,
+    }
+}
+
+/// `defaults read-type`, looked at before the value: `defaults read` prints `1` for a string or a number
+/// too, which mDNSResponder ignores. `Ok(())`: a boolean, read its value. `Err`: the answer.
+///
+/// Another type counts as "not set", and so does the entry saved by masking: restoring deletes the key
+/// instead of writing the odd value again, which is the same thing for mDNSResponder.
+fn parse_flag_type(r: Reading) -> Result<(), Reading> {
+    const OTHERS: [&str; 7] = [
+        "string",
+        "integer",
+        "float",
+        "data",
+        "date",
+        "array",
+        "dictionary",
+    ];
+    let Reading::Value(v) = r else {
+        return Err(r);
+    };
+    match v.trim_end().strip_prefix("Type is ") {
+        Some("boolean") => Ok(()),
+        Some(t) if OTHERS.contains(&t) => Err(Reading::Absent),
+        _ => Err(Reading::Unreadable),
     }
 }
 
@@ -652,24 +697,41 @@ fn valid_interface(name: &str) -> bool {
         && name.as_bytes()[0].is_ascii_alphabetic()
 }
 
-/// `networksetup -listallhardwareports` → (port name, interface). The name of a USB adapter comes from the
-/// adapter: control characters removed, length limited.
-fn parse_hardware_ports(out: &str) -> Vec<(String, String)> {
-    let mut ports = Vec::new();
+/// `networksetup -listallhardwareports`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Ports {
+    /// (port name, interface).
+    list: Vec<(String, String)>,
+    /// Some ports could not be used: whether they are active is not known.
+    incomplete: bool,
+}
+
+/// The name of a USB adapter comes from the adapter: control characters removed, length limited.
+fn parse_hardware_ports(out: &str) -> Ports {
+    let mut ports = Ports::default();
     let mut port: Option<String> = None;
     for line in out.lines() {
-        if let Some(p) = line.strip_prefix("Hardware Port: ") {
-            let clean: String = p.chars().filter(|c| !c.is_control()).take(64).collect();
+        if let Some(p) = line.strip_prefix("Hardware Port:") {
+            // The previous one had no interface.
+            ports.incomplete |= port.is_some();
+            let clean: String = p
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(64)
+                .collect();
             port = Some(clean.trim().to_string());
-        } else if let Some(d) = line.strip_prefix("Device: ") {
-            let d = d.trim_end();
-            if let Some(p) = port.take().filter(|p| !p.is_empty()) {
-                if valid_interface(d) && ports.len() < MAX_PORTS {
-                    ports.push((p, d.to_string()));
+        } else if let Some(d) = line.strip_prefix("Device:") {
+            let d = d.trim();
+            match port.take() {
+                Some(p) if !p.is_empty() && valid_interface(d) && ports.list.len() < MAX_PORTS => {
+                    ports.list.push((p, d.to_string()))
                 }
+                _ => ports.incomplete = true,
             }
         }
     }
+    ports.incomplete |= port.is_some();
     ports
 }
 
@@ -727,26 +789,26 @@ fn parse_boot_time(out: &str) -> Option<i64> {
     (secs > 0).then_some(secs)
 }
 
-/// What the ports say; `links[i]` belongs to `ports[i]`, `None` when it could not be read.
-fn summarize(ports: &[(String, String)], links: &[Option<Link>]) -> Links {
-    let mut out = Links::default();
+/// What the ports say; `links[i]` belongs to `ports.list[i]`, `None` when it could not be read. On a normal
+/// Mac every port without a cable, virtual ones included, says `inactive`.
+fn summarize(ports: &Ports, links: &[Option<Link>]) -> Links {
+    let mut out = Links {
+        wired_incomplete: ports.incomplete || ports.list.is_empty(),
+        ..Default::default()
+    };
     let mut wired: Vec<String> = Vec::new();
-    let mut readable = !ports.is_empty();
-    for ((port, dev), link) in ports.iter().zip(links) {
+    for ((port, dev), link) in ports.list.iter().zip(links) {
         if is_wifi(port) {
             out.wifi = link.as_ref().map_or(WifiAddressState::Unknown, wifi_state);
         } else if is_wired(port, dev) {
-            match link.map(|l| l.active) {
-                None => readable = false,
-                Some(Some(true)) if !wired.contains(port) => wired.push(port.clone()),
-                Some(None) if dev.starts_with("en") && !out.unverified.contains(port) => {
-                    out.unverified.push(port.clone())
-                }
-                _ => {}
+            match link.and_then(|l| l.active) {
+                None => out.wired_incomplete = true,
+                Some(true) if !wired.contains(port) => wired.push(port.clone()),
+                Some(_) => {}
             }
         }
     }
-    out.wired = readable.then_some(wired);
+    out.wired = (!out.wired_incomplete || !wired.is_empty()).then_some(wired);
     out
 }
 
@@ -788,6 +850,13 @@ async fn tool(program: &str, args: &[&str]) -> Option<CmdOutput> {
     }
 }
 
+async fn read_tool(program: &str, args: &[&str]) -> Reading {
+    tool(program, args)
+        .await
+        .as_ref()
+        .map_or(Reading::Unreadable, parse_value)
+}
+
 /// `scutil --set` arguments. An empty value clears the name; a name starting with `-` is not an option.
 fn scutil_set_args<'a>(key: &'a str, value: &'a str) -> Vec<&'a str> {
     let mut args = vec!["--set", key];
@@ -814,15 +883,12 @@ pub struct SystemBackend;
 #[async_trait]
 impl IdentityBackend for SystemBackend {
     async fn read(&self, f: Field) -> Reading {
-        let out = match f.scutil_key() {
-            Some(key) => tool(SCUTIL, &["--get", key]).await,
-            None => tool(DEFAULTS, &["read", MDNS_PLIST, MDNS_KEY]).await,
-        };
-        let r = out.as_ref().map_or(Reading::Unreadable, parse_value);
-        if f == Field::Bonjour {
-            parse_flag(r)
-        } else {
-            r
+        if let Some(key) = f.scutil_key() {
+            return read_tool(SCUTIL, &["--get", key]).await;
+        }
+        match parse_flag_type(read_tool(DEFAULTS, &["read-type", MDNS_PLIST, MDNS_KEY]).await) {
+            Ok(()) => parse_flag(read_tool(DEFAULTS, &["read", MDNS_PLIST, MDNS_KEY]).await),
+            Err(r) => r,
         }
     }
 
@@ -853,9 +919,9 @@ impl IdentityBackend for SystemBackend {
     async fn links(&self) -> Links {
         let ports = match tool(NETWORKSETUP, &["-listallhardwareports"]).await {
             Some(o) if o.success() => parse_hardware_ports(&o.stdout),
-            _ => Vec::new(),
+            _ => Ports::default(),
         };
-        let links = futures::future::join_all(ports.iter().map(|(_, dev)| async move {
+        let links = futures::future::join_all(ports.list.iter().map(|(_, dev)| async move {
             let o = tool(IFCONFIG, &[dev]).await.filter(|o| o.success())?;
             parse_ifconfig(dev, &o.stdout)
         }))
@@ -894,10 +960,7 @@ impl IdentityBackend for SystemBackend {
     }
 
     async fn netbios(&self) -> Reading {
-        tool(DEFAULTS, &["read", SMB_PLIST, NETBIOS_KEY])
-            .await
-            .as_ref()
-            .map_or(Reading::Unreadable, parse_value)
+        read_tool(DEFAULTS, &["read", SMB_PLIST, NETBIOS_KEY]).await
     }
 
     async fn boot_id(&self) -> Option<String> {
@@ -1047,7 +1110,7 @@ mod tests {
             Links {
                 wifi: WifiAddressState::Private,
                 wired: Some(vec!["USB LAN".into()]),
-                unverified: Vec::new(),
+                wired_incomplete: false,
             }
         }
         async fn boot_time(&self) -> Option<i64> {
@@ -1270,8 +1333,10 @@ mod tests {
             i.status(&b).await.warnings,
             [WARN_CORRUPT_CLEARED.to_string(), warn_corrupt_bonjour()]
         );
+        assert!(i.status(&b).await.record_lost);
         i.mask(&b, false, 2).await.unwrap();
-        assert!(i.status(&b).await.active);
+        let s = i.status(&b).await;
+        assert!(s.active && !s.record_lost);
     }
 
     #[tokio::test]
@@ -1370,10 +1435,19 @@ mod tests {
         let (d, b, i) = setup();
         *b.boot.lock().unwrap() = None;
         i.mask(&b, true, 1).await.unwrap();
-        b.key_file.lock().unwrap().as_mut().unwrap().changed = 1;
         assert!(i.status(&b).await.restart_needed);
         *b.boot.lock().unwrap() = Some("AAAA-1".into());
-        assert!(Identity::new(d.path()).status(&b).await.restart_needed);
+        let i = Identity::new(d.path());
+        assert!(i.status(&b).await.restart_needed);
+        // Not for ever: after a restart, the date of the file is enough, in both directions.
+        b.reboot("AAAA-2");
+        assert!(!i.status(&b).await.restart_needed);
+        *b.boot.lock().unwrap() = None;
+        i.restore(&b).await;
+        assert!(i.status(&b).await.restart_needed);
+        b.reboot("AAAA-3");
+        let s = i.status(&b).await;
+        assert_eq!((s.bonjour_quiet, s.restart_needed), (Some(false), false));
     }
 
     #[tokio::test]
@@ -1476,17 +1550,27 @@ mod tests {
         );
         assert_eq!(s.wifi, WifiAddressState::NotConnected);
         assert_eq!(summarize(&ports, &[off; 4]).wired, Some(vec![]));
-        // One wired port unreadable; the Wi-Fi or bridge ones do not matter here.
-        assert_eq!(summarize(&ports, &[off, off, None, off]).wired, None);
+        // The Wi-Fi or bridge ones do not matter here.
         assert_eq!(
             summarize(&ports, &[off, None, off, None]).wired,
             Some(vec![])
         );
-        assert_eq!(summarize(&[], &[]).wired, None);
-        // No `status:` line.
-        let s = summarize(&ports, &[off, off, link(None), link(None)]);
-        assert_eq!(s.wired, Some(vec![]));
-        assert_eq!(s.unverified, ["USB 10/100/1000 LAN"]);
+        // A wired port unreadable, or without a `status:` line, is not "no cable"…
+        for unknown in [None, link(None)] {
+            let s = summarize(&ports, &[unknown, off, off, off]);
+            assert_eq!((s.wired, s.wired_incomplete), (None, true));
+            // …and does not hide the active ones.
+            let s = summarize(&ports, &[unknown, off, on, off]);
+            assert_eq!(s.wired.map(|w| w.len()), Some(1));
+            assert!(s.wired_incomplete);
+        }
+        // Nor is a port that was left out.
+        let dropped = Ports {
+            incomplete: true,
+            ..parse_hardware_ports(PORTS)
+        };
+        assert_eq!(summarize(&dropped, &[off; 4]).wired, None);
+        assert_eq!(summarize(&Ports::default(), &[]).wired, None);
     }
 
     #[test]
@@ -1555,6 +1639,20 @@ mod tests {
         assert_eq!(parse_flag(v("1")), v("1"));
         assert_eq!(parse_flag(v("YES")), Reading::Unreadable);
         assert_eq!(parse_flag(Reading::Absent), Reading::Absent);
+        let kind = |t: &str| parse_flag_type(parse_value(&output(0, t, "")));
+        assert_eq!(kind("Type is boolean\n"), Ok(()));
+        // `defaults read` prints 1 for these as well.
+        for t in ["string", "integer", "float", "dictionary"] {
+            assert_eq!(kind(&format!("Type is {t}\n")), Err(Reading::Absent), "{t}");
+        }
+        for t in ["", "1\n", "Type is \n", "Type is something\n"] {
+            assert_eq!(kind(t), Err(Reading::Unreadable), "{t:?}");
+        }
+        assert_eq!(parse_flag_type(Reading::Absent), Err(Reading::Absent));
+        assert_eq!(
+            parse_flag_type(Reading::Unreadable),
+            Err(Reading::Unreadable)
+        );
         assert_eq!(
             scutil_set_args("ComputerName", "-n"),
             ["--set", "ComputerName", "--", "-n"]
@@ -1570,6 +1668,8 @@ mod tests {
     #[test]
     fn hardware_ports() {
         let p = parse_hardware_ports(PORTS);
+        assert!(!p.incomplete);
+        let p = p.list;
         let devs: Vec<&str> = p.iter().map(|(_, d)| d.as_str()).collect();
         assert_eq!(devs, ["en4", "en0", "en7", "bridge0"]);
         assert_eq!(p[2].0, "USB 10/100/1000 LAN");
@@ -1577,7 +1677,11 @@ mod tests {
         assert!(!is_wired(&p[1].0, &p[1].1) && !is_wired(&p[3].0, &p[3].1));
         assert!(!is_wired("Anything", "bridge1"));
 
-        assert!(parse_hardware_ports("").is_empty());
+        assert_eq!(parse_hardware_ports(""), Ports::default());
+        let nothing = Ports {
+            list: vec![],
+            incomplete: true,
+        };
         for dev in [
             "",
             "-a",
@@ -1589,19 +1693,26 @@ mod tests {
             "é0",
         ] {
             let out = format!("Hardware Port: X\nDevice: {dev}\n");
-            assert!(parse_hardware_ports(&out).is_empty(), "{dev}");
+            assert_eq!(parse_hardware_ports(&out), nothing, "{dev}");
         }
         // A device without a port name, a name with terminal escapes, too many ports.
-        assert!(parse_hardware_ports("Device: en0\n").is_empty());
+        for out in [
+            "Device: en0\n",
+            "Hardware Port: \nDevice: en0\n",
+            "Hardware Port: \u{1b}\nDevice: en0\n",
+            "Hardware Port: X\n",
+        ] {
+            assert_eq!(parse_hardware_ports(out), nothing, "{out:?}");
+        }
         let p = parse_hardware_ports(&format!(
             "Hardware Port: \u{1b}[31mLAN{}\nDevice: en9\n",
             "x".repeat(500)
-        ));
+        ))
+        .list;
         assert!(p[0].0.starts_with("[31mLAN") && p[0].0.len() == 64);
-        assert_eq!(
-            parse_hardware_ports(&"Hardware Port: X\nDevice: en1\n".repeat(500)).len(),
-            MAX_PORTS
-        );
+        let many = |n| parse_hardware_ports(&"Hardware Port: X\nDevice: en1\n".repeat(n));
+        assert!(!many(MAX_PORTS).incomplete);
+        assert!(many(500).incomplete && many(500).list.len() == MAX_PORTS);
     }
 
     #[test]

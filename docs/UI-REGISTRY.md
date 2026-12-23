@@ -84,16 +84,16 @@ Compteurs : action 230, ipc 93, screen 19, sheet 12, tab 18, view 152
 | `view:GuardStatusCard` | app/Sources/Parabellum/Views/GuardView.swift:39 | `view:GuardView` | Card, InfoRow |
 | `view:GuardView` | app/Sources/Parabellum/Views/GuardView.swift:5 | `screen:behavior` | GuardStatusCard, SuspendedCard, SnapshotsCard, RefreshButton |
 | `view:HoldersSheet` | app/Sources/Parabellum/Views/VaultView.swift:840 | `view:VaultView` | — |
-| `view:IdentityBullet` | app/Sources/Parabellum/Views/IdentityView.swift:334 | `view:IdentityLimitsCard` | — |
+| `view:IdentityBullet` | app/Sources/Parabellum/Views/IdentityView.swift:336 | `view:IdentityLimitsCard` | — |
 | `view:IdentityCard` | app/Sources/Parabellum/Views/PrivacyView.swift:272 | `view:RemovalTab` | Card, InfoRow, IdentityEditor |
 | `view:IdentityEditor` | app/Sources/Parabellum/Views/PrivacyView.swift:339 | `view:IdentityCard` | StringListEditor |
-| `view:IdentityLimitsCard` | app/Sources/Parabellum/Views/IdentityView.swift:302 | `view:IdentityView` | Card, IdentityBullet |
+| `view:IdentityLimitsCard` | app/Sources/Parabellum/Views/IdentityView.swift:304 | `view:IdentityView` | Card, IdentityBullet |
 | `view:IdentityNameCard` | app/Sources/Parabellum/Views/IdentityView.swift:58 | `view:IdentityView` | Card, Pill, IdentityText, IdentityNote |
-| `view:IdentityNetworkCard` | app/Sources/Parabellum/Views/IdentityView.swift:196 | `view:IdentityView` | Card, IdentityText, IdentityNote, Pill |
-| `view:IdentityNote` | app/Sources/Parabellum/Views/IdentityView.swift:350 | `view:IdentityNameCard` | — |
-| `view:IdentityText` | app/Sources/Parabellum/Views/IdentityView.swift:321 | `view:IdentityNameCard` | — |
+| `view:IdentityNetworkCard` | app/Sources/Parabellum/Views/IdentityView.swift:198 | `view:IdentityView` | Card, IdentityText, IdentityNote, Pill |
+| `view:IdentityNote` | app/Sources/Parabellum/Views/IdentityView.swift:352 | `view:IdentityNameCard` | — |
+| `view:IdentityText` | app/Sources/Parabellum/Views/IdentityView.swift:323 | `view:IdentityNameCard` | — |
 | `view:IdentityView` | app/Sources/Parabellum/Views/IdentityView.swift:7 | `screen:identity` | IdentityNote, IdentityNameCard, IdentityNetworkCard, IdentityWebCard, IdentityLimitsCard, RefreshButton |
-| `view:IdentityWebCard` | app/Sources/Parabellum/Views/IdentityView.swift:271 | `view:IdentityView` | Card, IdentityText, IdentityBullet, IdentityNote |
+| `view:IdentityWebCard` | app/Sources/Parabellum/Views/IdentityView.swift:273 | `view:IdentityView` | Card, IdentityText, IdentityBullet, IdentityNote |
 | `view:InfoRow` | app/Sources/Parabellum/Views/CommonViews.swift:43 | `view:AlertDetailView` | — |
 | `view:IntelHero` | app/Sources/Parabellum/Views/IntelligenceView.swift:72 | `view:IntelligenceView` | StatusRing, Pill |
 | `view:IntelStats` | app/Sources/Parabellum/Views/IntelligenceView.swift:146 | `view:IntelligenceView` | StatTile |

@@ -109,20 +109,22 @@ private struct IdentityNameCard: View {
         }
     }
 
-    /// Never says "off" (or "back on") while a restart is pending.
+    /// Never says "off" (or "back on") while a restart is pending. Unreadable first: a restart would not help.
     @ViewBuilder
     private var bonjourState: some View {
-        if status.restartNeeded {
+        if status.bonjourQuiet == nil {
+            IdentityText(String(localized: "Annonces Bonjour : impossible à lire."))
+        } else if status.restartNeeded {
             IdentityNote(
                 text: String(localized: "Redémarrez le Mac pour que le réglage Bonjour prenne effet."),
                 symbol: "arrow.clockwise.circle.fill",
                 color: .orange
             )
         } else {
-            switch status.effectiveBonjourQuiet {
-            case .some(true): IdentityText(String(localized: "Annonces Bonjour : coupées."))
-            case .some(false): IdentityText(String(localized: "Annonces Bonjour : actives. Elles donnent le nom du Mac et ses services au réseau local."))
-            case .none: IdentityText(String(localized: "Annonces Bonjour : impossible à lire."))
+            if status.effectiveBonjourQuiet == true {
+                IdentityText(String(localized: "Annonces Bonjour : coupées."))
+            } else {
+                IdentityText(String(localized: "Annonces Bonjour : actives. Elles donnent le nom du Mac et ses services au réseau local."))
             }
         }
     }
