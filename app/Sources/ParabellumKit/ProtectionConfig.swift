@@ -268,8 +268,10 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
     /// Secret (app password); redacted over IPC.
     public var imapPassword: String?
     public var mailbox: String = "INBOX"
+    /// `authserv-id` of the mail provider, set by hand in the configuration: kept when the app saves.
+    public var authservId: String?
     /// Ollama library model (`name:tag`).
-    public var model: String = "qwen3:4b"
+    public var model: String = "qwen3:4b-instruct"
     public var idleMinutes: Int = 10
     public var requireAcPower: Bool = true
     public var intervalHours: Int = 6
@@ -286,6 +288,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         case imapUsername = "imap_username"
         case imapPassword = "imap_password"
         case mailbox, model
+        case authservId = "authserv_id"
         case idleMinutes = "idle_minutes"
         case requireAcPower = "require_ac_power"
         case intervalHours = "interval_hours"
@@ -302,6 +305,7 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
         imapUsername = try c.decodeOr(.imapUsername, imapUsername)
         imapPassword = try c.decodeIfPresent(String.self, forKey: .imapPassword)
         mailbox = try c.decodeOr(.mailbox, mailbox)
+        authservId = try c.decodeIfPresent(String.self, forKey: .authservId)
         model = try c.decodeOr(.model, model)
         idleMinutes = try c.decodeOr(.idleMinutes, idleMinutes)
         requireAcPower = try c.decodeOr(.requireAcPower, requireAcPower)
@@ -322,6 +326,11 @@ public struct MailAgentConfig: Codable, Sendable, Hashable {
             try c.encodeNil(forKey: .imapPassword)
         }
         try c.encode(mailbox, forKey: .mailbox)
+        if let authservId {
+            try c.encode(authservId, forKey: .authservId)
+        } else {
+            try c.encodeNil(forKey: .authservId)
+        }
         try c.encode(model, forKey: .model)
         try c.encode(idleMinutes, forKey: .idleMinutes)
         try c.encode(requireAcPower, forKey: .requireAcPower)

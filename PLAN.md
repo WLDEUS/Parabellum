@@ -55,6 +55,22 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+## Agent RGPD : modèle local plus sûr et plus utile
+
+- [x] **T50 · Réponses RGPD : preuve citée et contre-vérification**
+  - Goal: Le modèle local ne lit plus notre propre lettre citée dans la réponse, doit citer la phrase du message qui justifie son étiquette, et une demande n'est close (effacée, aucune donnée, refus) que si cette phrase existe dans le message et qu'une seconde question indépendante la confirme ; sinon la réponse est laissée à lire.
+  - Files: `crates/pb-privacy/src/agent/text.rs` (nouveau), `crates/pb-privacy/src/agent/triage.rs` (nouveau), `crates/pb-privacy/src/agent/classify.rs`, `crates/pb-privacy/src/agent/ollama.rs`, `crates/pb-privacy/src/agent/mod.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-privacy/src/requests.rs`, `crates/pb-privacy/src/tests.rs`, `crates/pb-daemon/src/mailagent.rs`
+  - Done test: `cargo test -p pb-privacy --lib agent::triage::tests::closing_needs_a_quote_and_a_second_look -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T51 · Réponses RGPD prêtes à relire**
+  - Goal: Quand un organisme demande une pièce d'identité ou des informations, ou refuse, Parabellum propose un e-mail de réponse à texte fixe, adressé à l'adresse connue de l'organisme, que l'utilisateur relit et envoie lui-même.
+  - Files: `crates/pb-privacy/src/replies.rs` (nouveau), `crates/pb-privacy/src/lib.rs`, `app/Sources/ParabellumKit/ProtectionModels.swift`, `app/Sources/Parabellum/Views/PrivacyView.swift`, `app/Tests/ParabellumKitTests/ProtectionTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ARCHITECTURE.md`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cargo test -p pb-privacy --lib tests::reply_draft_is_fixed_text_to_the_known_address -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
 ## Reste de la spec macguard (docs/ACCEPTANCE.md, docs/AUDIT-2026-12.md)
 
 - [x] **T1 · Décharger le moteur « en process » inactif (PERF-4)**

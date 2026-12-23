@@ -116,6 +116,28 @@ final class ProtectionTests: XCTestCase {
         XCTAssertEqual(RemovalStatus(rawValue: "draft_ready"), .draftReady)
     }
 
+    func testCanReply() throws {
+        func request(_ status: String, _ kind: String?, email: String? = "dpo@acme.example") throws -> RemovalRequest {
+            var json: [String: Any] = [
+                "id": "r1", "broker_id": "acme", "broker_name": "Acme", "status": status, "created_at": 1_793_000_000,
+            ]
+            if let email { json["broker_email"] = email }
+            if let kind { json["last_reply_kind"] = kind }
+            return try JSONDecoder().decode(RemovalRequest.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        XCTAssertTrue(try request("needs_you", "identity_requested").canReply)
+        XCTAssertTrue(try request("needs_you", "info_requested").canReply)
+        XCTAssertTrue(try request("refused", "refused").canReply)
+        XCTAssertFalse(try request("needs_you", "other").canReply)
+        XCTAssertFalse(try request("needs_you", "refused").canReply)
+        XCTAssertFalse(try request("needs_you", nil).canReply)
+        XCTAssertFalse(try request("refused", nil).canReply)
+        XCTAssertFalse(try request("sent", "identity_requested").canReply)
+        XCTAssertFalse(try request("needs_you", "identity_requested", email: nil).canReply)
+        // The reply is not part of the drafts written in one go.
+        XCTAssertFalse(try request("needs_you", "identity_requested").canDraft)
+    }
+
     func testMailDraftEml() throws {
         let draft = try Fixtures.decode(MailDraft.self, from: "mail_draft.json")
         let eml = String(decoding: draft.emlData(), as: UTF8.self)
