@@ -725,6 +725,12 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::PanicStatus => json(&crate::panic::status(ctx)),
         Request::PanicCutNetwork => json(&crate::panic::cut_network(ctx).await?),
         Request::PanicRestoreNetwork => json(&crate::panic::restore_network(ctx).await?),
+        // ----- Mac identity traces -----
+        Request::IdentityStatus => json(&crate::identity::status(ctx).await),
+        Request::IdentityMask { quiet_bonjour } => {
+            json(&crate::identity::mask(ctx, quiet_bonjour).await?)
+        }
+        Request::IdentityRestore => json(&crate::identity::restore(ctx).await),
         // ----- Activity report -----
         Request::Report {
             period,

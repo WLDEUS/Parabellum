@@ -51,6 +51,8 @@ pub mod store;
 pub mod system;
 // ----- Travel mode -----
 pub mod travel;
+// ----- Mac identity traces -----
+pub mod identity;
 pub mod virustotal;
 pub mod vpn;
 // Intelligence (domain model + behaviour baseline)

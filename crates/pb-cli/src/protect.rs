@@ -84,6 +84,10 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
         Command::Panic {
             action: PanicCmd::Restore,
         } => Request::PanicRestoreNetwork,
+        // ----- Mac identity traces -----
+        Command::Identity {
+            action: Some(IdentityCmd::Off),
+        } => Request::IdentityRestore,
         _ => return None,
     })
 }

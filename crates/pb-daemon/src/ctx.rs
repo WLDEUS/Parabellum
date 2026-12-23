@@ -88,6 +88,9 @@ pub struct Ctx {
     pub travel: crate::travel::Travel,
     /// Panic button: network cut (independent of `vpn`, so it works in safe mode too).
     pub panic: crate::panic::Panic,
+    // ----- Mac identity traces -----
+    /// Previous names of the Mac (loaded from `state/identity.json`).
+    pub identity: crate::identity::Identity,
     /// Manifest of our own files (empty without one): recognition by content + integrity checks.
     pub own: crate::own::Own,
 }
@@ -104,6 +107,7 @@ impl Ctx {
         let (config_tx, _) = watch::channel(Arc::new(config));
         let (shutdown, _) = watch::channel(false);
         let travel = crate::travel::Travel::new(&paths.state_dir());
+        let identity = crate::identity::Identity::new(&paths.state_dir());
         let own = crate::own::Own::load(&paths);
         let panic = crate::panic::new(&paths);
         Self {
@@ -135,6 +139,7 @@ impl Ctx {
             own,
             travel,
             panic,
+            identity,
         }
     }
 

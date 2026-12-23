@@ -120,6 +120,10 @@ final class ProtocolTests: XCTestCase {
             .privacySetFormsSettings(enabled: true, allowed: ["acme": [.phone, .address]]),
             .privacySetFormsSettings(enabled: false, allowed: [:]),
             .privacyFormsResume,
+            // Mac identity traces
+            .identityStatus,
+            .identityMask(quietBonjour: true),
+            .identityRestore,
         ]
     }
 

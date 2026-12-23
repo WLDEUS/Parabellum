@@ -294,6 +294,13 @@ pub enum Command {
         #[arg(value_enum, default_value_t = PanicCmd::Status)]
         action: PanicCmd,
     },
+    // ----- Mac identity traces -----
+    /// Traces du Mac sur le réseau local : nom neutre « Mac » (sudo), annonces Bonjour, type d'adresse Wi-Fi ;
+    /// « off » rétablit les noms d'avant (sudo).
+    Identity {
+        #[command(subcommand)]
+        action: Option<IdentityCmd>,
+    },
     // --- Nettoyage du Mac (local, as the user) ---
     /// Nettoyage du Mac : caches, journaux, installeurs, gros fichiers, restes d'applications, corbeille.
     /// Sans sudo ; tout va à la corbeille sauf demande contraire.
@@ -304,6 +311,21 @@ pub enum Command {
 pub enum PanicCmd {
     Status,
     Restore,
+}
+
+// ----- Mac identity traces -----
+#[derive(Debug, Subcommand)]
+pub enum IdentityCmd {
+    /// Noms actuels, annonces Bonjour, adresses Wi-Fi et Ethernet.
+    Status,
+    /// Remplacer les noms du Mac par « Mac » (les noms d'avant sont enregistrés).
+    On {
+        /// Couper aussi les annonces Bonjour (après un redémarrage ; AirDrop et partages ne reçoivent plus).
+        #[arg(long)]
+        quiet_bonjour: bool,
+    },
+    /// Rétablir les noms et le réglage Bonjour d'avant.
+    Off,
 }
 
 // ----- Local network & permissions audit -----

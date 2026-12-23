@@ -185,6 +185,8 @@ extension Request {
         case .travelDisable: return String(localized: "désactiver le mode Voyage et rétablir les réglages d'avant")
         // Panic button
         case .panicRestoreNetwork: return String(localized: "rétablir le réseau coupé par le bouton panique")
+        // Traces of this Mac
+        case .identityRestore: return String(localized: "rétablir le nom du Mac et les réglages d'avant")
         default: return String(localized: "réduire la protection")
         }
     }

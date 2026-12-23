@@ -23,6 +23,8 @@ pub mod audit;
 pub mod travel;
 // ----- Panic button -----
 pub mod panic;
+// ----- Mac identity traces -----
+pub mod identity;
 
 pub use cli::Cli;
 pub use commands::{run, Output};

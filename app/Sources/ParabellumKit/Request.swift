@@ -218,6 +218,15 @@ public enum Request: Sendable, Equatable {
     /// Admin. → `PanicStatus`
     case panicRestoreNetwork
 
+    // Traces of this Mac
+    /// Names of the Mac, Bonjour setting, kind of Wi-Fi address. → `IdentityStatus`
+    case identityStatus
+    /// Neutral names (previous ones saved); `quietBonjour` also stops Bonjour announcements after a restart.
+    /// → `IdentityStatus`
+    case identityMask(quietBonjour: Bool)
+    /// Put the previous names and settings back. Admin. → `IdentityStatus`
+    case identityRestore
+
     // Activity report
     /// `week` / `month`: `offset` 0 = current one. `custom`: `from` → `to` (`YYYY-MM-DD`, inclusive).
     /// → `ActivityReport`
@@ -320,6 +329,10 @@ public enum Request: Sendable, Equatable {
         case .panicStatus: return "panic_status"
         case .panicCutNetwork: return "panic_cut_network"
         case .panicRestoreNetwork: return "panic_restore_network"
+        // Traces of this Mac
+        case .identityStatus: return "identity_status"
+        case .identityMask: return "identity_mask"
+        case .identityRestore: return "identity_restore"
         // Activity report
         case .report: return "report"
         }
@@ -338,6 +351,7 @@ public enum Request: Sendable, Equatable {
         case .iphoneBackups:
             return false
         // intelStatus, lanStatus and report reveal browsing / LAN history: installed app/CLI only.
+        // identityStatus reveals the names of the Mac: same rule.
         case .intelScoreDomain:
             return false
         // Travel mode
@@ -373,6 +387,9 @@ public enum Request: Sendable, Equatable {
             return true
         // Panic button
         case .panicRestoreNetwork:
+            return true
+        // Traces of this Mac
+        case .identityRestore:
             return true
         case let .setNetworkTrust(_, trusted):
             return trusted
@@ -430,6 +447,11 @@ public enum Request: Sendable, Equatable {
         // Panic button
         case .panicStatus, .panicCutNetwork, .panicRestoreNetwork:
             break
+        // Traces of this Mac
+        case .identityStatus, .identityRestore:
+            break
+        case let .identityMask(quietBonjour):
+            o["quiet_bonjour"] = .bool(quietBonjour)
         case let .vpnImportProfile(profile):
             o["profile"] = .string(profile)
         case let .setNetworkTrust(networkId, trusted):

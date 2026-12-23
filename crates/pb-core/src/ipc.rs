@@ -426,6 +426,19 @@ pub enum Request {
     /// Give the network back: admin. -> [`PanicStatus`]
     PanicRestoreNetwork,
 
+    // ----- Mac identity traces -----
+    /// Names the Mac gives on the network, Bonjour announcements, kind of Wi-Fi address (docs/IDENTITY.md).
+    /// Reveals the names: only for the installed app / CLI (mutating class). -> [`IdentityStatus`]
+    IdentityStatus,
+    /// Replace the names of the Mac by "Mac" and, with `quiet_bonjour`, stop Bonjour announcements (after a
+    /// restart). The previous values are saved for `identity_restore`. -> [`IdentityStatus`]
+    IdentityMask {
+        #[serde(default)]
+        quiet_bonjour: bool,
+    },
+    /// Put back the values from before (a name you changed meanwhile is kept): admin. -> [`IdentityStatus`]
+    IdentityRestore,
+
     // ----- Activity report (week / month / custom) -----
     /// `week` / `month`: `offset` 0 = current one, 1 = previous… `custom`: `from` → `to` (`YYYY-MM-DD`,
     /// inclusive, at most 400 days). -> [`ActivityReport`]
@@ -490,6 +503,8 @@ impl Request {
             // ----- Travel mode -----
             Request::TravelDisable => true,
             Request::PanicRestoreNetwork => true,
+            // ----- Mac identity traces -----
+            Request::IdentityRestore => true,
             Request::PrivacyGetProfile { reveal } => *reveal,
             Request::SetDns { enabled } => !enabled,
             Request::DnsPause { minutes } => *minutes > 0,
@@ -544,6 +559,8 @@ impl Request {
                 | Request::AliasList
                 | Request::InstallComponent { .. }
                 | Request::PanicCutNetwork
+                // ----- Mac identity traces -----
+                | Request::IdentityMask { .. }
         )
     }
 
@@ -1154,6 +1171,48 @@ mod tests {
             serde_json::to_string(&AlertAction::EnableTravelMode).unwrap(),
             "\"enable_travel_mode\""
         );
+    }
+
+    // ----- Mac identity traces -----
+    #[test]
+    fn identity_requests() {
+        let parse = |s: &str| serde_json::from_str::<RequestEnvelope>(s).unwrap().request;
+        let status = parse(r#"{"id":1,"cmd":"identity_status"}"#);
+        assert_eq!(status, Request::IdentityStatus);
+        // Reveals the names: not in the class any local process may read.
+        assert!(status.is_mutating() && !status.requires_admin() && !status.cli_needs_admin());
+        let mask = parse(r#"{"id":2,"cmd":"identity_mask"}"#);
+        assert_eq!(
+            mask,
+            Request::IdentityMask {
+                quiet_bonjour: false
+            }
+        );
+        assert!(mask.is_mutating() && !mask.requires_admin() && mask.cli_needs_admin());
+        assert_eq!(
+            parse(r#"{"id":3,"cmd":"identity_mask","quiet_bonjour":true}"#),
+            Request::IdentityMask {
+                quiet_bonjour: true
+            }
+        );
+        let restore = parse(r#"{"id":4,"cmd":"identity_restore"}"#);
+        assert_eq!(restore, Request::IdentityRestore);
+        assert!(restore.is_mutating() && restore.requires_admin());
+        // Nothing missing may look like protection.
+        let s: IdentityStatus = serde_json::from_str(r#"{"active":false}"#).unwrap();
+        assert_eq!(s, IdentityStatus::default());
+        assert_eq!(s.wifi, WifiAddressState::Unknown);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["wifi"], "unknown");
+        for k in [
+            "since",
+            "computer_name",
+            "bonjour_quiet",
+            "wired",
+            "message",
+        ] {
+            assert!(v.get(k).is_none(), "{k}");
+        }
     }
 
     #[test]
