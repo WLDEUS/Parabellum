@@ -53,6 +53,7 @@ struct SettingsView: View {
                     Group {
                         TravelSettingsSection(travel: $draft.travel)
                         ShortcutsSettingsSection()
+                        PanicSettingsSection(store: model.panic)
                     }
                 }
                 .formStyle(.grouped)

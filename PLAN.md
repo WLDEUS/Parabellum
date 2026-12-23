@@ -55,6 +55,22 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+## Vie privée en ligne
+
+- [x] **T50 · Relais DNS privé (dnscrypt-proxy, Anonymized DNSCrypt)**
+  - Goal: Avec `dns.private_relay`, les requêtes DNS passent par un relais d'un autre opérateur que le résolveur ; si les relais ne répondent plus, le daemon revient seul au DNS chiffré direct (puis aux DNS d'origine), réessaie sans couper le DNS, et `DnsStatus` dit si le relais est vraiment utilisé.
+  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-dns/src/lib.rs`, `crates/pb-dns/src/proxy_config.rs`, `crates/pb-dns/src/manager.rs`, `crates/pb-dns/src/supervisor.rs`, `crates/pb-dns/src/system.rs`, `crates/pb-daemon/src/backends.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/format.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `README.md`, `docs/ARCHITECTURE.md`
+  - Done test: `cargo test -p pb-dns --lib supervisor::tests::relay_down_falls_back_to_direct -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T51 · Relais DNS privé dans l'app**
+  - Goal: Un interrupteur active le relais DNS et l'app dit s'il est utilisé, ce qu'il cache (ton adresse IP au résolveur) et ce qu'il ne cache pas (les sites visités, à ton fournisseur d'accès).
+  - Files: `app/Sources/ParabellumKit/Config.swift`, `app/Sources/ParabellumKit/Models.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Sources/Parabellum/Views/NetworkView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Localization/fr.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/ModelDecodingTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `grep -q 'draft.dns.privateRelay' app/Sources/Parabellum/Views/SettingsView.swift && grep -q 'relayActive' app/Sources/Parabellum/Views/NetworkView.swift && python3 scripts/ui_registry.py --check`
+  - Model: sonnet
+  - Security review: non
+
 ## Agent RGPD : modèle local plus sûr et plus utile
 
 - [x] **T50 · Réponses RGPD : preuve citée et contre-vérification**
@@ -197,21 +213,31 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
-## Vie privée en ligne
+## Bouton panique
 
-- [x] **T50 · Relais DNS privé (dnscrypt-proxy, Anonymized DNSCrypt)**
-  - Goal: Avec `dns.private_relay`, les requêtes DNS passent par un relais d'un autre opérateur que le résolveur ; si les relais ne répondent plus, le daemon revient seul au DNS chiffré direct (puis aux DNS d'origine), réessaie sans couper le DNS, et `DnsStatus` dit si le relais est vraiment utilisé.
-  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-dns/src/lib.rs`, `crates/pb-dns/src/proxy_config.rs`, `crates/pb-dns/src/manager.rs`, `crates/pb-dns/src/supervisor.rs`, `crates/pb-dns/src/system.rs`, `crates/pb-daemon/src/backends.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/format.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `README.md`, `docs/ARCHITECTURE.md`
-  - Done test: `cargo test -p pb-dns --lib supervisor::tests::relay_down_falls_back_to_direct -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+Un seul geste verrouille le coffre et les dossiers chiffrés, coupe le réseau et verrouille le Mac. Rien
+n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
+
+- [x] **T90 · Coupure réseau du bouton panique (service)**
+  - Goal: Le service coupe tout le réseau (sauf la boucle locale) par une ancre pf à lui, la garde si le service redémarre, la retire au redémarrage du Mac, sur demande d'un administrateur ou à la désinstallation, et la commande `parabellum panic status|restore` permet de la lever sans l'app.
+  - Files: `crates/pb-vpn/src/netcut.rs`, `crates/pb-vpn/src/lib.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/src/model.rs`, `crates/pb-daemon/src/panic.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-cli/src/panic.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `scripts/uninstall.sh`
+  - Done test: `cargo test -p pb-vpn --lib netcut::tests::kept_after_a_crash_removed_after_a_reboot -- --exact 2>&1 | grep -q 'test result: ok. 1 passed' && cargo test -p pb-core --lib ipc::tests::panic_requests -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
 
-- [x] **T51 · Relais DNS privé dans l'app**
-  - Goal: Un interrupteur active le relais DNS et l'app dit s'il est utilisé, ce qu'il cache (ton adresse IP au résolveur) et ce qu'il ne cache pas (les sites visités, à ton fournisseur d'accès).
-  - Files: `app/Sources/ParabellumKit/Config.swift`, `app/Sources/ParabellumKit/Models.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Sources/Parabellum/Views/NetworkView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Localization/fr.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/ModelDecodingTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
-  - Done test: `grep -q 'draft.dns.privateRelay' app/Sources/Parabellum/Views/SettingsView.swift && grep -q 'relayActive' app/Sources/Parabellum/Views/NetworkView.swift && python3 scripts/ui_registry.py --check`
+- [x] **T91 · Verrouiller tous les dossiers chiffrés ouverts (CLI)**
+  - Goal: `parabellum vault lock-all --force` verrouille le coffre et chaque paquet `.coffre` ouvert, sans toucher aux autres images disque, et dit lesquels ont résisté.
+  - Files: `crates/pb-cli/src/vault/mod.rs`, `crates/pb-cli/src/vault/command.rs`, `crates/pb-cli/src/vault/tests.rs`
+  - Done test: `cargo test -p pb-cli --lib vault::tests::lock_all_locks_only_our_images -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: sonnet
-  - Security review: non
+  - Security review: oui
+
+- [x] **T92 · Bouton panique dans l'app**
+  - Goal: Tenir ⌃⌥⌘P une seconde, ou le bouton du panneau de menus, lance en parallèle les trois verrouillages ; au retour l'app dit ce qui a réussi et propose de rétablir le réseau.
+  - Files: `app/Sources/ParabellumKit/Panic.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/ParabellumKit/Vault.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/AppDelegate.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/GlobalHotKey.swift`, `app/Sources/Parabellum/ScreenLock.swift`, `app/Sources/Parabellum/Stores/PanicStore.swift`, `app/Sources/Parabellum/Views/PanicViews.swift`, `app/Sources/Parabellum/Views/MenuBarContentView.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/PanicTests.swift`, `app/Tests/ParabellumKitTests/Fixtures/requests.jsonl`, `app/Tests/ParabellumKitTests/Fixtures/requires_admin.jsonl`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cd app && swift test --filter PanicTests` (macOS, en CI)
+  - Model: opus
+  - Security review: oui
 
 ## Traces qui identifient le Mac (docs/IDENTITY.md)
 

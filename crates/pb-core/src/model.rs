@@ -2070,6 +2070,20 @@ pub struct IdentityStatus {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Panic button
+// ---------------------------------------------------------------------------------------------
+
+/// What the panic button left in place on the daemon's side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PanicStatus {
+    /// All network traffic is blocked, loopback excepted.
+    #[serde(default)]
+    pub network_cut: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+}
+
+// ---------------------------------------------------------------------------------------------
 // Activity report (week / month / custom range)
 // ---------------------------------------------------------------------------------------------
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub const HDIUTIL: &str = "/usr/bin/hdiutil";
@@ -42,10 +43,41 @@ pub trait Runner {
         stdin: Option<&[u8]>,
         timeout: Duration,
     ) -> io::Result<ToolOutput>;
+
+    /// One run per argument list, `timeout` each; results in the same order. The real runner starts them
+    /// all together, so that one that hangs does not hold up the others.
+    fn run_all(
+        &self,
+        program: &str,
+        calls: &[Vec<String>],
+        timeout: Duration,
+    ) -> Vec<io::Result<ToolOutput>> {
+        calls
+            .iter()
+            .map(|args| self.run(program, args, None, timeout))
+            .collect()
+    }
+}
+
+/// How long a killed tool may take to die and to give its output.
+pub const KILL_GRACE: Duration = Duration::from_secs(1);
+
+/// Read a pipe to its end in the background.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
 }
 
 /// The real thing: absolute program path, cleared environment (PATH, HOME, TMPDIR and an English
-/// locale so error messages can be matched), killed after `timeout`.
+/// locale so error messages can be matched), killed after `timeout`. Returns [`KILL_GRACE`] later at most,
+/// even if the tool cannot die (stuck in the kernel on a frozen share) or left a child holding its pipes.
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
@@ -86,42 +118,61 @@ impl Runner for SystemRunner {
             let _ = pipe.write_all(data);
             drop(pipe);
         }
-        let mut out = child.stdout.take();
-        let mut err = child.stderr.take();
-        let out_thread = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(o) = out.as_mut() {
-                let _ = o.read_to_end(&mut buf);
-            }
-            buf
-        });
-        let err_thread = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(e) = err.as_mut() {
-                let _ = e.read_to_end(&mut buf);
-            }
-            buf
-        });
+        let out = drain(child.stdout.take());
+        let err = drain(child.stderr.take());
         let start = Instant::now();
         let mut timed_out = false;
         let status = loop {
             if let Some(s) = child.try_wait()? {
-                break s;
+                break s.code();
             }
-            if start.elapsed() >= timeout {
+            if start.elapsed() >= timeout && !timed_out {
                 timed_out = true;
                 let _ = child.kill();
-                break child.wait()?;
+            }
+            if start.elapsed() >= timeout + KILL_GRACE {
+                break None;
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        let stdout = out_thread.join().unwrap_or_default();
-        let stderr = err_thread.join().unwrap_or_default();
+        let mut read = |rx: mpsc::Receiver<Vec<u8>>| {
+            let left = (timeout + KILL_GRACE).saturating_sub(start.elapsed());
+            rx.recv_timeout(left).unwrap_or_else(|_| {
+                // Never take a partial output for a complete one.
+                timed_out = true;
+                Vec::new()
+            })
+        };
+        let (stdout, stderr) = (read(out), read(err));
         Ok(ToolOutput {
-            status: status.code().unwrap_or(-1),
+            status: status.unwrap_or(-1),
             stdout,
             stderr,
             timed_out,
+        })
+    }
+
+    fn run_all(
+        &self,
+        program: &str,
+        calls: &[Vec<String>],
+        timeout: Duration,
+    ) -> Vec<io::Result<ToolOutput>> {
+        std::thread::scope(|s| {
+            let running: Vec<_> = calls
+                .iter()
+                .map(|args| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(s, move || self.run(program, args, None, timeout))
+                })
+                .collect();
+            running
+                .into_iter()
+                .map(|t| {
+                    t?.join()
+                        .unwrap_or_else(|_| Err(io::Error::other("exécution interrompue")))
+                })
+                .collect()
         })
     }
 }
@@ -707,5 +758,27 @@ mod tests {
         assert!(o.timed_out);
         assert!(!o.ok());
         assert!(r.run("sleep", &[], None, Duration::from_secs(1)).is_err());
+    }
+
+    #[test]
+    fn system_runner_runs_all_together() {
+        let start = Instant::now();
+        let calls = [vec!["1".to_string()], vec!["1".to_string()]];
+        let v = SystemRunner.run_all("/bin/sleep", &calls, Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_millis(1700));
+        assert_eq!(v.len(), 2);
+        assert!(v.iter().all(|o| o.as_ref().is_ok_and(ToolOutput::ok)));
+    }
+
+    #[test]
+    fn system_runner_does_not_wait_for_a_grandchild() {
+        let start = Instant::now();
+        let script = "/bin/sleep 8 & exec /bin/sleep 8".to_string();
+        let limit = Duration::from_millis(200);
+        let o = SystemRunner
+            .run("/bin/sh", &["-c".into(), script], None, limit)
+            .unwrap();
+        assert!(o.timed_out && !o.ok());
+        assert!(start.elapsed() < Duration::from_secs(4));
     }
 }

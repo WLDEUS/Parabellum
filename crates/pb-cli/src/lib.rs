@@ -21,6 +21,8 @@ pub mod intel;
 pub mod audit;
 // ----- Travel mode -----
 pub mod travel;
+// ----- Panic button -----
+pub mod panic;
 // ----- Mac identity traces -----
 pub mod identity;
 

@@ -131,6 +131,10 @@
 - **Kill switch pf sans toucher à `/etc/pf.conf`** : règles dans l'ancre `com.apple/250.Parabellum` (évaluée par la
   configuration d'Apple), pf activé par jeton (`pfctl -E` / `-X`). Fail-open : l'ancre est vidée quand le daemon
   s'arrête ou quand le VPN n'est plus voulu.
+- **Bouton panique, ancre pf à part** : `com.apple/000.ParabellumPanic`, évaluée avant celle du kill switch. La
+  coupure n'est annoncée qu'une fois vérifiée dans pf. Elle survit à un arrêt ou à un plantage du daemon, jamais à un
+  redémarrage du Mac (`kern.bootsessionuuid` noté dans `netcut.json`). Couper ne demande pas de mot de passe et
+  n'est pas possible par la CLI ; rétablir demande un administrateur.
 - **Réseaux identifiés par la MAC de leur box** (`gw:<MAC>`) : marche en Ethernet et sans autorisation de localisation
   (que macOS 14+ exige pour lire le nom du Wi-Fi). Base du mode « réseaux non fiables » et de la détection d'ARP spoofing.
   Limite connue : une MAC se copie. Un point d'accès hostile qui reprendrait la MAC LAN de ta box serait pris pour
