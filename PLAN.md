@@ -174,6 +174,13 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
+- [x] **T17 · Validation stricte des URL, domaines et scores (fuzzing du 22/12)**
+  - Goal: Les URL de formulaire et les domaines de courtier sont comparés après analyse par un parseur d'URL et mise en minuscules, y compris pour les URL déjà enregistrées, le client du worker refuse les scores non finis et les chemins de montage non normalisés, et le dépaquetage des mises à jour borne tout ce qu'il décompresse.
+  - Files: `crates/pb-privacy/src/agent/classify.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-daemon/src/scanworker/client.rs`, `crates/pb-updater/src/unpack.rs`
+  - Done test: `cargo test -p pb-privacy --lib agent::classify::tests::form_url_host_is_parsed_strictly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
 ## Clé VPN (docs/VPN-KEY.md)
 
 - [x] **T50 · Clé VPN : magasin, contenu de la clé USB, écoute sur le Mac**
@@ -203,10 +210,3 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q VpnKeySection app/Sources/Parabellum/Views/VpnView.swift`
   - Model: sonnet
   - Security review: non
-
-- [x] **T17 · Validation stricte des URL, domaines et scores (fuzzing du 22/12)**
-  - Goal: Les URL de formulaire et les domaines de courtier sont comparés après analyse par un parseur d'URL et mise en minuscules, y compris pour les URL déjà enregistrées, le client du worker refuse les scores non finis et les chemins de montage non normalisés, et le dépaquetage des mises à jour borne tout ce qu'il décompresse.
-  - Files: `crates/pb-privacy/src/agent/classify.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-daemon/src/scanworker/client.rs`, `crates/pb-updater/src/unpack.rs`
-  - Done test: `cargo test -p pb-privacy --lib agent::classify::tests::form_url_host_is_parsed_strictly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
-  - Model: sonnet
-  - Security review: oui
