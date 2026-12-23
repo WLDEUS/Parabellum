@@ -2155,7 +2155,9 @@ mod tests {
         );
         assert!(role.join("state/guards.json").exists());
 
-        drop(lock);
+        // Not just closed: a program started by another test at this moment may still hold a copy of the
+        // descriptor, and the lock with it.
+        lock.unlock().unwrap();
         assert_eq!(mac.run(&["forget"], ""), forgotten);
         assert_eq!(entries(&mac.env.tor), [""; 0]);
     }

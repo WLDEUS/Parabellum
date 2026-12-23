@@ -126,8 +126,8 @@ impl TorConfig {
 /// The folder of a role, held by one transfer at a time.
 struct RoleDir {
     path: PathBuf,
-    /// Released when closed.
-    _lock: File,
+    /// Released by `drop`.
+    lock: File,
 }
 
 impl RoleDir {
@@ -159,7 +159,7 @@ impl RoleDir {
         if !matches!(fs::metadata(path.join("lock")).and_then(same), Ok(true)) {
             return Err(TransferError::Busy);
         }
-        let dir = Self { path, _lock: lock };
+        let dir = Self { path, lock };
         // A crash can leave the state of an old service behind.
         dir.remove_services().map_err(state_error)?;
         Ok(dir)
@@ -183,6 +183,9 @@ impl Drop for RoleDir {
         if let Err(error) = self.remove_services() {
             tracing::warn!(kind = ?error.kind(), "onion service state not removed, next start will");
         }
+        // Closing is not enough: a program being started by another thread may hold a copy of the descriptor for
+        // an instant, and the lock with it.
+        let _ = self.lock.unlock();
     }
 }
 
