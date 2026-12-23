@@ -50,6 +50,27 @@ impl Peer {
     }
 }
 
+fn unfinished(s: &ScanJobSummary) -> bool {
+    matches!(s.state, JobState::Queued | JobState::Running)
+}
+
+/// Job stored as queued / running that is no longer in memory. A job enters the memory before the
+/// database and leaves it once its row is up to date (`JobManager`, `settling`): read again, the row is final, unless the database refused
+/// that write (full disk). Then it would say `running` until the next start: report it as failed.
+async fn settle_orphan(ctx: &Arc<Ctx>, s: ScanJobSummary) -> Result<ScanJobSummary, IpcError> {
+    let id = s.job_id.clone();
+    let mut s = ctx
+        .store
+        .run(move |st| st.get_job_summary(&id))
+        .await?
+        .unwrap_or(s);
+    if unfinished(&s) {
+        s.state = JobState::Failed;
+        s.current_path = None;
+    }
+    Ok(s)
+}
+
 fn json<T: Serialize>(v: &T) -> Result<Value, IpcError> {
     serde_json::to_value(v).map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))
 }
@@ -217,7 +238,13 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::ListJobs { limit } => {
             let limit = limit.clamp(1, 1_000);
             let mut list = ctx.store.run(move |s| s.list_jobs(limit)).await?;
-            for j in ctx.jobs.active() {
+            let visible = ctx.jobs.visible();
+            for s in list.iter_mut().filter(|s| unfinished(s)) {
+                if !visible.iter().any(|j| j.id == s.job_id) {
+                    *s = settle_orphan(ctx, s.clone()).await?;
+                }
+            }
+            for j in visible {
                 let live = j.summary();
                 match list.iter_mut().find(|s| s.job_id == live.job_id) {
                     Some(s) => *s = live,
@@ -241,6 +268,8 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 })?;
             if let Some(live) = ctx.jobs.get(&job_id) {
                 detail.summary = live.summary();
+            } else if unfinished(&detail.summary) {
+                detail.summary = settle_orphan(ctx, detail.summary).await?;
             }
             json(&detail)
         }
@@ -1397,6 +1426,89 @@ mod tests {
                 let out = handle(&ctx, &p, req.clone()).await.unwrap();
                 assert!(out.to_string().contains("/Users/secret/q.bin"), "{out}");
             }
+        }
+    }
+
+    /// The database refused the final write of a job: its row says `running`, nothing runs any more.
+    #[tokio::test]
+    async fn job_left_running_in_the_database_is_reported_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(dir.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        for (id, state) in [
+            ("queued", JobState::Queued),
+            ("running", JobState::Running),
+            ("done", JobState::Finished),
+        ] {
+            ctx.store
+                .upsert_job(&ScanJobSummary {
+                    job_id: id.into(),
+                    origin: ScanOrigin::Manual,
+                    paths: vec!["/x".into()],
+                    state,
+                    started_at: 1,
+                    finished_at: None,
+                    files_scanned: 1,
+                    bytes_scanned: 1,
+                    threats: 0,
+                    errors: 0,
+                    current_path: Some("/x/y".into()),
+                })
+                .unwrap();
+        }
+        // Still in memory: reported as it is.
+        let live = jobs::submit(
+            &ctx,
+            JobSpec {
+                report_only: false,
+                paths: vec!["/x".into()],
+                roots: vec![PathBuf::from("/x")],
+                opts: ScanOpts {
+                    origin: ScanOrigin::Manual,
+                    use_clamav: false,
+                    recursive: true,
+                    only_risky_types: false,
+                    allowed_devices: vec![],
+                    inert_text: false,
+                    skip_dataless: false,
+                },
+            },
+        )
+        .await
+        .unwrap();
+        let root = Peer {
+            uid: 0,
+            pid: None,
+            exe: None,
+            can_mutate: true,
+            admin: true,
+            cli: true,
+        };
+        let expected = [
+            ("queued", JobState::Failed),
+            ("running", JobState::Failed),
+            ("done", JobState::Finished),
+            (live.as_str(), JobState::Queued),
+        ];
+        let out = handle(&ctx, &root, Request::ListJobs { limit: 10 })
+            .await
+            .unwrap();
+        let list: Vec<ScanJobSummary> = serde_json::from_value(out).unwrap();
+        assert_eq!(list.len(), expected.len());
+        for (id, state) in expected {
+            let s = list.iter().find(|s| s.job_id == id).unwrap();
+            assert_eq!(s.state, state, "list {id}");
+            let req = Request::GetJob { job_id: id.into() };
+            let out = handle(&ctx, &root, req).await.unwrap();
+            let d: ScanJobDetail = serde_json::from_value(out).unwrap();
+            assert_eq!(d.summary.state, state, "detail {id}");
         }
     }
 

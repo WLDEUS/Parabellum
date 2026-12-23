@@ -42,6 +42,11 @@ struct DevicesView: View {
             if groups.isEmpty && model.isFirstLoad("devices") {
                 ProgressView("Chargement…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.devices.isEmpty && model.loadFailed("devices") {
+                DataUnavailableView {
+                    Task { await model.refresh(section: .devices, force: true) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if groups.isEmpty {
                 ContentUnavailableView(
                     "Aucun périphérique",

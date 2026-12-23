@@ -994,10 +994,10 @@ struct VaultMenuRow: View {
                         }
                     }
                 }
+                .controlSize(.small)
                 .disabled(model.isBusy("vault-lock") || model.isBusy("vault-unlock"))
             }
-            .controlSize(.small)
-            .padding(.vertical, 2)
+            .menuRowPadding()
         }
     }
 }

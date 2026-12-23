@@ -154,6 +154,35 @@ struct Card<Content: View>: View {
     }
 }
 
+/// Full screen: the data could not be loaded (which is not the same as an empty list).
+struct DataUnavailableView: View {
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Données indisponibles", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text("Le service n'a pas fourni ces données. Elles ne sont pas forcément vides.")
+        } actions: {
+            Button("Réessayer", action: retry)
+        }
+    }
+}
+
+/// One-line version of `DataUnavailableView`, for cards.
+struct DataUnavailableRow: View {
+    let retry: () -> Void
+
+    var body: some View {
+        HStack {
+            Label("Indisponible : le service n'a pas fourni ces données.", systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Réessayer", action: retry)
+        }
+    }
+}
+
 /// Toolbar refresh button with a spinner while loading.
 struct RefreshButton: View {
     let isLoading: Bool

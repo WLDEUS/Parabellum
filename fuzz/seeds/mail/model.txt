@@ -1,0 +1,2 @@
+{"kind":"form_required","summary":"Formulaire","form_url":"https://www.acme.example/rgpd"}
+Merci : https://www.acme.example/rgpd

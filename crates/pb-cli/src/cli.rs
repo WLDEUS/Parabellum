@@ -96,7 +96,8 @@ pub enum Command {
     /// block-device, approve-persistence, remove-persistence, report-false-positive, kill-process,
     /// resume-process, trust-network, dismiss).
     Resolve {
-        /// Numéro de l'alerte.
+        /// Numéro de l'alerte (négatif si elle n'a pas pu être enregistrée dans la base).
+        #[arg(allow_negative_numbers = true)]
         alert_id: i64,
         /// Action à appliquer.
         action: String,
@@ -837,6 +838,15 @@ mod tests {
         let c = parse(&["--socket", "/tmp/s", "--timeout", "3", "ping"]).unwrap();
         assert_eq!(c.socket.unwrap(), PathBuf::from("/tmp/s"));
         assert_eq!(c.timeout, 3);
+    }
+
+    /// Alerts kept in memory while the database refuses writes have negative ids.
+    #[test]
+    fn resolve_accepts_negative_ids() {
+        assert!(matches!(
+            parse(&["resolve", "-3", "acknowledge"]).unwrap().command,
+            Command::Resolve { alert_id: -3, action } if action == "acknowledge"
+        ));
     }
 
     #[test]
