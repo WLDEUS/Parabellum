@@ -219,6 +219,8 @@ fn dns() -> DnsStatus {
         message: None,
         failed_open: false,
         paused_until: None,
+        private_relay: true,
+        relay_active: true,
     }
 }
 

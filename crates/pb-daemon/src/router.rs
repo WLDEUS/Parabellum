@@ -721,6 +721,10 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::TravelStatus => json(&crate::travel::status(ctx)),
         Request::TravelEnable => json(&crate::travel::enable(ctx, false).await?),
         Request::TravelDisable => json(&crate::travel::disable(ctx).await?),
+        // ----- Panic button -----
+        Request::PanicStatus => json(&crate::panic::status(ctx)),
+        Request::PanicCutNetwork => json(&crate::panic::cut_network(ctx).await?),
+        Request::PanicRestoreNetwork => json(&crate::panic::restore_network(ctx).await?),
         // ----- Mac identity traces -----
         Request::IdentityStatus => json(&crate::identity::status(ctx).await),
         Request::IdentityMask { quiet_bonjour } => {
@@ -986,7 +990,11 @@ pub async fn set_dns(ctx: &Arc<Ctx>, enabled: bool) -> Result<DnsStatus, IpcErro
     let mut status = if enabled {
         ctx.backends.dns.enable(&cfg).await?
     } else {
-        ctx.backends.dns.disable().await?
+        DnsStatus {
+            // `disable` does not see the configuration: the choice is kept while DNS blocking is off.
+            private_relay: cfg.dns.private_relay,
+            ..ctx.backends.dns.disable().await?
+        }
     };
     crate::setup::save_config(&ctx.paths, &cfg)
         .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?;

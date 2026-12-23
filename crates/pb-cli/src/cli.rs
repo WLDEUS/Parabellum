@@ -287,6 +287,13 @@ pub enum Command {
         #[arg(value_enum, default_value_t = DnsArg::Status)]
         state: DnsArg,
     },
+    // ----- Panic button -----
+    /// Bouton panique : dire si le réseau est coupé ; « restore » le rétablit (sudo). La coupure se
+    /// déclenche dans l'app.
+    Panic {
+        #[arg(value_enum, default_value_t = PanicCmd::Status)]
+        action: PanicCmd,
+    },
     // ----- Mac identity traces -----
     /// Traces du Mac sur le réseau local : nom neutre « Mac » (sudo), annonces Bonjour, type d'adresse Wi-Fi ;
     /// « off » rétablit les noms d'avant (sudo).
@@ -302,6 +309,12 @@ pub enum Command {
     /// Documents suspects : en faire une copie composée seulement d'images, sans ouvrir l'original.
     /// Sans sudo.
     Document(crate::document::command::DocumentArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PanicCmd {
+    Status,
+    Restore,
 }
 
 // ----- Mac identity traces -----

@@ -80,6 +80,10 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
         },
         // ----- Travel mode -----
         Command::Travel { state: DnsArg::Off } => Request::TravelDisable,
+        // ----- Panic button -----
+        Command::Panic {
+            action: PanicCmd::Restore,
+        } => Request::PanicRestoreNetwork,
         // ----- Mac identity traces -----
         Command::Identity {
             action: Some(IdentityCmd::Off),

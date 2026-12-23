@@ -58,6 +58,19 @@ struct NetworkView: View {
                         .foregroundStyle(dns.running ? Color.green : (dns.enabled ? Color.red : Color.secondary))
                     Text(dns.running ? "Résolveur local actif" : "Résolveur local arrêté")
                 }
+                if dns.enabled {
+                    if dns.privateRelay {
+                        HStack(spacing: 6) {
+                            Image(systemName: dns.relayActive ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(dns.relayActive ? Color.green : Color.orange)
+                            Text(dns.relayActive ? "Relais DNS privé utilisé : le résolveur ne voit pas ton adresse IP" : "Relais DNS privé non utilisé pour l'instant : le résolveur voit ton adresse IP")
+                        }
+                    } else {
+                        Text("Le relais DNS privé (Réglages) cache ton adresse IP au résolveur.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 InfoRow(label: String(localized: "Écoute"), value: dns.listen, monospaced: true)
                 InfoRow(label: String(localized: "Domaines bloqués"), value: PBFormat.count(dns.blockedDomains))
                 if let blocked = dns.queriesBlocked24h {

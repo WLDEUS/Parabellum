@@ -175,6 +175,15 @@ impl Runner for Fake {
                     .borrow_mut()
                     .get_mut("ditto")
                     .and_then(VecDeque::pop_front);
+                // `lock-all --force` just before the copy: the mount point is a plain folder again.
+                if self
+                    .queued
+                    .borrow_mut()
+                    .remove("locked meanwhile")
+                    .is_some()
+                {
+                    *self.attached.borrow_mut() = None;
+                }
                 if broken.is_none() {
                     let (src, dst) = (Path::new(&args[0]), Path::new(&args[1]));
                     if src.is_file() {
@@ -1028,6 +1037,26 @@ fn encrypt_folder_copies_verifies_and_locks() {
 }
 
 #[test]
+fn encrypt_folder_refuses_a_copy_locked_meanwhile() {
+    let e = env();
+    let f = Fake::default();
+    f.queue(
+        "hdiutil create",
+        ok("<plist><array><string>x</string></array></plist>"),
+    );
+    f.queue("locked meanwhile", ok(""));
+    let src = project(&e.home);
+    let err = folder::encrypt_folder(&f, &e.home, &src, None, &pw(GOOD)).unwrap_err();
+    assert!(err.to_string().contains("original est intact"), "{err}");
+    assert!(src.join("a.txt").exists() && src.join("sous/dossier/b.bin").exists());
+    assert!(!e.home.join("Projets.coffre").exists());
+    // Nothing left in clear in the temporary folder.
+    let attach = &f.calls_to("attach")[0];
+    let mp = &attach.args[attach.args.iter().position(|a| a == "-mountpoint").unwrap() + 1];
+    assert!(!Path::new(mp).exists());
+}
+
+#[test]
 fn encrypt_folder_removes_its_package_when_the_copy_differs() {
     let e = env();
     let f = Fake::default();
@@ -1097,4 +1126,228 @@ fn encrypt_file_copies_it_alone_and_verifies() {
     assert!(ditto.args[1].ends_with("/rapport.pdf"), "{:?}", ditto.args);
     drop(calls);
     assert!(file.exists(), "original untouched");
+}
+
+/// Several attached images at once, for `lock-all`. Image `i` is `/dev/disk<i + 4>`.
+#[derive(Default)]
+struct Images {
+    open: RefCell<Vec<(String, u32)>>,
+    /// Disks that refuse to detach.
+    stubborn: Vec<u32>,
+    /// Disks whose detach never ends.
+    stuck: Vec<u32>,
+    /// Disks that are already gone when detached (locked by the app meanwhile).
+    gone: Vec<u32>,
+    /// `hdiutil info` fails from this call on (0-based).
+    info_fails_from: Option<usize>,
+    reads: std::cell::Cell<usize>,
+    detached: RefCell<Vec<Vec<String>>>,
+}
+
+impl Images {
+    fn new(paths: &[&Path]) -> Self {
+        let open = paths
+            .iter()
+            .zip(4..)
+            .map(|(p, n)| (p.to_string_lossy().into_owned(), n))
+            .collect();
+        Images {
+            open: RefCell::new(open),
+            ..Default::default()
+        }
+    }
+
+    fn open_paths(&self) -> Vec<String> {
+        self.open.borrow().iter().map(|(p, _)| p.clone()).collect()
+    }
+}
+
+impl Runner for Images {
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        _stdin: Option<&[u8]>,
+        _timeout: std::time::Duration,
+    ) -> std::io::Result<ToolOutput> {
+        assert_eq!(program, "/usr/bin/hdiutil");
+        if args[0] == "info" {
+            let n = self.reads.replace(self.reads.get() + 1);
+            if self.info_fails_from.is_some_and(|from| n >= from) {
+                return Ok(fail(1, "hdiutil: info failed"));
+            }
+            let images: String = self
+                .open
+                .borrow()
+                .iter()
+                .map(|(p, n)| {
+                    format!(
+                        "<dict><key>image-path</key><string>{p}</string><key>system-entities</key>\
+                         <array><dict><key>dev-entry</key><string>/dev/disk{n}</string></dict></array></dict>"
+                    )
+                })
+                .collect();
+            return Ok(ok(&format!(
+                "<plist version=\"1.0\"><dict><key>images</key><array>{images}</array></dict></plist>"
+            )));
+        }
+        assert_eq!(args[0], "detach", "lock-all only reads and detaches");
+        self.detached.borrow_mut().push(args.to_vec());
+        let disk: u32 = args[1].strip_prefix("/dev/disk").unwrap().parse().unwrap();
+        if self.stuck.contains(&disk) {
+            return Ok(ToolOutput {
+                timed_out: true,
+                ..fail(-1, "")
+            });
+        }
+        if self.stubborn.contains(&disk) {
+            return Ok(fail(16, "hdiutil: couldn't unmount - Resource busy"));
+        }
+        self.open.borrow_mut().retain(|(_, n)| *n != disk);
+        if self.gone.contains(&disk) {
+            return Ok(fail(
+                1,
+                "hdiutil: detach failed - No such file or directory",
+            ));
+        }
+        Ok(ok(""))
+    }
+}
+
+#[test]
+fn lock_all_locks_only_our_images() {
+    let e = env();
+    make_bundle(&e.paths.bundle);
+    // The package does not exist on disk (moved or deleted while open): judged on its path.
+    let folder = e.home.join("Projets.coffre/Contenu.sparsebundle");
+    let others = [
+        e.home.join("coffre.dmg"),
+        e.home.join("Mon coffre/Contenu.sparsebundle"),
+        e.home.join("Photos.coffre/autre.dmg"),
+        e.home.join("Contenu.sparsebundle"),
+    ];
+    let mut all = vec![e.paths.bundle.as_path(), folder.as_path()];
+    all.extend(others.iter().map(PathBuf::as_path));
+    let f = Images::new(&all);
+    let l = lock_all(&f, &e.paths, true).unwrap();
+    assert_eq!(l.locked, vec![path_str(&e.paths.bundle), path_str(&folder)]);
+    assert!(l.failed.is_empty());
+    assert_eq!(
+        *f.detached.borrow(),
+        vec![
+            vec!["detach", "/dev/disk4", "-force"],
+            vec!["detach", "/dev/disk5", "-force"],
+        ]
+    );
+    assert_eq!(
+        f.open_paths(),
+        others.iter().map(|p| path_str(p)).collect::<Vec<_>>()
+    );
+    assert!(e.paths.bundle.exists(), "nothing deleted");
+}
+
+#[test]
+fn lock_all_reports_the_image_that_resists() {
+    let e = env();
+    let a = e.home.join("A.coffre/Contenu.sparsebundle");
+    let b = e.home.join("B.coffre/Contenu.sparsebundle");
+    let mut f = Images::new(&[&a, &e.paths.bundle, &b]);
+    f.stubborn = vec![4];
+    let args = VaultArgs {
+        bundle: None,
+        mountpoint: None,
+        action: VaultCmd::LockAll { force: false },
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let mut io = Output {
+        out: &mut out,
+        err: &mut err,
+        progress: false,
+        is_root: false,
+    };
+    let code = run_with(true, &mut io, &args, &f, &mut Passwords::Tty, &e.home).unwrap();
+    assert_ne!(code, 0);
+    let l: LockAll = serde_json::from_slice(&out).unwrap();
+    assert_eq!(l.locked, vec![path_str(&e.paths.bundle), path_str(&b)]);
+    assert_eq!(l.failed.len(), 1);
+    assert_eq!(l.failed[0].path, path_str(&a));
+    assert!(l.failed[0].message.contains("encore ouverts"));
+    // Three passes on the stubborn image, one for each of the others.
+    assert_eq!(f.detached.borrow().len(), 5);
+}
+
+#[test]
+fn lock_all_is_not_held_up_by_an_image_that_hangs() {
+    let e = env();
+    let a = e.home.join("A.coffre/Contenu.sparsebundle");
+    let b = e.home.join("B.coffre/Contenu.sparsebundle");
+    let mut f = Images::new(&[&a, &e.paths.bundle, &b]);
+    f.stuck = vec![4];
+    let l = lock_all(&f, &e.paths, true).unwrap();
+    assert_eq!(l.locked, vec![path_str(&e.paths.bundle), path_str(&b)]);
+    assert_eq!(l.failed.len(), 1);
+    assert_eq!(l.failed[0].path, path_str(&a));
+    assert!(l.failed[0].message.contains("délai dépassé"));
+}
+
+#[test]
+fn lock_all_ends_before_the_app_gives_up() {
+    // The slowest start still leaves room for one pass, and never for one too many.
+    assert!(lock_all_pass_fits(
+        T_RESOLVE + T_INFO + tools::KILL_GRACE + Duration::from_secs(1)
+    ));
+    assert!(!lock_all_pass_fits(Duration::from_secs(35)));
+}
+
+#[test]
+fn lock_all_finds_the_vault_behind_a_symlink() {
+    let mut e = env();
+    make_bundle(&e.paths.bundle);
+    // Like `/var` → `/private/var`: hdiutil gives the resolved path.
+    let f = Images::new(&[&e.paths.bundle]);
+    let resolved = path_str(&e.paths.bundle);
+    let link = e.home.with_file_name("lien");
+    std::os::unix::fs::symlink(&e.home, &link).unwrap();
+    e.paths.bundle = VaultPaths::default_bundle(&link);
+    assert_eq!(lock_all(&f, &e.paths, true).unwrap().locked, vec![resolved]);
+}
+
+#[test]
+fn lock_all_counts_an_image_already_gone_as_locked() {
+    let e = env();
+    let mut f = Images::new(&[&e.paths.bundle]);
+    f.gone = vec![4];
+    let l = lock_all(&f, &e.paths, false).unwrap();
+    assert_eq!(l.locked, vec![path_str(&e.paths.bundle)]);
+    assert!(l.failed.is_empty());
+    assert_eq!(f.detached.borrow().len(), 1);
+}
+
+#[test]
+fn lock_all_with_nothing_open() {
+    let e = env();
+    let f = Images::default();
+    assert_eq!(lock_all(&f, &e.paths, true).unwrap(), LockAll::default());
+    assert!(f.detached.borrow().is_empty());
+    assert_eq!(f.reads.get(), 1);
+}
+
+#[test]
+fn lock_all_does_not_claim_success_without_a_last_read() {
+    let e = env();
+    let mut f = Images::new(&[&e.paths.bundle]);
+    f.info_fails_from = Some(1);
+    let l = lock_all(&f, &e.paths, true).unwrap();
+    assert!(l.locked.is_empty());
+    assert_eq!(l.failed.len(), 1);
+    assert!(l.failed[0].message.contains("non confirmé"));
+    // No second detach from a stale device number.
+    assert_eq!(f.detached.borrow().len(), 1);
+    // The very first read failing is an ordinary error.
+    let mut f = Images::new(&[&e.paths.bundle]);
+    f.info_fails_from = Some(0);
+    assert!(matches!(
+        lock_all(&f, &e.paths, true),
+        Err(VaultError::Tool(_))
+    ));
 }

@@ -200,6 +200,10 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
     if let Command::Document(args) = &cli.command {
         return crate::document::command::run(cli, io, args);
     }
+    // Panic button: takes a failed connection too, to say how to get the network back.
+    if let Command::Panic { action } = &cli.command {
+        return crate::panic::run(cli, io, connect(cli), *action);
+    }
     let mut c = connect(cli)?;
     match &cli.command {
         Command::Vpn { action } => return crate::protect::vpn(cli, io, &mut c, action),
@@ -648,6 +652,8 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
         Command::Clean(args) => return crate::clean::command::run(cli, io, args),
         // Ouverture sûre de documents (handled above, before connecting).
         Command::Document(args) => return crate::document::command::run(cli, io, args),
+        // Panic button (handled above, before connecting).
+        Command::Panic { action } => return crate::panic::run(cli, io, Ok(c), *action),
     }
     Ok(EXIT_OK)
 }

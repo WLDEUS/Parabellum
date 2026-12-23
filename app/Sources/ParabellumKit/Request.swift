@@ -210,6 +210,14 @@ public enum Request: Sendable, Equatable {
     /// Restore what travel mode changed. Admin. → `TravelStatus`
     case travelDisable
 
+    // Panic button
+    /// → `PanicStatus`
+    case panicStatus
+    /// Cuts every network connection (loopback excepted) until restored or the Mac restarts. → `PanicStatus`
+    case panicCutNetwork
+    /// Admin. → `PanicStatus`
+    case panicRestoreNetwork
+
     // Traces of this Mac
     /// Names of the Mac, Bonjour setting, kind of Wi-Fi address. → `IdentityStatus`
     case identityStatus
@@ -317,6 +325,10 @@ public enum Request: Sendable, Equatable {
         case .travelStatus: return "travel_status"
         case .travelEnable: return "travel_enable"
         case .travelDisable: return "travel_disable"
+        // Panic button
+        case .panicStatus: return "panic_status"
+        case .panicCutNetwork: return "panic_cut_network"
+        case .panicRestoreNetwork: return "panic_restore_network"
         // Traces of this Mac
         case .identityStatus: return "identity_status"
         case .identityMask: return "identity_mask"
@@ -345,6 +357,9 @@ public enum Request: Sendable, Equatable {
         // Travel mode
         case .travelStatus:
             return false
+        // Panic button
+        case .panicStatus:
+            return false
         case let .privacyGetProfile(reveal):
             return reveal
         default:
@@ -369,6 +384,9 @@ public enum Request: Sendable, Equatable {
             return true
         // Travel mode
         case .travelDisable:
+            return true
+        // Panic button
+        case .panicRestoreNetwork:
             return true
         // Traces of this Mac
         case .identityRestore:
@@ -425,6 +443,9 @@ public enum Request: Sendable, Equatable {
             break
         // Travel mode
         case .travelStatus, .travelEnable, .travelDisable:
+            break
+        // Panic button
+        case .panicStatus, .panicCutNetwork, .panicRestoreNetwork:
             break
         // Traces of this Mac
         case .identityStatus, .identityRestore:
