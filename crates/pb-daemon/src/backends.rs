@@ -502,6 +502,7 @@ impl Dns for NullDns {
             enabled: cfg.dns.enabled,
             listen: cfg.dns.listen.clone(),
             message: Some("blocage DNS indisponible".into()),
+            private_relay: cfg.dns.private_relay,
             ..Default::default()
         }
     }

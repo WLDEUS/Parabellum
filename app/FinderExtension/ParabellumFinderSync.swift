@@ -44,6 +44,9 @@ final class ParabellumFinderSync: FIFinderSync {
             sub.addItem(.separator())
         }
         add(String(localized: "Analyser"), "magnifyingglass", #selector(scan(_:)))
+        if let single, single.pathExtension.lowercased() == "pdf", !Self.isFolder(single) {
+            add(String(localized: "Ouvrir en version sûre…"), "doc.badge.ellipsis", #selector(safeDocument(_:)))
+        }
         if !items.contains(where: Self.isFolder) {
             add(String(localized: "Supprimer les métadonnées"), "eye.slash", #selector(cleanMetadata(_:)))
         }
@@ -89,4 +92,5 @@ final class ParabellumFinderSync: FIFinderSync {
     @objc func shred(_ sender: AnyObject?) { open("shred", selection) }
     @objc func openCoffre(_ sender: AnyObject?) { openCoffreLink("open") }
     @objc func lockCoffre(_ sender: AnyObject?) { openCoffreLink("lock") }
+    @objc func safeDocument(_ sender: AnyObject?) { open("document", Array(selection.prefix(1))) }
 }

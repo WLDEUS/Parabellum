@@ -90,6 +90,7 @@ pub trait System: Send + Sync + 'static {
         args: &[&str],
         timeout: Duration,
     ) -> Result<CmdOutput, String>;
+    // The defaults below (VPN key) refuse: the test doubles of other features don't need them.
     /// Same with extra environment variables (secrets go there, never in `args`).
     async fn run_with_env(
         &self,
@@ -97,7 +98,10 @@ pub trait System: Send + Sync + 'static {
         args: &[&str],
         env: &[(&str, &str)],
         timeout: Duration,
-    ) -> Result<CmdOutput, String>;
+    ) -> Result<CmdOutput, String> {
+        let _ = (program, args, env, timeout);
+        Err("non disponible".into())
+    }
     /// Same, in the console user's bootstrap namespace (`launchctl asuser <uid> program args…`).
     async fn run_as_console_user(
         &self,
@@ -123,26 +127,50 @@ pub trait System: Send + Sync + 'static {
         args: &[String],
         log: &Path,
         account: &SshAccount,
-    ) -> Result<Box<dyn ProcessHandle>, String>;
+    ) -> Result<Box<dyn ProcessHandle>, String> {
+        let _ = (program, args, log, account);
+        Err("non disponible".into())
+    }
     /// Unprivileged account of the VPN-key `sshd`.
-    fn ssh_account(&self) -> Result<SshAccount, String>;
+    fn ssh_account(&self) -> Result<SshAccount, String> {
+        Err("non disponible".into())
+    }
     /// Unprivileged account of the proxy of the guest keys. As root it shares neither uid nor group with the one of
     /// `sshd`, whose files (host key) it must not read.
-    fn guest_account(&self) -> Result<SshAccount, String>;
+    fn guest_account(&self) -> Result<SshAccount, String> {
+        Err("non disponible".into())
+    }
     /// Bytes an ordinary account may still write on the volume of `dir` (`None`: unknown).
-    fn free_space(&self, dir: &Path) -> Option<u64>;
-    /// IPv4 networks (first address, prefix length) this Mac has an address in.
-    fn local_networks(&self) -> Vec<(Ipv4Addr, u8)>;
+    fn free_space(&self, dir: &Path) -> Option<u64> {
+        let _ = dir;
+        None
+    }
+    /// IPv4 networks (first address, prefix length) this Mac has an address in. Default: all of them, refused.
+    fn local_networks(&self) -> Vec<(Ipv4Addr, u8)> {
+        vec![(Ipv4Addr::UNSPECIFIED, 0)]
+    }
     /// uid of the process listening on exactly 127.0.0.1:`port` (`None`: nobody, or several users).
-    async fn tcp_listener_uid(&self, port: u16) -> Option<u32>;
+    async fn tcp_listener_uid(&self, port: u16) -> Option<u32> {
+        let _ = port;
+        None
+    }
     /// Processes listening on exactly 127.0.0.1:`port`, 0 for one that cannot be identified (`None`: unknown).
-    async fn tcp_listener_pids(&self, port: u16) -> Option<Vec<u32>>;
+    async fn tcp_listener_pids(&self, port: u16) -> Option<Vec<u32>> {
+        let _ = port;
+        None
+    }
     /// Remote address of the connection accepted on `accept_port` by the very process that listens on
     /// 127.0.0.1:`port` (`None`: unknown or ambiguous).
-    async fn tcp_listener_peer(&self, port: u16, accept_port: u16) -> Option<IpAddr>;
+    async fn tcp_listener_peer(&self, port: u16, accept_port: u16) -> Option<IpAddr> {
+        let _ = (port, accept_port);
+        None
+    }
     /// Remote ports of the connections established with local port `port`, whatever the remote address (`None`:
     /// unknown).
-    async fn tcp_peer_ports(&self, port: u16) -> Option<Vec<u16>>;
+    async fn tcp_peer_ports(&self, port: u16) -> Option<Vec<u16>> {
+        let _ = port;
+        None
+    }
     /// Does process `pid` run the executable `exe`? (stale pid files)
     fn process_runs(&self, pid: i32, exe: &Path) -> bool;
     /// Send a signal.

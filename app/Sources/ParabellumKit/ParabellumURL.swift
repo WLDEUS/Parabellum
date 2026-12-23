@@ -37,6 +37,8 @@ public enum ParabellumURLAction: Equatable, Sendable {
     case openCoffre(path: String)
     /// `parabellum://coffre/lock?path=/x.coffre`
     case lockCoffre(path: String)
+    /// `parabellum://document?path=/x.pdf`: offers to convert the PDF into an image-only copy (a click is needed).
+    case safeDocument(path: String)
 }
 
 public struct ParabellumURLError: Error, Equatable, LocalizedError, Sendable {
@@ -130,6 +132,8 @@ public enum ParabellumURL {
             return singlePath(String(localized: "Indiquez le dossier chiffré : parabellum://coffre/open?path=/x.coffre")).map { .openCoffre(path: $0) }
         case ["coffre", "lock"]:
             return singlePath(String(localized: "Indiquez le dossier chiffré : parabellum://coffre/lock?path=/x.coffre")).map { .lockCoffre(path: $0) }
+        case ["document"]:
+            return singlePath(String(localized: "Indiquez le PDF : parabellum://document?path=/chemin/absolu")).map { .safeDocument(path: $0) }
         case ["scan"]:
             if let e = only(["path"]) {
                 return .failure(e)
@@ -265,9 +269,10 @@ extension ParabellumURLAction {
         case .pause(let minutes): return .setProtection(pausedMinutes: minutes)
         case .dnsPause(let minutes): return .dnsPause(minutes: minutes)
         // The Finder actions never act on a link alone: each opens its own window (encrypt, shred) or
-        // only creates copies (clean) / opens or locks an encrypted folder.
+        // only creates copies (clean) / opens or locks an encrypted folder. A document link only fills in
+        // the card: nothing is converted or opened without a click.
         case .scan, .scanDownloads, .vpnConnect, .travelOn, .resume, .dnsResume, .update, .open,
-             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre: return nil
+             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre, .safeDocument: return nil
         }
     }
 

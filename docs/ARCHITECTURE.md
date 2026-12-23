@@ -108,6 +108,20 @@
   partage d'écran vérifiés chaque jour (outils système, chemins absolus, délais) ; alerte dédupliquée par réglage
   à corriger, résolue automatiquement une fois corrigé (`parabellum posture`, carte « Sécurité de macOS »).
 - **DNS en mode fail-open** : si dnscrypt-proxy tombe, le daemon restaure les DNS d'origine pour ne jamais couper Internet.
+- **Relais DNS privé** (`dns.private_relay`, désactivé par défaut) : Anonymized DNSCrypt, résolveurs (Quad9, dnscry.pt)
+  et relais (CryptoStorm, Frank Denis) épinglés et d'opérateurs différents. Ce qu'il cache : ton adresse IP au
+  résolveur ; le relais voit l'adresse, pas les noms demandés. Ce qu'il ne cache pas : ton fournisseur d'accès voit
+  toujours les sites visités par les connexions elles-mêmes, et un relais et un résolveur de connivence pourraient
+  recouper leurs données. Ce n'est pas un VPN. La disponibilité passe avant : après deux contrôles ratés (quatre au
+  premier démarrage), le proxy repart en DNS chiffré direct vers `upstream_servers`, qui voient l'adresse IP, puis le
+  fail-open ci-dessus s'applique. Un second proxy de courte durée, sur un autre port local, vérifie les relais avant
+  d'y revenir (60 s, puis délai doublé jusqu'à 30 min). C'est donc une amélioration, pas une garantie : `relay_active`
+  (`parabellum dns status`) dit si le relais est vraiment utilisé, après relecture du DNS de chaque service réseau
+  actif et des résolveurs par défaut réellement en service (`scutil --dns`, chaque minute : un VPN qui les remplace le
+  fait passer à faux). Limite : un profil de DNS chiffré, une app qui fait son propre DNS (navigateur en DoH) ou un DNS
+  réservé à certains domaines contourne Parabellum sans que ce contrôle le voie. `skip_incompatible = true` et
+  `direct_cert_fallback = false` sont indispensables : par défaut, dnscrypt-proxy peut abandonner le relais et
+  interroger le résolveur directement.
 - **VPN open source plutôt que Shadowrocket** : Shadowrocket n'a ni API ni CLI. Le daemon fait tourner sing-box
   (GPL-3.0, mêmes protocoles) avec une interface TUN et une route stricte, depuis un profil importé (lien de partage,
   abonnement, `.conf` WireGuard) ; les noms d'hôte des serveurs sont résolus à l'avance pour que le kill switch les
@@ -117,6 +131,10 @@
 - **Kill switch pf sans toucher à `/etc/pf.conf`** : règles dans l'ancre `com.apple/250.Parabellum` (évaluée par la
   configuration d'Apple), pf activé par jeton (`pfctl -E` / `-X`). Fail-open : l'ancre est vidée quand le daemon
   s'arrête ou quand le VPN n'est plus voulu.
+- **Bouton panique, ancre pf à part** : `com.apple/000.ParabellumPanic`, évaluée avant celle du kill switch. La
+  coupure n'est annoncée qu'une fois vérifiée dans pf. Elle survit à un arrêt ou à un plantage du daemon, jamais à un
+  redémarrage du Mac (`kern.bootsessionuuid` noté dans `netcut.json`). Couper ne demande pas de mot de passe et
+  n'est pas possible par la CLI ; rétablir demande un administrateur.
 - **Réseaux identifiés par la MAC de leur box** (`gw:<MAC>`) : marche en Ethernet et sans autorisation de localisation
   (que macOS 14+ exige pour lire le nom du Wi-Fi). Base du mode « réseaux non fiables » et de la détection d'ARP spoofing.
   Limite connue : une MAC se copie. Un point d'accès hostile qui reprendrait la MAC LAN de ta box serait pris pour

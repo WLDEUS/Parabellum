@@ -238,6 +238,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var cleaning = CleaningStore(model: self)
     @ObservationIgnored private(set) lazy var intelligence = IntelligenceStore(model: self)
     @ObservationIgnored private(set) lazy var travel = TravelStore(model: self)
+    @ObservationIgnored private(set) lazy var panic = PanicStore(model: self)
     @ObservationIgnored private(set) lazy var macTraces = IdentityStore(model: self)
     // Activity report (period picker, PDF export).
     @ObservationIgnored private(set) lazy var reports = ReportStore(model: self)

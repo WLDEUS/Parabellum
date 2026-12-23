@@ -682,6 +682,19 @@ pub fn dns(d: &DnsStatus) -> String {
             d.managed_services.join(", ")
         );
     }
+    if d.private_relay {
+        let _ = writeln!(
+            o,
+            "Relais privé : {}",
+            if d.relay_active {
+                "utilisé"
+            } else if d.running && !d.managed_services.is_empty() {
+                "non garanti pour l'instant : le résolveur peut voir ton adresse IP"
+            } else {
+                "non utilisé (DNS d'origine)"
+            }
+        );
+    }
     if let Some(m) = &d.message {
         let _ = writeln!(o, "{m}");
     }
@@ -1002,6 +1015,27 @@ mod tests {
         assert!(o.contains("À CORRIGER") && o.contains("Corrections") && o.contains("Coupe-feu"));
         assert!(posture(&[]).contains("macOS"));
         assert_eq!(origin(ScanOrigin::Spyware), "anti-spyware");
+    }
+
+    #[test]
+    fn dns_relay_line() {
+        let mut d = DnsStatus {
+            enabled: true,
+            running: true,
+            ..Default::default()
+        };
+        assert!(!dns(&d).contains("Relais privé"));
+        d.private_relay = true;
+        assert!(dns(&d).contains("Relais privé : non utilisé (DNS d'origine)\n"));
+        d.managed_services = vec!["Wi-Fi".into()];
+        assert!(dns(&d).contains(
+            "Relais privé : non garanti pour l'instant : le résolveur peut voir ton adresse IP\n"
+        ));
+        d.relay_active = true;
+        assert!(dns(&d).contains("Relais privé : utilisé\n"));
+        d.relay_active = false;
+        d.running = false;
+        assert!(dns(&d).contains("Relais privé : non utilisé (DNS d'origine)\n"));
     }
 
     #[test]

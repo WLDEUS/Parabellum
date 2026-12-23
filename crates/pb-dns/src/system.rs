@@ -15,6 +15,7 @@ use std::time::Duration;
 pub const NETWORKSETUP: &str = "/usr/sbin/networksetup";
 pub const DSCACHEUTIL: &str = "/usr/bin/dscacheutil";
 pub const KILLALL: &str = "/usr/bin/killall";
+pub const SCUTIL: &str = "/usr/sbin/scutil";
 
 /// Current saved-dns.json format version.
 pub const SAVED_DNS_VERSION: u32 = 1;
@@ -150,6 +151,45 @@ pub fn parse_dns_servers(out: &str) -> Result<Vec<String>, String> {
     Ok(v)
 }
 
+/// Nameservers of the default resolvers in `scutil --dns`: first section only, resolvers with a `domain`
+/// (mDNS, per-domain DNS of a VPN) skipped. What cannot be a plain "address, port 53" is kept as text, so
+/// that it never passes for ours.
+pub fn parse_default_resolvers(out: &str) -> Vec<String> {
+    let mut servers = Vec::new();
+    let mut cur = Vec::new();
+    let mut has_domain = false;
+    for line in out.lines().map(str::trim) {
+        if line.starts_with("DNS configuration (for scoped queries)") {
+            break;
+        }
+        if line.starts_with("resolver #") {
+            if !std::mem::take(&mut has_domain) {
+                servers.append(&mut cur);
+            }
+            cur.clear();
+            continue;
+        }
+        let Some((key, value)) = line.split_once(" : ") else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        if key == "domain" {
+            has_domain = true;
+        } else if key.starts_with("nameserver[") {
+            cur.push(match value.parse::<std::net::IpAddr>() {
+                Ok(ip) => ip.to_string(),
+                Err(_) => value.to_string(),
+            });
+        } else if key == "port" && value != "53" {
+            cur.push(format!("port {value}"));
+        }
+    }
+    if !has_domain {
+        servers.append(&mut cur);
+    }
+    servers
+}
+
 /// True when `current` is non-empty and made only of `ours` (the local proxy addresses).
 pub fn is_ours(current: &[String], ours: &[String]) -> bool {
     !current.is_empty() && current.iter().all(|c| ours.iter().any(|o| o == c))
@@ -172,6 +212,10 @@ pub(crate) struct FakeNet {
     pub(crate) fail_list: bool,
     /// `networksetup -setdnsservers` fails for every service.
     pub(crate) fail_set: bool,
+    /// Same, for these services only.
+    pub(crate) fail_set_for: std::collections::BTreeSet<String>,
+    /// Resolvers really used, when a VPN overrides the services' own (`None`: those of the services).
+    pub(crate) effective: Option<Vec<String>>,
 }
 
 /// Where system DNS changes go.
@@ -257,6 +301,30 @@ impl Backend {
         }
     }
 
+    /// Default resolvers macOS really uses. A VPN app (NetworkExtension) replaces them without touching the
+    /// services that `networksetup` shows.
+    pub(crate) async fn effective_dns(&self) -> Result<Vec<String>, DnsError> {
+        match self {
+            Backend::Mac => {
+                let out =
+                    crate::process::run(Path::new(SCUTIL), &["--dns"], Duration::from_secs(10))
+                        .await?;
+                if out.code != Some(0) {
+                    return Err(DnsError::Command("scutil --dns".into()));
+                }
+                Ok(parse_default_resolvers(&out.text()))
+            }
+            Backend::Noop => Ok(Vec::new()),
+            #[cfg(test)]
+            Backend::Fake(f) => {
+                let f = f.lock().unwrap();
+                Ok(f.effective
+                    .clone()
+                    .unwrap_or_else(|| f.services.values().flatten().cloned().collect()))
+            }
+        }
+    }
+
     /// Empty `servers` ⇒ `Empty` (back to DHCP).
     pub(crate) async fn set_dns(&self, svc: &str, servers: &[String]) -> Result<(), DnsError> {
         match self {
@@ -274,7 +342,7 @@ impl Backend {
             Backend::Fake(f) => {
                 let mut f = f.lock().unwrap();
                 f.set_calls.push((svc.to_string(), servers.to_vec()));
-                if f.fail_set {
+                if f.fail_set || f.fail_set_for.contains(svc) {
                     return Err(DnsError::Command("networksetup : délai dépassé".into()));
                 }
                 match f.services.get_mut(svc) {
@@ -355,6 +423,25 @@ mod tests {
         assert!(is_ours(&ours, &ours));
         assert!(!is_ours(&[], &ours));
         assert!(!is_ours(&["127.0.0.1".into(), "1.1.1.1".into()], &ours));
+    }
+
+    #[test]
+    fn parses_default_resolvers() {
+        let ours = "DNS configuration\n\nresolver #1\n  search domain[0] : lan\n  nameserver[0] : 127.0.0.1\n  if_index : 14 (en0)\n  flags    : Request A records\n  reach    : 0x00030002 (Reachable,Local Address,Directly Reachable Address)\n\nresolver #2\n  domain   : local\n  options  : mdns\n  timeout  : 5\n\nresolver #3\n  domain   : corp.example\n  nameserver[0] : 10.0.0.53\n\nDNS configuration (for scoped queries)\n\nresolver #1\n  nameserver[0] : 192.168.1.1\n";
+        assert_eq!(parse_default_resolvers(ours), ["127.0.0.1"]);
+        // A VPN app: its resolver comes first, ours may follow.
+        let vpn = "DNS configuration\n\nresolver #1\n  nameserver[0] : 10.2.0.1\n  nameserver[1] : fd00::1\n\nresolver #2\n  nameserver[0] : 127.0.0.1\n";
+        assert_eq!(
+            parse_default_resolvers(vpn),
+            ["10.2.0.1", "fd00::1", "127.0.0.1"]
+        );
+        // Another local proxy, on another port, is not us.
+        let other = "resolver #1\n  nameserver[0] : 127.0.0.1\n  port     : 5353\n";
+        assert!(!is_ours(
+            &parse_default_resolvers(other),
+            &["127.0.0.1".into()]
+        ));
+        assert!(parse_default_resolvers("No DNS configuration available\n").is_empty());
     }
 
     #[test]
