@@ -54,7 +54,7 @@ Compteurs : action 237, ipc 93, screen 18, sheet 12, tab 18, view 148
 | `view:ChangePasswordSheet` | app/Sources/Parabellum/Views/VaultView.swift:887 | `view:VaultView` | — |
 | `view:CleaningCategoryCard` | app/Sources/Parabellum/Views/CleaningView.swift:270 | `view:CleaningView` | Pill |
 | `view:CleaningView` | app/Sources/Parabellum/Views/CleaningView.swift:6 | `screen:cleaning` | CleaningCategoryCard, Card, RefreshButton, StatTile |
-| `view:ComplaintSheet` | app/Sources/Parabellum/Views/PrivacyView.swift:783 | `view:RequestsCard` | — |
+| `view:ComplaintSheet` | app/Sources/Parabellum/Views/PrivacyView.swift:792 | `view:RequestsCard` | — |
 | `view:ComponentsView` | app/Sources/Parabellum/Views/ComponentsView.swift:4 | `screen:components` | DataUnavailableView, Pill, RefreshButton |
 | `view:CreateVaultCard` | app/Sources/Parabellum/Views/VaultView.swift:229 | `view:VaultView` | Card |
 | `view:DailyActivityChart` | app/Sources/Parabellum/Views/ReportCharts.swift:53 | `view:ReportView` | — |

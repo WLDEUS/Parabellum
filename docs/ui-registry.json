@@ -4542,7 +4542,7 @@
    "title": "RequestRow",
    "file": "app/Sources/Parabellum/Views/PrivacyView.swift",
    "line": 670,
-   "end_line": 781,
+   "end_line": 790,
    "children": [
     "view:Pill"
    ],
@@ -4563,8 +4563,8 @@
    "kind": "view",
    "title": "ComplaintSheet",
    "file": "app/Sources/Parabellum/Views/PrivacyView.swift",
-   "line": 783,
-   "end_line": 822,
+   "line": 792,
+   "end_line": 831,
    "children": [],
    "actions": [
     "action:AppModel.copyToPasteboard",
@@ -4579,7 +4579,7 @@
    "kind": "sheet",
    "title": "ComplaintSheet",
    "file": "app/Sources/Parabellum/Views/PrivacyView.swift",
-   "line": 783,
+   "line": 792,
    "view": "view:ComplaintSheet",
    "presented_by": [
     "view:RequestsCard"

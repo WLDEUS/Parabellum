@@ -1156,6 +1156,7 @@
 "Ouvert" = "Open";
 "Ouverte" = "Open";
 "Ouvertes" = "Open";
+"Ouvre dans Mail une réponse prête à relire. Rien n'est envoyé sans toi." = "Opens a reply in Mail, ready to review. Nothing is sent without you.";
 "Ouvre l'e-mail prêt à envoyer dans Mail (autorisation administrateur : il contient ton identité)" = "Opens the ready-to-send e-mail in Mail (administrator authorization: it contains your identity)";
 "Ouvrez Parabellum une fois pour afficher l'état." = "Open Parabellum once to show the status.";
 "Ouvrir" = "Open";
@@ -1387,6 +1388,7 @@
 "Réglages…" = "Settings…";
 "Réinitialiser" = "Reset";
 "Réinitialiser les filtres" = "Reset the filters";
+"Répondre" = "Reply";
 "Réponse" = "Reply";
 "Réponse : %@%@" = "Reply: %@%@";
 "Réponse automatique" = "Automatic reply";
