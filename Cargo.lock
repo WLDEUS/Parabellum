@@ -3926,6 +3926,7 @@ dependencies = [
  "clap",
  "core-foundation",
  "filetime",
+ "flate2",
  "hex",
  "libc",
  "pb-core",

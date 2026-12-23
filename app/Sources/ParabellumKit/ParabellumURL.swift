@@ -40,6 +40,8 @@ public enum ParabellumURLAction: Equatable, Sendable {
     /// `parabellum://receive#v=1&o=…&k=…`: opens the « Transfert » screen with the link filled in; nothing
     /// is downloaded without the user's consent. The link holds the decryption key: never logged nor shown.
     case receiveTransfer(link: String)
+    /// `parabellum://document?path=/x.pdf`: offers to convert the PDF into an image-only copy (a click is needed).
+    case safeDocument(path: String)
 }
 
 public struct ParabellumURLError: Error, Equatable, LocalizedError, Sendable {
@@ -142,6 +144,8 @@ public enum ParabellumURL {
             return singlePath(String(localized: "Indiquez le dossier chiffré : parabellum://coffre/open?path=/x.coffre")).map { .openCoffre(path: $0) }
         case ["coffre", "lock"]:
             return singlePath(String(localized: "Indiquez le dossier chiffré : parabellum://coffre/lock?path=/x.coffre")).map { .lockCoffre(path: $0) }
+        case ["document"]:
+            return singlePath(String(localized: "Indiquez le PDF : parabellum://document?path=/chemin/absolu")).map { .safeDocument(path: $0) }
         case ["scan"]:
             if let e = only(["path"]) {
                 return .failure(e)
@@ -310,10 +314,10 @@ extension ParabellumURLAction {
         case .pause(let minutes): return .setProtection(pausedMinutes: minutes)
         case .dnsPause(let minutes): return .dnsPause(minutes: minutes)
         // The Finder actions never act on a link alone: each opens its own window (encrypt, shred) or
-        // only creates copies (clean) / opens or locks an encrypted folder. A transfer link only fills in
-        // the « Transfert » screen.
+        // only creates copies (clean) / opens or locks an encrypted folder. A document link only fills in
+        // the card and a transfer link the « Transfert » screen: nothing starts without a click.
         case .scan, .scanDownloads, .vpnConnect, .travelOn, .resume, .dnsResume, .update, .open,
-             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre, .receiveTransfer: return nil
+             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre, .safeDocument, .receiveTransfer: return nil
         }
     }
 

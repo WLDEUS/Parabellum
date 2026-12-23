@@ -2,7 +2,7 @@
 
 use crate::lists::{render_name_file, ListBuilder};
 use crate::packet::probe;
-use crate::proxy_config::{parse_listen, render, ProxyConfigParams};
+use crate::proxy_config::{parse_listen, render, render_relay_check, ProxyConfigParams, Upstream};
 use crate::system::{
     is_ours, is_unknown_service_error, load_saved, write_saved, Backend, SavedDns, SavedState,
 };
@@ -16,6 +16,7 @@ use pb_core::config::DnsConfig;
 use pb_core::model::DnsStatus;
 use pb_core::paths::Paths;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,12 +35,23 @@ pub struct ListsState {
     pub truncated: bool,
 }
 
+/// How the proxy reaches the resolvers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Encrypted, straight to `dns.upstream_servers` (they see our IP address).
+    Direct,
+    /// Through relays only (`dns.private_relay`).
+    Relay,
+}
+
 /// Live information shared with the supervisor.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RuntimeInfo {
     pub(crate) message: Option<String>,
     pub(crate) failed_open: bool,
     pub(crate) listen: Option<String>,
+    /// Last health check: healthy, in relay mode, with the system DNS applied.
+    pub(crate) relay_active: bool,
 }
 
 /// System-wide DNS blocking manager. Share it in an `Arc` with the [`crate::DnsSupervisor`].
@@ -48,6 +60,8 @@ pub struct DnsManager {
     backend: Backend,
     proxy_user: Option<String>,
     switch_lock: tokio::sync::Mutex<()>,
+    /// Saved services which could not be pointed at the proxy: retried by the periodic pass.
+    unset: std::sync::Mutex<BTreeSet<String>>,
     runtime: std::sync::Mutex<RuntimeInfo>,
     /// Ancestors checked by the trust policy stop here (`/` in production; a temp dir in tests).
     trust_boundary: PathBuf,
@@ -180,6 +194,7 @@ impl DnsManager {
             backend,
             proxy_user,
             switch_lock: tokio::sync::Mutex::new(()),
+            unset: std::sync::Mutex::new(BTreeSet::new()),
             runtime: std::sync::Mutex::new(RuntimeInfo::default()),
             trust_boundary: PathBuf::from("/"),
             blocked_24h: TtlCell::new(BLOCKED_COUNT_TTL),
@@ -230,6 +245,11 @@ impl DnsManager {
         Ok(info.canonical)
     }
 
+    /// `dns/relay-check.pid`: pid of the trial proxy.
+    pub(crate) fn relay_check_pidfile_path(&self) -> PathBuf {
+        self.dns_dir().join(crate::RELAY_CHECK_PIDFILE)
+    }
+
     // ----- paths -----
 
     pub fn dns_dir(&self) -> PathBuf {
@@ -278,6 +298,12 @@ impl DnsManager {
         }
     }
 
+    /// The previous DNS servers are saved (even unreadable): the system DNS may point at the proxy, possibly
+    /// since a run that crashed.
+    pub(crate) fn has_saved_dns(&self) -> bool {
+        load_saved(&self.saved_dns_path()) != SavedState::Absent
+    }
+
     // ----- lists & config -----
 
     /// Merge the bundle lists (`<bundle>/dns/{malware,ads,trackers}.txt` per `block_*`, minus
@@ -313,8 +339,8 @@ impl DnsManager {
         Ok(())
     }
 
-    /// Write `dns/dnscrypt-proxy.toml` (and prepare `dns/runtime/`). Returns its path.
-    pub fn write_proxy_config(&self, cfg: &DnsConfig) -> Result<PathBuf, DnsError> {
+    /// Prepare `dns/runtime/` and render `dns/dnscrypt-proxy.toml`.
+    fn render_proxy_config(&self, cfg: &DnsConfig, mode: Mode) -> Result<String, DnsError> {
         std::fs::create_dir_all(self.dns_dir())?;
         self.ensure_runtime_dir()?;
         let (b, a, rt) = (
@@ -322,25 +348,67 @@ impl DnsManager {
             self.dns_dir().join(ALLOWED_NAMES_FILE),
             self.runtime_dir(),
         );
-        let text = render(&ProxyConfigParams {
+        render(&ProxyConfigParams {
             listen: &cfg.listen,
-            server_names: &cfg.upstream_servers,
+            upstream: match mode {
+                Mode::Direct => Upstream::Direct(&cfg.upstream_servers),
+                Mode::Relay => Upstream::Relay,
+            },
             blocked_names_file: &b,
             allowed_names_file: &a,
             runtime_dir: &rt,
             user_name: self.proxy_user.as_deref(),
-        })?;
+        })
+    }
+
+    /// Write `dns/dnscrypt-proxy.toml` (and prepare `dns/runtime/`). Returns its path.
+    /// Only for the supervisor, right before it spawns the proxy: another writer could swap the mode
+    /// under a starting proxy, and `relay_active` would lie.
+    pub(crate) fn write_proxy_config(
+        &self,
+        cfg: &DnsConfig,
+        mode: Mode,
+    ) -> Result<PathBuf, DnsError> {
+        let text = self.render_proxy_config(cfg, mode)?;
         let path = self.proxy_config_path();
         crate::fsutil::atomic_write(&path, text.as_bytes(), 0o644)?;
         Ok(path)
     }
 
-    /// Make sure lists + config exist (lists are built from `db/current` if missing).
+    /// Write `dns/relay-check.toml`, the configuration of the trial proxy. Returns its path.
+    pub(crate) fn write_relay_check_config(&self, listen: SocketAddr) -> Result<PathBuf, DnsError> {
+        self.ensure_runtime_dir()?;
+        let text = render_relay_check(
+            &listen.to_string(),
+            &self.runtime_dir(),
+            self.proxy_user.as_deref(),
+        )?;
+        let path = self.dns_dir().join(crate::RELAY_CHECK_CONFIG_FILE);
+        // Read again by the proxy once it runs as `proxy_user`.
+        let gid = match &self.proxy_user {
+            Some(user) => Some(
+                lookup_user(user)
+                    .ok_or_else(|| DnsError::Config(format!("utilisateur {user} introuvable")))?
+                    .1,
+            ),
+            None => None,
+        };
+        write_private(&path, text.as_bytes(), gid)?;
+        Ok(path)
+    }
+
+    /// Make sure the lists exist (built from `db/current` if missing) and write the proxy config.
     pub(crate) async fn prepare(
         &self,
         cfg: &DnsConfig,
         force_lists: bool,
+        mode: Mode,
     ) -> Result<PathBuf, DnsError> {
+        self.prepare_lists(cfg, force_lists).await?;
+        self.write_proxy_config(cfg, mode)
+    }
+
+    async fn prepare_lists(&self, cfg: &DnsConfig, force_lists: bool) -> Result<(), DnsError> {
         if force_lists || !self.dns_dir().join(BLOCKED_NAMES_FILE).exists() {
             let dns_dir = self.dns_dir();
             let cfg2 = cfg.clone();
@@ -352,7 +420,7 @@ impl DnsManager {
             .await
             .map_err(|e| DnsError::Io(std::io::Error::other(e)))??;
         }
-        self.write_proxy_config(cfg)
+        Ok(())
     }
 
     // ----- system DNS -----
@@ -360,7 +428,8 @@ impl DnsManager {
     /// Point every enabled network service at the proxy. Originals are saved to `saved-dns.json` **before**
     /// any change; services already saved keep their recorded originals; current values that are already
     /// ours are recorded as DHCP (never as our loopback address). With `only_new`, services already
-    /// managed are left untouched (periodic network-change pass). Returns the managed services.
+    /// managed are left untouched (periodic network-change pass), except those that could never be switched.
+    /// Returns the managed services: not a proof that they all use the proxy ([`Self::system_dns_is_ours`]).
     pub(crate) async fn apply_system_dns(
         &self,
         cfg: &DnsConfig,
@@ -381,9 +450,10 @@ impl DnsManager {
         };
         let mut to_set = Vec::new();
         let mut added = false;
+        let unset = self.unset.lock().unwrap_or_else(|p| p.into_inner()).clone();
         for svc in &services {
             if saved.services.contains_key(svc) {
-                if !only_new {
+                if !only_new || unset.contains(svc) {
                     to_set.push(svc.clone());
                 }
                 continue;
@@ -409,18 +479,29 @@ impl DnsManager {
             write_saved(&path, &saved)?;
         }
         let mut changed = false;
+        let mut any_ours = false;
         let mut first_err = None;
         for svc in &to_set {
-            match self.backend.get_dns(svc).await {
-                Ok(cur) if cur == ours => continue,
-                _ => {}
-            }
-            match self.backend.set_dns(svc, &ours).await {
-                Ok(()) => changed = true,
-                Err(e) => {
-                    tracing::warn!(service = %svc, error = %e, "cannot set DNS servers");
-                    first_err.get_or_insert(e);
-                }
+            let done = match self.backend.get_dns(svc).await {
+                Ok(cur) if cur == ours => true,
+                _ => match self.backend.set_dns(svc, &ours).await {
+                    Ok(()) => {
+                        changed = true;
+                        true
+                    }
+                    Err(e) => {
+                        tracing::warn!(service = %svc, error = %e, "cannot set DNS servers");
+                        first_err.get_or_insert(e);
+                        false
+                    }
+                },
+            };
+            let mut unset = self.unset.lock().unwrap_or_else(|p| p.into_inner());
+            any_ours |= done;
+            if done {
+                unset.remove(svc);
+            } else {
+                unset.insert(svc.clone());
             }
         }
         if changed {
@@ -429,8 +510,51 @@ impl DnsManager {
         }
         self.set_runtime(|r| r.listen = Some(cfg.listen.clone()));
         match first_err {
-            Some(e) if !changed => Err(e),
+            Some(e) if !any_ours => Err(e),
             _ => Ok(saved.services.keys().cloned().collect()),
+        }
+    }
+
+    /// Reads the system back: there is at least one enabled network service, every one uses our proxy and
+    /// nothing else, and so do the default resolvers in effect (a VPN app replaces those without changing
+    /// the services). `false` when something cannot be read.
+    pub(crate) async fn system_dns_is_ours(&self, cfg: &DnsConfig) -> bool {
+        let Ok(ours) = our_servers(&cfg.listen) else {
+            return false;
+        };
+        let services = match self.backend.list_services().await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot list network services");
+                return false;
+            }
+        };
+        for svc in &services {
+            match self.backend.get_dns(svc).await {
+                Ok(cur) if cur == ours => {}
+                Ok(cur) => {
+                    tracing::info!(service = %svc, servers = ?cur, "service not using dnscrypt-proxy");
+                    return false;
+                }
+                Err(e) => {
+                    tracing::warn!(service = %svc, error = %e, "cannot read DNS servers");
+                    return false;
+                }
+            }
+        }
+        if services.is_empty() {
+            return false;
+        }
+        match self.backend.effective_dns().await {
+            Ok(cur) if is_ours(&cur, &ours) => true,
+            Ok(cur) => {
+                tracing::info!(servers = ?cur, "default resolvers are not dnscrypt-proxy (VPN?)");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the default resolvers");
+                false
+            }
         }
     }
 
@@ -440,7 +564,9 @@ impl DnsManager {
     /// Returns the restored services. A no-op when nothing is saved.
     pub async fn restore_system_dns(&self) -> Result<Vec<String>, DnsError> {
         self.probe_ok.invalidate();
+        self.set_runtime(|r| r.relay_active = false);
         let _g = self.switch_lock.lock().await;
+        self.unset.lock().unwrap_or_else(|p| p.into_inner()).clear();
         let path = self.saved_dns_path();
         let saved = load_saved(&path);
         if saved == SavedState::Absent {
@@ -519,14 +645,17 @@ impl DnsManager {
     // ----- high level -----
 
     /// Validate the configuration (loopback listen address on port 53, trusted proxy binary) and write
-    /// the lists + `dnscrypt-proxy.toml`. It does **not** touch the system DNS: only the
+    /// the lists + a first `dnscrypt-proxy.toml` if there is none (the supervisor writes its own before each
+    /// start, with the mode it chose; an existing file is never touched here). It does **not** touch the system DNS: only the
     /// [`crate::DnsSupervisor`] does, once its *own* dnscrypt-proxy child answers. The caller then
     /// publishes `dns.enabled = true` on the config channel.
     pub async fn enable(&self, cfg: &DnsConfig) -> Result<DnsStatus, DnsError> {
         self.probe_ok.invalidate();
         our_servers(&cfg.listen)?;
         self.checked_proxy_binary()?;
-        self.prepare(cfg, false).await?;
+        self.prepare_lists(cfg, false).await?;
+        let text = self.render_proxy_config(cfg, Mode::Direct)?;
+        create_if_absent(&self.proxy_config_path(), text.as_bytes())?;
         let mut on = cfg.clone();
         on.enabled = true;
         self.set_runtime(|r| {
@@ -570,14 +699,21 @@ impl DnsManager {
         } else {
             false
         };
+        let managed_services = self.managed_services();
         DnsStatus {
             enabled: cfg.enabled,
+            private_relay: cfg.private_relay,
+            relay_active: cfg.enabled
+                && cfg.private_relay
+                && running
+                && rt.relay_active
+                && !managed_services.is_empty(),
             running,
             listen: cfg.listen.clone(),
             blocked_domains: ls.blocked,
             list_version: ls.list_version,
             queries_blocked_24h: self.blocked_queries_24h().await,
-            managed_services: self.managed_services(),
+            managed_services,
             message: if cfg.enabled { rt.message } else { None },
             failed_open: cfg.enabled && rt.failed_open,
             paused_until: None,
@@ -635,6 +771,45 @@ impl DnsManager {
     }
 }
 
+/// Create `path` with `data`; a file already there (even one created meanwhile) is left alone.
+fn create_if_absent(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut f) => {
+            f.write_all(data)?;
+            crate::fsutil::set_mode(path, 0o644)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Write `path` for root and, with `gid`, for that group (mode 0640, otherwise 0600). Never readable by
+/// anybody else, not even while it is written. Not atomic: its only reader is started afterwards.
+fn write_private(path: &Path, data: &[u8], gid: Option<u32>) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(data)?;
+    if let Some(gid) = gid {
+        std::os::unix::fs::fchown(&f, None, Some(gid))?;
+        crate::fsutil::set_mode(path, 0o640)?;
+    }
+    Ok(())
+}
+
 /// uid/gid of a user (`getpwnam_r`).
 #[cfg(unix)]
 pub(crate) fn lookup_user(name: &str) -> Option<(u32, u32)> {
@@ -665,6 +840,9 @@ pub(crate) mod tests {
     use crate::system::FakeNet;
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
+
+    /// Held by every test which binds 127.0.0.1:53, or expects nobody to answer there.
+    pub(crate) static PORT_53: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     pub(crate) fn fake_manager(
         root: &Path,
@@ -920,14 +1098,81 @@ pub(crate) mod tests {
         assert_eq!(st.blocked_domains, 2);
         assert_eq!(st.list_version.as_deref(), Some("2026.10.25.1"));
         assert!(!st.running && st.queries_blocked_24h.is_none());
-        let p = m.write_proxy_config(&cfg).unwrap();
+        let p = m.write_proxy_config(&cfg, Mode::Direct).unwrap();
         let text = std::fs::read_to_string(p).unwrap();
         assert!(text.contains("blocked-names.txt") && !text.contains("user_name"));
         assert!(m.runtime_dir().is_dir());
     }
 
     #[tokio::test]
+    async fn failed_services_are_retried_and_foreign_changes_noticed() {
+        let d = tempfile::tempdir().unwrap();
+        let (m, net) = fake_manager(d.path(), &[]);
+        let cfg = DnsConfig::default();
+        assert!(!m.system_dns_is_ours(&cfg).await, "no service at all");
+        {
+            let mut n = net.lock().unwrap();
+            n.services
+                .insert("Wi-Fi".into(), vec!["192.168.1.1".into()]);
+            n.services.insert("Ethernet".into(), vec![]);
+            n.fail_set_for.insert("Ethernet".into());
+        }
+        m.apply_system_dns(&cfg, false).await.unwrap();
+        assert!(!m.system_dns_is_ours(&cfg).await, "one of two");
+        net.lock().unwrap().fail_set_for.clear();
+        m.apply_system_dns(&cfg, true).await.unwrap();
+        assert!(m.system_dns_is_ours(&cfg).await, "retried");
+        // A VPN app replaces the resolvers in effect; the services still show ours.
+        for theirs in [vec!["10.2.0.1".to_string()], vec![]] {
+            net.lock().unwrap().effective = Some(theirs);
+            assert!(!m.system_dns_is_ours(&cfg).await);
+        }
+        net.lock().unwrap().effective = None;
+        // After a crash: one service already ours, the other refuses. Still applied.
+        {
+            let mut n = net.lock().unwrap();
+            n.services.insert("Ethernet".into(), vec![]);
+            n.fail_set_for.insert("Ethernet".into());
+        }
+        m.apply_system_dns(&cfg, false).await.unwrap();
+        net.lock().unwrap().fail_set_for.clear();
+        m.apply_system_dns(&cfg, true).await.unwrap();
+        assert!(m.system_dns_is_ours(&cfg).await);
+        // Changed by someone else: noticed, not fought.
+        let theirs = vec!["10.8.0.1".to_string()];
+        net.lock()
+            .unwrap()
+            .services
+            .insert("Wi-Fi".into(), theirs.clone());
+        m.apply_system_dns(&cfg, true).await.unwrap();
+        assert!(!m.system_dns_is_ours(&cfg).await);
+        assert_eq!(net.lock().unwrap().services["Wi-Fi"], theirs);
+        net.lock().unwrap().fail_list = true;
+        assert!(!m.system_dns_is_ours(&cfg).await);
+    }
+
+    #[test]
+    fn relay_check_config_is_private() {
+        use std::os::unix::fs::MetadataExt;
+        let d = tempfile::tempdir().unwrap();
+        let (mut m, _net) = fake_manager(d.path(), &[]);
+        let listen = "127.0.0.1:40123".parse().unwrap();
+        let md = std::fs::metadata(m.write_relay_check_config(listen).unwrap()).unwrap();
+        assert_eq!(md.mode() & 0o777, 0o600);
+        if crate::trust::running_as_root() {
+            m.proxy_user = Some(PROXY_USER.into());
+            let md = std::fs::metadata(m.write_relay_check_config(listen).unwrap()).unwrap();
+            assert_eq!(md.mode() & 0o777, 0o640);
+            assert_eq!(
+                (md.uid(), md.gid()),
+                (0, lookup_user(PROXY_USER).unwrap().1)
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn enable_only_prepares_and_refuses_non_loopback() {
+        let _port = PORT_53.lock().await;
         let d = tempfile::tempdir().unwrap();
         let (m, net) = fake_manager(d.path(), &[("Wi-Fi", &["192.168.1.1"])]);
         let bin = m.proxy_binary();
@@ -952,6 +1197,18 @@ pub(crate) mod tests {
             "enable() never touches the system DNS"
         );
         assert_eq!(load_saved(&m.saved_dns_path()), SavedState::Absent);
+
+        // The file of a supervised proxy is never overwritten (its mode would no longer be the one in use).
+        let cfg = DnsConfig {
+            enabled: true,
+            private_relay: true,
+            ..Default::default()
+        };
+        m.write_proxy_config(&cfg, Mode::Relay).unwrap();
+        let st = m.enable(&cfg).await.unwrap();
+        assert!(st.private_relay && !st.relay_active);
+        let text = std::fs::read_to_string(m.proxy_config_path()).unwrap();
+        assert!(text.contains("[anonymized_dns]"));
 
         for bad in [
             "0.0.0.0:53",

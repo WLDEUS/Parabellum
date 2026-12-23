@@ -12,6 +12,7 @@
 //! - [`guard`]: behaviour detection (info-stealers, ransomware decoys / mass encryption) and APFS snapshots,
 //! - [`vpn`] / [`privacy`]: glue to pb-vpn (VPN, kill switch, network guard) and pb-privacy (GDPR requests,
 //!   breaches, aliases),
+//! - [`panic`]: panic button (network cut),
 //! - [`system`], [`setup`]: platform helpers, directories, logging, config file.
 
 pub mod actions;
@@ -33,6 +34,7 @@ pub mod iphone;
 pub mod jobs;
 pub mod mailagent;
 pub mod own;
+pub mod panic;
 pub mod persistence;
 pub mod posture;
 pub mod privacy;

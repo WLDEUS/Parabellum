@@ -316,6 +316,10 @@ pub fn encrypt_folder(
     let locked = detach(r, &paths, home, false)
         .or_else(|_| detach(r, &paths, home, true))
         .is_ok();
+    if result.is_err() && locked {
+        // The image is gone from there: what is left is our own copy in clear, in our private folder.
+        let _ = std::fs::remove_dir_all(&mountpoint);
+    }
     let _ = std::fs::remove_dir(&mountpoint);
     match result {
         Ok((files, bytes)) if locked => Ok(FolderEncryption {
@@ -374,7 +378,21 @@ fn fill(
             out.stderr_text()
         )));
     }
-    verify(source, mountpoint)
+    let copied = verify(source, mountpoint)?;
+    // `vault lock-all --force` (panic button) may have taken the image away meanwhile: the copy then went to
+    // the plain folder under the mount point, and the caller deletes the original on our word. Nothing
+    // attaches it again without us, so still mounted now = mounted all along.
+    let here = super::canonical_lenient(mountpoint);
+    let mounted = super::find_attached(r, &paths.bundle)?
+        .and_then(|a| a.mount_point)
+        .is_some_and(|m| super::canonical_lenient(Path::new(&m)) == here);
+    if !mounted {
+        return Err(VaultError::Tool(
+            "la copie chiffrée a été verrouillée pendant l'opération : annulé, l'original est intact"
+                .into(),
+        ));
+    }
+    Ok(copied)
 }
 
 /// Removes a package this command created (never anything else: checked by name).

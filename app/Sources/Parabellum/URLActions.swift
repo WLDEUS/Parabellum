@@ -89,6 +89,8 @@ enum URLActionRunner {
             // Nothing starts here: the user accepts (or not) in the screen.
             model.transfer.open(link: link)
             model.showMainWindow(section: .transfer)
+        case .safeDocument(let path):
+            FinderActions.shared.openSafeDocument(URL(fileURLWithPath: path))
         case .open(let name):
             guard let name else {
                 model.showMainWindow(section: .dashboard)
