@@ -196,3 +196,19 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Done test: `cargo test -p pb-privacy --lib agent::classify::tests::form_url_host_is_parsed_strictly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: sonnet
   - Security review: oui
+
+## Traces qui identifient le Mac (docs/IDENTITY.md)
+
+- [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**
+  - Goal: Le daemon et la CLI (`parabellum identity`) remplacent les noms du Mac par « Mac », coupent en option les annonces Bonjour, rétablissent les valeurs d'avant et disent si l'adresse Wi-Fi utilisée est privée, selon docs/IDENTITY.md.
+  - Files: `crates/pb-core/src/model.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-daemon/src/identity.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/identity.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `scripts/uninstall.sh`, `.github/workflows/ci.yml`
+  - Done test: `cargo test -p pb-daemon --lib identity::tests::mask_then_restore_puts_names_back -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T61 · Traces du Mac : écran de l'app**
+  - Goal: Une section « Traces du Mac » montre par observateur ce qui est visible, propose de masquer ou de rétablir, et dit clairement ce qui ne peut pas être masqué.
+  - Files: `app/Sources/ParabellumKit/IdentityModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/Stores/IdentityStore.swift`, `app/Sources/Parabellum/Views/IdentityView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Tests/ParabellumKitTests/IdentityTests.swift`, `app/Tests/ParabellumKitTests/ProtocolTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cd app && swift test --filter IdentityTests` (macOS, CI)
+  - Model: opus
+  - Security review: non
