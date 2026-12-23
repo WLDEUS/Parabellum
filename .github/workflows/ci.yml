@@ -97,6 +97,9 @@ jobs:
         run: cargo fmt --all --check 2>&1 | tee ci-logs/cargo-fmt.log
       - name: cargo clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee ci-logs/cargo-clippy.log
+      # The private Tor network test (scripts/test-transfer-tor.sh) needs a test-only feature: keep it compiling.
+      - name: cargo clippy (pb-transfer test network)
+        run: cargo clippy --locked -p pb-transfer --all-targets --features test-network -- -D warnings 2>&1 | tee ci-logs/cargo-clippy-transfer.log
       - name: cargo test
         run: cargo test --locked --workspace 2>&1 | tee ci-logs/cargo-test.log
       - name: no embedded malware signatures in release artifacts

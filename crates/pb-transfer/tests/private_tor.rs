@@ -25,7 +25,7 @@ fn private(net: &Path, state_root: &Path, role: &str) -> TorConfig {
          [storage.permissions]\ndangerously_trust_everyone = true\n\
          [storage.keystore.primary]\nkind = \"ephemeral\"\n\
          [vanguards]\nmode = \"{vanguards}\"\n\
-         [path_rules]\nipv4_subnet_family_prefix = 33\nipv6_subnet_family_prefix = 129\n",
+         [system.memory]\nmax = \"512 MiB\"\n[path_rules]\nipv4_subnet_family_prefix = 33\nipv6_subnet_family_prefix = 129\n",
         dir.join("cache"),
         dir.join("state"),
     );

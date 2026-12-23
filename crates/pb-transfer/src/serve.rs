@@ -7,10 +7,10 @@ use std::fs::File;
 use std::future::Future;
 use std::io;
 use std::os::unix::fs::FileExt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, Stream, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{interval, sleep, timeout, timeout_at, Instant};
@@ -18,10 +18,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fetch::Connect;
 use crate::http::{self, Io, Method, Request, Throttle};
-use crate::tor::{OnionService, Role, Session};
+use crate::tor::{OnionService, Role, Session, Visit};
 use crate::{Result, Source, TorConfig, TransferError};
 
 const MAX_STREAMS: usize = 8;
+/// When all the places are taken, a new connection takes the one of the slowest, once that one has had this long.
+/// An honest but slow recipient that loses its place has received enough by then to resume further.
+const PROTECTED: Duration = Duration::from_secs(60);
 /// A connection that takes no byte for this long is dropped.
 const IDLE: Duration = Duration::from_secs(120);
 /// After a complete delivery, how long to wait for the receipt (or another download) before stopping.
@@ -139,6 +142,41 @@ struct State {
     throttle: Throttle,
 }
 
+/// The place of one connection.
+struct Slot {
+    id: u64,
+    since: Instant,
+    /// Bytes of the file it took.
+    taken: Arc<AtomicU64>,
+    stop: CancellationToken,
+}
+
+impl Slot {
+    fn speed(&self) -> f64 {
+        self.taken.load(Ordering::Relaxed) as f64 / self.since.elapsed().as_secs_f64()
+    }
+}
+
+/// Makes sure there is a place for one more connection. Returns false when there is none.
+fn make_room(slots: &mut Vec<Slot>) -> bool {
+    if slots.len() < MAX_STREAMS {
+        return true;
+    }
+    let slowest = slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.since.elapsed() >= PROTECTED)
+        .min_by(|(_, a), (_, b)| a.speed().total_cmp(&b.speed()))
+        .map(|(index, _)| index);
+    match slowest {
+        Some(index) => {
+            slots.swap_remove(index).stop.cancel();
+            true
+        }
+        None => false,
+    }
+}
+
 struct Server<'a> {
     file: File,
     total: u64,
@@ -170,12 +208,14 @@ impl<'a> Server<'a> {
     /// Answers `incoming` connections. `lifetime` starts when `ready` completes.
     async fn run<S: Io>(
         &self,
-        incoming: impl Stream<Item = BoxFuture<'static, io::Result<S>>>,
+        incoming: impl Stream<Item = Visit<S>>,
         ready: impl Future<Output = Result<()>>,
         lifetime: Duration,
         cancel: &CancellationToken,
     ) -> Result<Outcome> {
         let mut active = FuturesUnordered::new();
+        let mut slots = Vec::new();
+        let mut next_id = 0;
         let mut started: Option<(Instant, SystemTime)> = None;
         let mut tick = interval(Duration::from_secs(1));
         tokio::pin!(incoming, ready);
@@ -188,7 +228,8 @@ impl<'a> Server<'a> {
                         false => Outcome::Cancelled,
                     });
                 }
-                Some(served) = active.next() => {
+                Some((id, served)) = active.next() => {
+                    slots.retain(|slot: &Slot| slot.id != id);
                     served?;
                     let mut state = self.state();
                     state.last_activity = Instant::now();
@@ -213,17 +254,19 @@ impl<'a> Server<'a> {
                     result?;
                     started = Some((Instant::now(), SystemTime::now()));
                 }
-                connection = incoming.next() => match connection {
-                    // Dropped unanswered when there are too many: the stream is closed and the recipient tries
-                    // again later.
-                    Some(connection) if active.len() < MAX_STREAMS => {
-                        active.push(async move {
-                            match connection.await {
-                                Ok(io) => self.answer(io).await,
-                                Err(_) => Ok(()),
-                            }
-                        });
+                visit = incoming.next() => match visit {
+                    Some(visit) if make_room(&mut slots) => {
+                        next_id += 1;
+                        let slot = Slot {
+                            id: next_id,
+                            since: Instant::now(),
+                            taken: Arc::default(),
+                            stop: CancellationToken::new(),
+                        };
+                        active.push(self.attend(slot.id, visit, slot.taken.clone(), slot.stop.clone()));
+                        slots.push(slot);
                     }
+                    // Dropped unanswered: the stream is closed and the recipient tries again later.
                     Some(_) => {}
                     None => return Err(TransferError::ServiceUnreachable),
                 },
@@ -231,9 +274,37 @@ impl<'a> Server<'a> {
         }
     }
 
+    /// One connection, until its end or until its place is given to another. Returns `id`.
+    async fn attend<S: Io>(
+        &self,
+        id: u64,
+        visit: Visit<S>,
+        taken: Arc<AtomicU64>,
+        stop: CancellationToken,
+    ) -> (u64, Result<()>) {
+        let Visit { open, _circuit } = visit;
+        let served = async {
+            match open.await {
+                Ok(io) => self.answer(io, &taken).await,
+                Err(_) => Ok(()),
+            }
+        };
+        let served = tokio::select! {
+            biased;
+            served = served => served,
+            () = stop.cancelled() => {
+                if taken.load(Ordering::Relaxed) > 0 && self.state().sent < self.total {
+                    (self.events)(ServeEvent::Interrupted);
+                }
+                Ok(())
+            }
+        };
+        (id, served)
+    }
+
     /// One connection. Only a problem with our own file is an error: whatever the other side does wrong ends
     /// its connection and nothing else.
-    async fn answer(&self, mut io: impl Io) -> Result<()> {
+    async fn answer(&self, mut io: impl Io, taken: &AtomicU64) -> Result<()> {
         let request = match http::read_request(&mut io).await {
             Ok(request) => request,
             Err(TransferError::BadResponse(_)) => {
@@ -244,7 +315,7 @@ impl<'a> Server<'a> {
             Err(_) => return Ok(()),
         };
         let answered = match (&request.method, request.target.as_str()) {
-            (Method::Get, "/") => return self.send_file(io, &request).await,
+            (Method::Get, "/") => return self.send_file(io, &request, taken).await,
             (Method::Head, "/") => respond(&mut io, "200 OK", self.total, FILE_HEADERS).await,
             (Method::Delete, "/") => {
                 let delivered = {
@@ -264,7 +335,7 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
-    async fn send_file(&self, mut io: impl Io, request: &Request) -> Result<()> {
+    async fn send_file(&self, mut io: impl Io, request: &Request, taken: &AtomicU64) -> Result<()> {
         let total = self.total;
         let start = request.range_start.unwrap_or(0);
         if start > 0 && start >= total {
@@ -300,6 +371,7 @@ impl<'a> Server<'a> {
             sent = http::write_all(&mut io, &chunk[..len], IDLE, |n| {
                 self.advance(position, position + n as u64);
                 position += n as u64;
+                taken.fetch_add(n as u64, Ordering::Relaxed);
             })
             .await;
         }
@@ -466,7 +538,11 @@ mod tests {
         let (sender, receiver) = mpsc::unbounded_channel();
         let incoming = futures::stream::unfold(receiver, |mut receiver| async {
             let io: DuplexStream = receiver.recv().await?;
-            Some((std::future::ready(Ok(io)).boxed(), receiver))
+            let visit = Visit {
+                open: std::future::ready(Ok(io)).boxed(),
+                _circuit: Arc::default(),
+            };
+            Some((visit, receiver))
         });
         let cancel = CancellationToken::new();
         let server = Server::new(sealed(), &events).unwrap();
@@ -600,6 +676,78 @@ mod tests {
         })
         .await;
         assert_eq!(outcome.unwrap(), Outcome::Cancelled);
+    }
+
+    /// Every place is held by a reader just fast enough not to be idle: the recipient gets one all the same, and
+    /// keeps it at the speed of a slow Tor circuit while others still come.
+    #[tokio::test(start_paused = true)]
+    async fn slow_readers_give_up_their_place() {
+        let (outcome, events) = with_server(HOUR, |client, _| async move {
+            let slow_reader = |client: Client| async move {
+                loop {
+                    let mut io = client.send("GET / HTTP/1.1\r\n\r\n").await;
+                    while matches!(io.read(&mut [0; 4096]).await, Ok(1..)) {
+                        sleep(Duration::from_secs(20)).await;
+                    }
+                    // Lost its place: comes back.
+                    sleep(Duration::from_secs(1)).await;
+                }
+            };
+            let attack = futures::future::join_all((0..12).map(|_| slow_reader(client.clone())));
+            let recipient = async {
+                sleep(Duration::from_secs(5)).await;
+                let mut received = Vec::new();
+                let mut tries = 0;
+                while received.len() < TOTAL {
+                    tries += 1;
+                    assert!(tries < 40);
+                    sleep(Duration::from_secs(5)).await;
+                    let head =
+                        format!("GET / HTTP/1.1\r\nRange: bytes={}-\r\n\r\n", received.len());
+                    let mut io = client.connect();
+                    let _ = io.write_all(head.as_bytes()).await;
+                    let mut answer = Vec::new();
+                    let end = loop {
+                        if !matches!(io.read_buf(&mut answer).await, Ok(1..)) {
+                            break None;
+                        }
+                        if let Some(end) = answer.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(end + 4);
+                        }
+                    };
+                    let Some(end) = end else { continue };
+                    received.extend_from_slice(&answer[end..]);
+                    let mut buffer = [0; 1024];
+                    while received.len() < TOTAL {
+                        match io.read(&mut buffer).await {
+                            Ok(n @ 1..) => received.extend_from_slice(&buffer[..n]),
+                            _ => break,
+                        }
+                        // 10 KiB/s.
+                        sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                assert!(received == content());
+                for _ in 0..40 {
+                    let mut io = client.connect();
+                    let _ = io.write_all(b"DELETE / HTTP/1.1\r\n\r\n").await;
+                    let mut answer = Vec::new();
+                    let _ = io.read_buf(&mut answer).await;
+                    if answer.starts_with(b"HTTP/1.1 200") {
+                        return;
+                    }
+                    sleep(Duration::from_secs(5)).await;
+                }
+                panic!("receipt refused");
+            };
+            tokio::select! {
+                _ = attack => {}
+                () = recipient => {}
+            }
+        })
+        .await;
+        assert_eq!(outcome.unwrap(), Outcome::Delivered { confirmed: true });
+        assert!(events.contains(&"interrupted".to_owned()));
     }
 
     #[tokio::test(start_paused = true)]

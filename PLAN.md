@@ -194,7 +194,7 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T51 · Transport Tor (`pb-transfer`)**
+- [x] **T51 · Transport Tor (`pb-transfer`)**
   - Goal: L'expéditeur sert un fichier chiffré par un service onion éphémère qui s'arrête après une livraison confirmée, et le destinataire le télécharge (service onion, ou adresse HTTPS par Tor) avec reprise et taille bornée.
   - Files: `Cargo.lock`, `crates/pb-transfer/Cargo.toml`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/src/http.rs`, `crates/pb-transfer/src/serve.rs`, `crates/pb-transfer/src/fetch.rs`, `crates/pb-transfer/src/tor.rs`, `crates/pb-transfer/tests/private_tor.rs`, `scripts/test-transfer-tor.sh`
   - Done test: `scripts/test-transfer-tor.sh 2>&1 | grep -q 'test result: ok. 1 passed'`

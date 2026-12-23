@@ -6,6 +6,14 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Lets a test replace the public Tor network by a private one. Never enable it in a build that is shipped.
+test-network = []
+
+[[test]]
+name = "private_tor"
+required-features = ["test-network"]
+
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }

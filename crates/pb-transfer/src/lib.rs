@@ -29,7 +29,7 @@ pub use link::{Source, TransferKey, TransferLink};
 pub use seal::{open, seal};
 pub use serve::{serve, Outcome, ServeEvent, ServeOptions};
 pub use tokio_util::sync::CancellationToken;
-pub use tor::TorConfig;
+pub use tor::{forget_tor_state, TorConfig};
 
 pub type Result<T> = std::result::Result<T, TransferError>;
 

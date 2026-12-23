@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::{sleep, timeout};
+use tokio::time::{sleep, timeout, timeout_at, Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::http::{self, BoxIo, Response, Throttle};
@@ -20,8 +20,10 @@ use crate::{Result, Source, TorConfig, TransferError};
 const MAX_FAILURES: u32 = 10;
 /// … and before it has: there is nothing to save yet, and each try can last two minutes.
 const MAX_FIRST_FAILURES: u32 = 5;
-/// A try that brings less than this counts as a failure, or a server could keep us busy one byte at a time.
+/// A try that brings less than this counts as a failure, and so does this long without as much ([`WINDOW`]): a
+/// server could otherwise keep us busy one byte at a time.
 const PROGRESS_STEP: u64 = 64 * 1024;
+const WINDOW: Duration = Duration::from_secs(300);
 const MAX_REDIRECTS: usize = 5;
 const IDLE: Duration = Duration::from_secs(120);
 
@@ -185,6 +187,8 @@ struct Download<'a> {
     /// Known from the first answer; it must not change after that.
     total: Option<u64>,
     received: u64,
+    /// Everything stored so far, parts received again included.
+    stored: u64,
     throttle: Throttle,
 }
 
@@ -204,6 +208,7 @@ impl<'a> Download<'a> {
             events,
             total: None,
             received: 0,
+            stored: 0,
             throttle: Throttle::default(),
         }
     }
@@ -305,8 +310,14 @@ impl<'a> Download<'a> {
             self.total = Some(total);
             (self.events)(FetchEvent::Progress { received: 0, total });
         }
-        // A server that cannot resume (200) sends everything again.
+        // A server that cannot resume (200) sends everything again. Not without end: at most three times the
+        // size of the file is downloaded in all.
         if start != self.received {
+            if self.stored > total.saturating_mul(2) {
+                return Err(bad(
+                    "il recommence l'envoi depuis le début à chaque coupure",
+                ));
+            }
             self.out.set_len(start)?;
             self.received = start;
         }
@@ -317,8 +328,14 @@ impl<'a> Download<'a> {
     async fn receive(&mut self, io: &mut BoxIo, first: &[u8]) -> Result<()> {
         self.store(first)?;
         let mut buffer = vec![0; 64 * 1024];
+        let mut window = (Instant::now() + WINDOW, self.received);
         while Some(self.received) != self.total {
-            match timeout(IDLE, io.read(&mut buffer)).await {
+            let now = Instant::now();
+            if self.received >= window.1 + PROGRESS_STEP {
+                window = (now + WINDOW, self.received);
+            }
+            let deadline = window.0.min(now + IDLE);
+            match timeout_at(deadline, io.read(&mut buffer)).await {
                 Err(_) => return Err(TransferError::Timeout),
                 Ok(Ok(0) | Err(_)) => return Err(TransferError::ConnectionLost),
                 Ok(Ok(n)) => self.store(&buffer[..n])?,
@@ -333,6 +350,7 @@ impl<'a> Download<'a> {
         let data = &data[..data.len().min(left)];
         self.out.write_all_at(data, self.received)?;
         self.received += data.len() as u64;
+        self.stored += data.len() as u64;
         if !data.is_empty() && (self.throttle.ready() || self.received == total) {
             (self.events)(FetchEvent::Progress {
                 received: self.received,
@@ -348,10 +366,8 @@ mod tests {
     use std::io::Read;
     use std::sync::{Arc, Mutex};
 
-    use futures::FutureExt;
-    use tokio::time::Instant;
-
     use super::*;
+    use futures::FutureExt;
 
     const ONION: &str = "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion";
     const URL: &str = "https://files.example.com/dir/a.age?x=1";
@@ -363,9 +379,11 @@ mod tests {
         Say(Vec<u8>),
         /// Sends these bytes, then stays silent.
         Hang(Vec<u8>),
+        /// Sends these bytes, then one more every 100 s.
+        Drip(Vec<u8>),
         Refuse,
     }
-    use Step::{Hang, Refuse, Say};
+    use Step::{Drip, Hang, Refuse, Say};
 
     /// A server that follows its steps in order, the last one again and again.
     struct Script {
@@ -382,9 +400,9 @@ mod tests {
                 *next += 1;
                 step
             };
-            let (data, hang) = match step {
-                Say(data) => (data, false),
-                Hang(data) => (data, true),
+            let (hang, drip) = (matches!(step, Hang(_)), matches!(step, Drip(_)));
+            let data = match step {
+                Say(data) | Hang(data) | Drip(data) => data,
                 Refuse => return async { Err(TransferError::OnionUnreachable) }.boxed(),
             };
             let (near, mut far) = tokio::io::duplex(4096);
@@ -401,6 +419,9 @@ mod tests {
                     .unwrap()
                     .push(String::from_utf8(head).unwrap());
                 let _ = far.write_all(&data).await;
+                while drip && far.write_all(b"x").await.is_ok() {
+                    sleep(Duration::from_secs(100)).await;
+                }
                 if hang {
                     std::future::pending::<()>().await;
                 }
@@ -552,8 +573,8 @@ mod tests {
 
         // Always cut at the same place, and never able to resume: "progress" is not counted twice.
         let start = Instant::now();
-        let data = content(100_000);
-        let run = download(ONION, vec![Say(full(200_000, &data))]).await;
+        let data = content(70_000);
+        let run = download(ONION, vec![Say(full(400_000, &data))]).await;
         assert_eq!(code(&run), "connection_lost");
         assert_eq!(run.requests.len(), 10);
         assert!(start.elapsed() < Duration::from_secs(300));
@@ -563,6 +584,45 @@ mod tests {
         let run = download(ONION, vec![Say(message("404 Not Found", b""))]).await;
         assert_eq!(code(&run), "http_status");
         assert_eq!(run.requests.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dripping_server_is_left() {
+        let data = content(200_000);
+        let start = Instant::now();
+        let run = download(
+            ONION,
+            vec![
+                Drip(full(200_000, &data[..100_000])),
+                Say(message("404 Not Found", b"")),
+            ],
+        )
+        .await;
+        assert_eq!(code(&run), "http_status");
+        assert!(run.events.contains(&FetchEvent::Retrying {
+            attempt: 1,
+            max: 10
+        }));
+        assert!(start.elapsed() < Duration::from_secs(400));
+
+        let start = Instant::now();
+        let run = download(ONION, vec![Drip(full(200_000, b""))]).await;
+        assert_eq!(code(&run), "timeout");
+        assert!(start.elapsed() < Duration::from_secs(4000));
+    }
+
+    /// Always answers from the start, and goes 64 KiB further each time.
+    #[tokio::test(start_paused = true)]
+    async fn endless_restarts_are_refused() {
+        let total = 1_000_000;
+        let data = content(total);
+        let steps = (1..15)
+            .map(|n| Say(full(total, &data[..n * 65_536])))
+            .collect();
+        let run = download(URL, steps).await;
+        assert_eq!(code(&run), "bad_response");
+        // 1 + 2 + … + 8 times 64 KiB is above twice the size; the ninth try is refused.
+        assert_eq!(run.requests.len(), 9);
     }
 
     #[tokio::test(start_paused = true)]

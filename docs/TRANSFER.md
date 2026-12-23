@@ -12,7 +12,7 @@ le daemon root n'intervient jamais.
 | Les deux personnes en ligne en même temps | oui | non |
 | Compte nécessaire | aucun | celui de l'hébergeur choisi |
 | L'autre personne voit | une adresse `.onion` jetable | l'adresse du dépôt |
-| Un tiers peut voir | qu'un Mac utilise Tor (son fournisseur d'accès) | voir « Ce que GitHub apprend » |
+| Un tiers peut voir | qu'un Mac utilise Tor (son fournisseur d'accès) | voir « Pourquoi GitHub n'est pas le mode par défaut » |
 
 **Direct** : le Mac de l'expéditeur ouvre un service onion Tor (bibliothèque Arti, du Tor Project). Son adresse est
 créée pour ce transfert, gardée en mémoire seulement, et disparaît après la livraison ou le délai choisi. Les
@@ -20,6 +20,9 @@ connexions passent par des relais Tor des deux côtés : aucun des deux ne voit 
 
 **Dépôt** : Parabellum écrit un fichier `transfert-xxxxxxxx.age`. L'expéditeur le met en ligne lui-même, colle son
 adresse HTTPS et obtient le lien. Le destinataire le télécharge par Tor, ou ouvre un fichier reçu autrement.
+L'hébergeur voit alors l'heure du téléchargement et une adresse de sortie Tor, pas celle du destinataire ; le relais de
+sortie voit le nom du site, pas le fichier. La façon dont Parabellum ouvre la connexion TLS est reconnaissable : un
+hébergeur peut deviner que plusieurs téléchargements viennent de Parabellum, sans savoir de qui.
 
 ## Pourquoi GitHub n'est pas le mode par défaut
 
@@ -68,6 +71,11 @@ passé en argument de commande (visible des autres programmes), seulement sur l'
 ## Limites
 
 - Le fournisseur d'accès voit que Tor est utilisé. Les ponts (pays où Tor est bloqué) ne sont pas encore gérés.
+- Le dossier `~/Library/Application Support/Parabellum/Tor` garde les relais d'entrée et l'annuaire de Tor (en changer à
+  chaque transfert nuirait à l'anonymat). Il ne contient ni adresse, ni clé, ni nom de fichier, mais ses dates montrent
+  à qui examine le Mac qu'un transfert a eu lieu. Après un arrêt brutal, les points d'introduction du dernier envoi y
+  restent aussi jusqu'au transfert suivant. `parabellum transfer forget` efface ce dossier (fichiers supprimés, pas
+  réécrits) ; le transfert suivant démarre alors plus lentement.
 - Le Mac de l'expéditeur doit rester allumé et connecté pendant un transfert direct.
 - L'anonymat du réseau ne retire pas ce que contient le fichier : nom de l'auteur, position d'une photo… L'option de
   nettoyage couvre JPEG, PNG, WebP et documents Office, pas les PDF ni les vidéos.

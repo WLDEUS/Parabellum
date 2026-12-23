@@ -23,7 +23,7 @@ fi
 
 cd "$PB_REPO_ROOT"
 echo "==> compilation du test"
-cargo test --locked -p pb-transfer --test private_tor --no-run
+cargo test --locked -p pb-transfer --features test-network --test private_tor --no-run
 
 net=$(mktemp -d "${TMPDIR:-/tmp}/pb-tor.XXXXXX")
 # Only the processes started below: their pid files are in our own folder.
@@ -122,4 +122,5 @@ for node in "$net"/a?; do
 done
 
 echo "==> transfert"
-PB_TEST_TOR_NET="$net" cargo test --locked -p pb-transfer --test private_tor -- --ignored --nocapture --exact "$TEST"
+PB_TEST_TOR_NET="$net" cargo test --locked -p pb-transfer --features test-network --test private_tor -- \
+    --ignored --nocapture --exact "$TEST"

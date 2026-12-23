@@ -12,7 +12,8 @@ const MAX_HEAD: usize = 16 * 1024;
 const MAX_LINES: usize = 100;
 /// Longest wait for a complete head.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(60);
-/// What `curl` sends: a common value that says nothing about the user.
+/// What `curl` sends: a common value, which does not name this app. It is not a disguise: an https server can
+/// still tell our TLS handshake (rustls) from the one of `curl`.
 const USER_AGENT: &str = "curl/8.5.0";
 
 /// A two-way byte stream: Tor, TLS inside Tor, or an in-memory pipe in the tests.
