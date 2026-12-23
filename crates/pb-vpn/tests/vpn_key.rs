@@ -1,12 +1,16 @@
 //! VPN key end to end with the real OpenSSH: the launcher written on the USB key, the dedicated `sshd` and the
 //! local proxy. Skipped (with a message) without `/usr/sbin/sshd` or python3, unless `PB_REQUIRE_SSHD=1`.
 //!
+//! sing-box is replaced by [`fake_engine`], unless `PB_TEST_SING_BOX` gives the path of a real one.
+//!
 //! As root, `sshd` runs as the `sshd` / `_sshd` account and every process of that account is stopped by the
 //! service: the tests take turns ([`ONE_AT_A_TIME`]).
 
 use async_trait::async_trait;
-use pb_core::model::{VpnKeyBundle, VpnKeyInfo, VpnStatus};
+use pb_core::config::Config;
+use pb_core::model::{VpnKeyBundle, VpnKeyInfo, VpnKeyKind, VpnStatus};
 use pb_core::paths::Paths;
+use pb_vpn::vpnkey::guest::GUEST_PORT;
 use pb_vpn::vpnkey::KeyOptions;
 use pb_vpn::{NetAlert, VpnError, VpnHooks, VpnService};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -46,6 +50,21 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) & 255)
 "#;
 
 struct NoHooks;
+
+/// sing-box is installed there.
+struct EngineHooks(PathBuf);
+
+#[async_trait]
+impl VpnHooks for EngineHooks {
+    fn status_changed(&self, _: &VpnStatus) {}
+    fn alert(&self, _: NetAlert) {}
+    async fn ensure_singbox(&self) -> Result<PathBuf, VpnError> {
+        Ok(self.0.clone())
+    }
+    async fn save_trusted_networks(&self, _: Vec<String>) -> Result<(), VpnError> {
+        Ok(())
+    }
+}
 
 #[async_trait]
 impl VpnHooks for NoHooks {
@@ -620,6 +639,354 @@ async fn one_time_key_works_once() {
     assert!(accepts(&b) && accepts(&d));
     vpn.shutdown().await;
     assert_eq!(sshd_processes(&config), Vec::<String>::new());
+}
+
+/// What [`install_engine`] installs instead of sing-box is this very program: started with the arguments of sing-box,
+/// it becomes [`fake_engine`] before the test harness reads them. (One executable only: on macOS the sandbox of the
+/// proxy lets it start no other.)
+#[used]
+#[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(target_os = "linux", link_section = ".init_array")]
+static BEFORE_MAIN: extern "C" fn() = {
+    extern "C" fn start() {
+        let args: Vec<_> = std::env::args_os().collect();
+        if args.get(1).is_some_and(|a| a == "--disable-color") {
+            fake_engine(Path::new(&args[4]));
+        }
+    }
+    start
+};
+
+/// A SOCKS5 server on the port of the configuration that refuses every destination.
+fn fake_engine(config: &Path) -> ! {
+    use std::os::unix::fs::MetadataExt;
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(config).unwrap()).unwrap();
+    let dir = config.parent().unwrap();
+    // The host key belongs to `sshd`.
+    let host_key = dir.parent().unwrap().join("hote");
+    // SAFETY: geteuid(2) has no precondition and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    let own = std::fs::metadata(&host_key).unwrap().uid() == me;
+    let sandboxed = cfg!(target_os = "macos");
+    assert!((own && !sandboxed) || std::fs::File::open(&host_key).is_err());
+    if sandboxed {
+        assert!(std::fs::File::create(dir.join("x")).is_err());
+        assert!(Command::new("/usr/bin/true").status().is_err());
+        let e = TcpStream::connect("127.0.0.1:1").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+    }
+    let inbound = &json["inbounds"][0];
+    let port = inbound["listen_port"].as_u64().unwrap() as u16;
+    let l = TcpListener::bind((inbound["listen"].as_str().unwrap(), port)).unwrap();
+    loop {
+        let Ok((mut s, _)) = l.accept() else {
+            continue;
+        };
+        std::thread::spawn(move || -> std::io::Result<()> {
+            s.read_exact(&mut [0u8; 3])?;
+            s.write_all(&[5, 0])?;
+            s.read_exact(&mut [0u8; 10])?;
+            s.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0])
+        });
+    }
+}
+
+/// Where the component manager puts sing-box, readable by every account.
+fn install_engine(paths: &Paths) -> PathBuf {
+    let engine = pb_vpn::singbox_binary(paths);
+    let dir = engine.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    let source = std::env::var_os("PB_TEST_SING_BOX")
+        .map_or_else(|| std::env::current_exe().unwrap(), PathBuf::from);
+    std::fs::copy(source, &engine).unwrap();
+    for p in [dir.parent().unwrap(), dir, &engine] {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    engine
+}
+
+/// The launcher only finds this browser, which notes its arguments, uses its profile and ends once `close` exists.
+fn install_browser(usb: &Path, dir: &Path) -> (PathBuf, PathBuf) {
+    let (args, close) = (dir.join("browser-args"), dir.join("browser-close"));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nfor a in \"$@\"; do case $a in --user-data-dir=*) echo visited >\"${{a#*=}}/History\";; esac; \
+         done\nprintf '%s\\n' \"$@\" >\"{}\"\nwhile [ ! -e \"{}\" ]; do sleep 0.2; done\n",
+        args.display(),
+        close.display()
+    );
+    let browser = bin.join("google-chrome");
+    std::fs::write(&browser, script).unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let launcher = usb.join("Demarrer-Mac.command");
+    let sh = std::fs::read_to_string(&launcher).unwrap();
+    let mine = sh
+        .replace(
+            "PATH=/usr/bin:",
+            &format!("PATH={}:/usr/bin:", bin.display()),
+        )
+        .replace("\"/Applications\"", &format!("\"{}\"", dir.display()))
+        .replace("${HOME:-/nonexistent}", &dir.to_string_lossy());
+    assert_ne!(sh, mine);
+    std::fs::write(&launcher, mine).unwrap();
+    (args, close)
+}
+
+fn wait_until(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(seconds);
+    while !done() {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// uid of the proxy of the guests.
+fn proxy_uids(paths: &Paths) -> Vec<u32> {
+    let config = paths.vpn_key_dir().join("invite/sing-box.json");
+    let out = Command::new("ps")
+        .args(["-ax", "-ww", "-o", "uid=,command="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| l.contains(&*config.to_string_lossy()))
+        .map(|l| l.split_whitespace().next().unwrap().parse::<i64>().unwrap() as u32)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guest_key_reaches_only_the_filtered_proxy() {
+    if !have_tools() {
+        return;
+    }
+    let _turn = ONE_AT_A_TIME.lock().await;
+
+    let root = root_dir();
+    let paths = Paths::with_root(root.path());
+    let config = paths.vpn_key_dir().join("sshd_config");
+    let port = free_port();
+    write_store(&paths, port, 0);
+    let engine = install_engine(&paths);
+    let vpn = VpnService::new(paths.clone(), Arc::new(EngineHooks(engine)));
+    vpn.recover_on_startup().await;
+    let mut cfg = Config::default();
+    cfg.network.enabled = false;
+    let (_cfg, cfg) = tokio::sync::watch::channel(Arc::new(cfg));
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let service = tokio::spawn(vpn.clone().run(cfg, stopped));
+
+    let remote = tempfile::Builder::new()
+        .prefix("pbk")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let tmp = remote.path().join("t");
+    std::fs::create_dir(&tmp).unwrap();
+    let ask = write_askpass(remote.path());
+    let access = paths.vpn_key_dir().join("authorized_keys");
+    let accepts = |b: &VpnKeyBundle| {
+        let listed = std::fs::read_to_string(&access).unwrap_or_default();
+        let public = b.files.iter().find(|f| f.path.ends_with("cle.pub"));
+        listed.contains(public.unwrap().content.trim())
+    };
+    let here = ["127.0.0.1".to_string()];
+    let target = hello_server();
+
+    // 1. A key used as exit is connected.
+    let exit = vpn.key_create("Sortie", &here, None).await.unwrap();
+    let usb_exit = write_usb(&remote.path().join("x"), &exit);
+    let account = login_account(&usb_exit);
+    let ssh = |usb: &Path, b: &VpnKeyBundle, extra: &[&str], command: &[&str], message: &str| {
+        let ssh = Ssh {
+            usb,
+            ask: &ask,
+            pass: &b.passphrase,
+            account: account.clone(),
+            port,
+        };
+        ssh.assert_refused(extra, command, message);
+    };
+    wait_listening(&vpn, port, &paths).await;
+    let mut run_exit = Launcher::start(&usb_exit, &tmp, &exit.passphrase);
+    run_exit.wait_for("Sharing is on");
+    assert_shared(exit.key.socks_port, target);
+
+    // 2. Guest keys. The exit key cannot open their proxy.
+    let options = KeyOptions {
+        kind: VpnKeyKind::Guest,
+        ..Default::default()
+    };
+    let mut guests = Vec::new();
+    for i in 0..4 {
+        let b = vpn.key_create_with("Invité", &here, options).await.unwrap();
+        assert!(b.key.once && b.key.kind == VpnKeyKind::Guest);
+        let usb = write_usb(&remote.path().join(format!("g{i}")), &b);
+        guests.push((usb, b));
+    }
+    // The port may be held for a while by the connections of a run under another account.
+    wait_until("guest keys not accepted", 90, || {
+        guests.iter().all(|(_, b)| accepts(b))
+    });
+    let uids = proxy_uids(&paths);
+    // SAFETY: geteuid(2) has no precondition and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    assert!(!uids.is_empty() && uids.iter().all(|u| (*u == me) != is_root()));
+    let proxy = format!("127.0.0.1:{GUEST_PORT}");
+    let to = format!("127.0.0.1:{target}");
+    let prohibited = "administratively prohibited";
+    ssh(&usb_exit, &exit, &["-W", &proxy], &[], prohibited);
+    ssh(&usb_exit, &exit, &["-W", &to], &[], prohibited);
+
+    // 3. A guest cannot open another port of the Mac, listen on it, nor run a command. Each try uses a key up.
+    let own = format!("127.0.0.1:{}", exit.key.socks_port + 1);
+    let tries: [(&[&str], &[&str], &str); 3] = [
+        (&["-W", &to], &[], prohibited),
+        (&["-N", "-R", &own], &[], "remote port forwarding failed"),
+        (&[], &["echo", "shell"], ""),
+    ];
+    for ((extra, command, message), (usb, b)) in tries.into_iter().zip(&guests) {
+        ssh(usb, b, extra, command, message);
+        wait_until("key still accepted", 10, || !accepts(b));
+        ssh(usb, b, &["-N"], &[], "Permission denied");
+    }
+
+    // 4. The launcher opens a browser of its own that goes through the filtered proxy.
+    let (usb, guest) = &guests[3];
+    assert!(accepts(guest));
+    let (args, close) = install_browser(usb, remote.path());
+    let mut run = Launcher::start(usb, &tmp, &guest.passphrase);
+    run.wait_for("Browser opened");
+    let args = std::fs::read_to_string(&args).unwrap();
+    let value = |name: &str| {
+        let l = args.lines().find_map(|l| l.strip_prefix(name));
+        l.unwrap_or_else(|| panic!("{name}: {args}")).to_string()
+    };
+    let profile = PathBuf::from(value("--user-data-dir="));
+    assert!(profile.starts_with(&tmp) && profile.join("History").exists());
+    let local = value("--proxy-server=socks5://127.0.0.1:");
+    let e = through_proxy(local.parse().unwrap(), target).unwrap_err();
+    assert!(e.to_string().starts_with("SOCKS error"), "{e}");
+    let k = key_info(&vpn, &guest.key.id).await;
+    assert!(k.connected && k.used_at.is_some() && !k.in_use);
+    assert_eq!(k.peer_ip.as_deref(), Some("127.0.0.1"));
+
+    // 5. No second connection, and the way to the proxy is closed again for everybody.
+    wait_until("key still accepted", 10, || !accepts(guest));
+    ssh(usb, guest, &["-N"], &[], "Permission denied");
+    let sshd_config = std::fs::read_to_string(&config).unwrap();
+    assert!(sshd_config.contains("AllowTcpForwarding remote\n"));
+    assert!(sshd_config.contains("PermitOpen none\n"));
+    assert!(through_proxy(local.parse().unwrap(), target).is_err());
+    assert!(
+        run.child.try_wait().unwrap().is_none(),
+        "the session goes on"
+    );
+
+    // 6. The browser is closed: the launcher ends and erases the profile, then the proxy stops.
+    std::fs::write(&close, "").unwrap();
+    run.wait_for("Key used");
+    run.wait_end();
+    assert!(!profile.exists());
+    assert_eq!(
+        std::fs::read_dir(&tmp).unwrap().count(),
+        1,
+        "the exit key's"
+    );
+    assert!(TcpStream::connect(("127.0.0.1", local.parse().unwrap())).is_err());
+    wait_until("the guest proxy still runs", 20, || {
+        proxy_uids(&paths).is_empty()
+    });
+    assert!(TcpStream::connect(("127.0.0.1", GUEST_PORT)).is_err());
+
+    // Nothing of all that cut the exit key.
+    assert!(run_exit.child.try_wait().unwrap().is_none());
+    assert_eq!(through_proxy(exit.key.socks_port, target).unwrap(), "hello");
+    assert_eq!(vpn.key_status().await.message, None);
+    stop.send(true).unwrap();
+    service.await.unwrap();
+    drop(run_exit);
+    assert_eq!(sshd_processes(&config), Vec::<String>::new());
+}
+
+/// The generated configuration in a real sing-box: `PB_TEST_SING_BOX=<path>`. `PB_TEST_PUBLIC=<IPv4>:<port>`: a
+/// server that must be reached (any address outside the refused ranges, e.g. on `lo` in a network namespace).
+#[test]
+fn real_sing_box_refuses_what_is_not_public() {
+    let Some(engine) = std::env::var_os("PB_TEST_SING_BOX") else {
+        eprintln!("skipped: PB_TEST_SING_BOX is not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("c.json");
+    let port = free_port();
+    let config = pb_vpn::singbox::build_guest_config(port, &["9.9.9.99/32".into()]);
+    println!("{config}");
+    std::fs::write(&file, config.to_string()).unwrap();
+    let check = Command::new(&engine)
+        .args(["check", "-c"])
+        .arg(&file)
+        .status();
+    assert!(check.unwrap().success());
+    let mut run = Command::new(&engine)
+        .args(["run", "-c"])
+        .arg(&file)
+        .spawn()
+        .unwrap();
+    wait_until("sing-box does not listen", 10, || {
+        TcpStream::connect(("127.0.0.1", port)).is_ok()
+    });
+    // Answers on every local address: only the filter refuses.
+    let target = hello_server();
+    // SOCKS5 reply code for an address given as (type, bytes); 0 = connected.
+    let reply = |kind: u8, address: &[u8], port_to: u16| -> u8 {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.write_all(&[5, 1, 0]).unwrap();
+        s.read_exact(&mut [0u8; 2]).unwrap();
+        let mut req = vec![5, 1, 0, kind];
+        req.extend(address);
+        req.extend(port_to.to_be_bytes());
+        s.write_all(&req).unwrap();
+        let mut r = [0u8; 2];
+        s.read_exact(&mut r).unwrap();
+        r[1]
+    };
+    let to = |host: &str, port: u16| match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => reply(1, &ip.octets(), port),
+        Ok(std::net::IpAddr::V6(ip)) => reply(4, &ip.octets(), port),
+        Err(_) => reply(3, &[&[host.len() as u8], host.as_bytes()].concat(), port),
+    };
+    for host in [
+        "127.0.0.1",
+        "127.8.8.8",
+        "0.0.0.0",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.0.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "198.18.0.2",
+        "224.0.0.1",
+        "9.9.9.99",
+        "::1",
+        "::",
+        "::ffff:127.0.0.1",
+        "::ffff:192.168.0.1",
+        "64:ff9b::7f00:1",
+        "fe80::1",
+        "fd00::1",
+        "2001:4860:4860::8888",
+        "localhost",
+    ] {
+        assert_ne!(to(host, target), 0, "{host}");
+    }
+    if let Ok(public) = std::env::var("PB_TEST_PUBLIC") {
+        let (host, port) = public.split_once(':').unwrap();
+        assert_eq!(to(host, port.parse().unwrap()), 0, "{public}");
+    }
+    let _ = run.kill();
+    let _ = run.wait();
 }
 
 /// As root, a compromised `sshd` must not be able to change its own files.

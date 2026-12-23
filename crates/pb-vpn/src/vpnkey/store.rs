@@ -23,6 +23,7 @@ pub struct StoredKey {
     pub public_key: String,
     /// `SHA256:<base64>`, as logged by sshd.
     pub fingerprint: String,
+    /// 0 for a guest key, which opens no port here.
     pub socks_port: u16,
     pub created_at: i64,
     pub expires_at: i64,
@@ -43,9 +44,13 @@ impl StoredKey {
         now >= self.expires_at
     }
 
-    /// May log in at `now`. Guest keys are never accepted by this version.
+    pub fn is_guest(&self) -> bool {
+        self.kind == VpnKeyKind::Guest
+    }
+
+    /// May log in at `now` (a guest key: as soon as its proxy is ready).
     pub fn accepted(&self, now: i64) -> bool {
-        self.kind == VpnKeyKind::Exit && self.used_at.is_none() && !self.expired(now)
+        self.used_at.is_none() && !self.expired(now)
     }
 
     /// One-time key still waiting for its only login.
@@ -59,7 +64,7 @@ impl StoredKey {
             && clean_label(&self.label).as_deref() == Some(self.label.as_str())
             && parse_public_key(&self.public_key).as_deref() == Some(self.public_key.as_str())
             && is_fingerprint(&self.fingerprint)
-            && SOCKS_PORTS.contains(&self.socks_port)
+            && (self.is_guest() || SOCKS_PORTS.contains(&self.socks_port))
             // Until the year 9999: written with 4 digits in `authorized_keys`.
             && (0..253_402_300_800).contains(&self.expires_at)
     }
@@ -168,10 +173,13 @@ impl KeyStore {
         }
         let mut kept: Vec<StoredKey> = Vec::new();
         for mut k in file.keys.into_iter().chain(file.once_keys) {
-            k.once |= k.kind == VpnKeyKind::Guest;
+            if k.is_guest() {
+                k.once = true;
+                k.socks_port = 0;
+            }
             let duplicate = kept
                 .iter()
-                .any(|o| o.id == k.id || o.socks_port == k.socks_port);
+                .any(|o| o.id == k.id || (!k.is_guest() && o.socks_port == k.socks_port));
             if k.is_valid() && !duplicate {
                 kept.push(k);
             } else {
@@ -187,7 +195,8 @@ impl KeyStore {
         if s.listen_port == 0 {
             s.listen_port = DEFAULT_LISTEN_PORT;
         }
-        if !s.in_use.as_deref().is_some_and(|id| s.get(id).is_some()) {
+        let exit = s.in_use.as_deref().and_then(|id| s.get(id));
+        if !exit.is_some_and(|k| !k.is_guest()) {
             s.in_use = None;
         }
         s
@@ -309,13 +318,21 @@ pub(crate) mod tests {
         s.keys[0].used_at = Some(5);
         assert_eq!(s.active(8).count(), 0);
 
-        // A guest key is always a one-time key.
+        // A guest key is always a one-time key, has no local port and is never the exit.
         s.keys[0] = key("0000000a", 17080, 9);
         s.keys[0].kind = VpnKeyKind::Guest;
         s.save(d.path()).unwrap();
         let back = KeyStore::load(d.path());
         assert!(back.keys[0].once);
-        assert_eq!(back.active(8).count(), 0);
+        assert_eq!((back.keys[0].socks_port, back.in_use.clone()), (0, None));
+        assert_eq!(back.active(8).count(), 1);
+        assert_eq!(back.free_port(), Some(17080));
+        s.keys.push(StoredKey {
+            id: "0000000b".into(),
+            ..s.keys[0].clone()
+        });
+        s.save(d.path()).unwrap();
+        assert_eq!(KeyStore::load(d.path()).keys.len(), 2);
     }
 
     #[test]
