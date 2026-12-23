@@ -4,7 +4,8 @@
 //!   the user's custom rules into dnscrypt-proxy name files, writes `dns/dnscrypt-proxy.toml`, switches the
 //!   macOS system DNS to the local proxy (originals saved first in `dns/saved-dns.json`) and restores it.
 //! - [`DnsSupervisor`]: runs and health-checks dnscrypt-proxy, **fails open** (restores the original DNS)
-//!   when it stops answering, re-applies when healthy, follows network-service changes.
+//!   when it stops answering, re-applies when healthy, follows network-service changes. With
+//!   `dns.private_relay` it runs the proxy through relays and falls back to direct encrypted DNS.
 //!
 //! Daemon integration:
 //! ```text
@@ -53,6 +54,9 @@ pub const LISTS_STATE_FILE: &str = "lists-state.json";
 pub const RUNTIME_DIR: &str = "runtime";
 /// `dns/dnscrypt-proxy.pid`: pid of the supervised proxy (root-owned dir, used to kill a stale proxy).
 pub const PIDFILE: &str = "dnscrypt-proxy.pid";
+/// `dns/relay-check.toml` and `dns/relay-check.pid`: trial proxy which checks the private relays.
+pub const RELAY_CHECK_CONFIG_FILE: &str = "relay-check.toml";
+pub const RELAY_CHECK_PIDFILE: &str = "relay-check.pid";
 /// Blocked-queries log (LTSV) inside [`RUNTIME_DIR`], rotated by dnscrypt-proxy.
 pub const BLOCKED_LOG_FILE: &str = "blocked.log";
 /// `dns/ml-blocked.txt`: domains blocked by the intelligence domain model (opt-in), written by the

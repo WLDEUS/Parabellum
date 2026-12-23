@@ -312,7 +312,21 @@ struct SettingsView: View {
             Toggle("Bloquer les domaines malveillants et de phishing", isOn: $draft.dns.blockMalware)
             Toggle("Bloquer les publicités", isOn: $draft.dns.blockAds)
             Toggle("Bloquer les traqueurs et la télémétrie", isOn: $draft.dns.blockTrackers)
+            Toggle(isOn: $draft.dns.privateRelay) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Passer par un relais DNS privé")
+                    Text("Le résolveur ne voit plus ton adresse IP, et le relais ne voit pas les sites demandés. Ton fournisseur d'accès voit toujours à quels sites tu te connectes : ce n'est pas un VPN. Si les relais ne répondent plus, le DNS chiffré direct reprend, puis le relais est réessayé.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!draft.dns.enabled)
             TextField("Adresse d'écoute", text: $draft.dns.listen)
+            if draft.dns.privateRelay {
+                Text("Utilisés seulement sans relais")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             StringListEditor(title: String(localized: "Résolveurs amont (noms dnscrypt-proxy)"), placeholder: "cloudflare", items: $draft.dns.upstreamServers)
             StringListEditor(title: String(localized: "Toujours autoriser"), placeholder: String(localized: "exemple.fr ou *.exemple.fr"), items: $draft.dns.customAllow)
             StringListEditor(title: String(localized: "Toujours bloquer"), placeholder: "pub.exemple.com", items: $draft.dns.customBlock)

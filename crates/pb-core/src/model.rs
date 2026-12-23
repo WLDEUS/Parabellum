@@ -683,6 +683,13 @@ pub struct DnsStatus {
     /// DNS blocking paused until this Unix time (`dns_pause`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_until: Option<i64>,
+    /// The private relay is asked for (`dns.private_relay`).
+    #[serde(default)]
+    pub private_relay: bool,
+    /// The queries really go through a relay right now: proxy confirmed healthy in relay mode and system
+    /// DNS pointing at it. `false` during a fallback to direct encrypted DNS.
+    #[serde(default)]
+    pub relay_active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

@@ -160,6 +160,17 @@ final class ModelDecodingTests: XCTestCase {
         XCTAssertTrue(adblock.safariStoreUrl.hasPrefix("https://apps.apple.com/"))
     }
 
+    func testDnsStatusRelayFlags() throws {
+        // An older daemon does not send the relay keys: both default to false.
+        let base = #""enabled":true,"running":true,"listen":"127.0.0.1:53","blocked_domains":0"#
+        let old = try JSONDecoder().decode(DnsStatus.self, from: Data("{\(base)}".utf8))
+        XCTAssertFalse(old.privateRelay)
+        XCTAssertFalse(old.relayActive)
+        let new = try JSONDecoder().decode(DnsStatus.self, from: Data("{\(base),\"private_relay\":true,\"relay_active\":true}".utf8))
+        XCTAssertTrue(new.privateRelay)
+        XCTAssertTrue(new.relayActive)
+    }
+
     func testDailyReport() throws {
         let report = try Fixtures.decode(DailyReport.self, from: "daily_report.json")
         XCTAssertEqual(report.date, "2026-11-24")

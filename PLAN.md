@@ -166,3 +166,19 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Done test: `cargo test -p pb-daemon --lib iphone::tests::fifo_manifest_does_not_block -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: sonnet
   - Security review: oui
+
+## Vie privée en ligne
+
+- [x] **T50 · Relais DNS privé (dnscrypt-proxy, Anonymized DNSCrypt)**
+  - Goal: Avec `dns.private_relay`, les requêtes DNS passent par un relais d'un autre opérateur que le résolveur ; si les relais ne répondent plus, le daemon revient seul au DNS chiffré direct (puis aux DNS d'origine), réessaie sans couper le DNS, et `DnsStatus` dit si le relais est vraiment utilisé.
+  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-dns/src/lib.rs`, `crates/pb-dns/src/proxy_config.rs`, `crates/pb-dns/src/manager.rs`, `crates/pb-dns/src/supervisor.rs`, `crates/pb-dns/src/system.rs`, `crates/pb-daemon/src/backends.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/format.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `README.md`, `docs/ARCHITECTURE.md`
+  - Done test: `cargo test -p pb-dns --lib supervisor::tests::relay_down_falls_back_to_direct -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T51 · Relais DNS privé dans l'app**
+  - Goal: Un interrupteur active le relais DNS et l'app dit s'il est utilisé, ce qu'il cache (ton adresse IP au résolveur) et ce qu'il ne cache pas (les sites visités, à ton fournisseur d'accès).
+  - Files: `app/Sources/ParabellumKit/Config.swift`, `app/Sources/ParabellumKit/Models.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Sources/Parabellum/Views/NetworkView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Localization/fr.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/ModelDecodingTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `grep -q 'draft.dns.privateRelay' app/Sources/Parabellum/Views/SettingsView.swift && grep -q 'relayActive' app/Sources/Parabellum/Views/NetworkView.swift && python3 scripts/ui_registry.py --check`
+  - Model: sonnet
+  - Security review: non

@@ -356,6 +356,8 @@ public struct DnsConfig: Codable, Sendable, Hashable {
     public var blockMalware: Bool = true
     public var blockAds: Bool = true
     public var blockTrackers: Bool = true
+    /// Queries go through an anonymizing relay: the resolver does not see the IP address.
+    public var privateRelay: Bool = false
     /// Exact domain or `*.domain`.
     public var customAllow: [String] = []
     public var customBlock: [String] = []
@@ -368,6 +370,7 @@ public struct DnsConfig: Codable, Sendable, Hashable {
         case blockMalware = "block_malware"
         case blockAds = "block_ads"
         case blockTrackers = "block_trackers"
+        case privateRelay = "private_relay"
         case customAllow = "custom_allow"
         case customBlock = "custom_block"
     }
@@ -381,6 +384,7 @@ public struct DnsConfig: Codable, Sendable, Hashable {
         blockMalware = try c.decodeOr(.blockMalware, blockMalware)
         blockAds = try c.decodeOr(.blockAds, blockAds)
         blockTrackers = try c.decodeOr(.blockTrackers, blockTrackers)
+        privateRelay = try c.decodeOr(.privateRelay, privateRelay)
         customAllow = try c.decodeOr(.customAllow, customAllow)
         customBlock = try c.decodeOr(.customBlock, customBlock)
     }
