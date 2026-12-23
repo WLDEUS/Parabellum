@@ -67,10 +67,10 @@ struct PermissionsView: View {
                 }
             }
             HStack(spacing: 12) {
-                StatTile(value: "\(store.count(risk: .high))", caption: String(localized: "Risque élevé"), symbol: "exclamationmark.triangle.fill", tint: .orange)
-                StatTile(value: "\(store.count(risk: .medium))", caption: String(localized: "Accès puissants à vérifier"), symbol: "eye", tint: .yellow)
-                StatTile(value: "\(store.staleCount)", caption: String(localized: "Autorisations orphelines"), symbol: "trash.slash", tint: Brand.cyan)
-                StatTile(value: "\(store.riskyExtensions)", caption: String(localized: "Extensions à risque"), symbol: "puzzlepiece.extension", tint: Brand.violet)
+                StatTile(value: store.report == nil ? "—" : "\(store.count(risk: .high))", caption: String(localized: "Risque élevé"), symbol: "exclamationmark.triangle.fill", tint: .orange)
+                StatTile(value: store.report == nil ? "—" : "\(store.count(risk: .medium))", caption: String(localized: "Accès puissants à vérifier"), symbol: "eye", tint: .yellow)
+                StatTile(value: store.report == nil ? "—" : "\(store.staleCount)", caption: String(localized: "Autorisations orphelines"), symbol: "trash.slash", tint: Brand.cyan)
+                StatTile(value: store.extensions == nil ? "—" : "\(store.riskyExtensions)", caption: String(localized: "Extensions à risque"), symbol: "puzzlepiece.extension", tint: Brand.violet)
             }
             if let report = store.report {
                 ForEach(report.errors, id: \.self) { e in
@@ -95,7 +95,11 @@ struct PermissionsView: View {
     }
 
     private var subtitle: String {
-        guard let r = store.report else { return String(localized: "Lecture des autorisations de confidentialité…") }
+        guard let r = store.report else {
+            return model.isBusy(PermissionsStore.auditKey)
+                ? String(localized: "Lecture des autorisations de confidentialité…")
+                : String(localized: "Audit indisponible")
+        }
         return String(localized: "\(r.grants.filter(\.isGranted).count) autorisations accordées · audit \(PBFormat.relative(r.generatedDate)) · bases lues : ")
             + [r.systemDbRead ? String(localized: "système") : nil, r.userDbRead ? String(localized: "utilisateur") : nil].compactMap { $0 }.joined(separator: " + ")
     }
@@ -126,11 +130,24 @@ struct PermissionsView: View {
             ProgressView("Audit des permissions (signature de chaque app)…")
                 .frame(maxWidth: .infinity)
                 .padding(50)
+        } else if store.report == nil {
+            ContentUnavailableView {
+                Label("Audit indisponible", systemImage: "checklist.checked")
+            } description: {
+                Text("Le service Parabellum n'a pas pu lire les permissions.")
+            } actions: {
+                Button("Réessayer") {
+                    Task { await store.refreshAudit(force: false) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(30)
+            .glassSurface()
         } else if store.groups.isEmpty {
             ContentUnavailableView(
-                store.report == nil ? "Audit indisponible" : "Rien à afficher",
+                "Rien à afficher",
                 systemImage: "checklist.checked",
-                description: Text(store.report == nil ? "Le service Parabellum n'a pas pu lire les permissions." : "Aucune autorisation ne correspond aux filtres.")
+                description: Text("Aucune autorisation ne correspond aux filtres.")
             )
             .frame(maxWidth: .infinity)
             .padding(30)
@@ -150,6 +167,13 @@ struct PermissionsView: View {
             ProgressView("Lecture des profils des navigateurs…")
                 .frame(maxWidth: .infinity)
                 .padding(50)
+        } else if store.extensions == nil {
+            DataUnavailableView {
+                Task { await store.refreshExtensions() }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(30)
+            .glassSurface()
         } else if store.extensionGroups.isEmpty {
             ContentUnavailableView(
                 "Aucune extension",

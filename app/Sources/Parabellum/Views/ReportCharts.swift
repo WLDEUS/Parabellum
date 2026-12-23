@@ -35,11 +35,23 @@ enum ReportText {
     }
 }
 
+private extension View {
+    /// X axis in whole days: over a short period the default axis is labelled with hours.
+    func dayAxis(_ days: [Date]) -> some View {
+        let span = (days.max() ?? .distantPast).timeIntervalSince(days.min() ?? .distantPast)
+        let byDay = span < 10 * 86_400
+        return chartXAxis {
+            AxisMarks(values: byDay ? AxisMarkValues.stride(by: .day) : AxisMarkValues.automatic) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.day().month(.abbreviated), centered: byDay)
+            }
+        }
+    }
+}
+
 /// Files scanned per day (bars) with threats (red points).
 struct DailyActivityChart: View {
     let report: ActivityReport
-
-    private var byDay: Bool { report.daily.count <= 10 }
 
     var body: some View {
         if report.daily.isEmpty {
@@ -73,13 +85,7 @@ struct DailyActivityChart: View {
             .chartYAxis {
                 AxisMarks(format: IntegerFormatStyle<Int>().notation(.compactName))
             }
-            // Bars are whole days: over a short period the default axis is labelled with hours.
-            .chartXAxis {
-                AxisMarks(values: byDay ? AxisMarkValues.stride(by: .day) : AxisMarkValues.automatic) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.day().month(.abbreviated), centered: byDay)
-                }
-            }
+            .dayAxis(report.daily.map(\.day))
             .frame(height: 170)
         }
     }
@@ -111,6 +117,7 @@ struct DnsBlockedChart: View {
                 .foregroundStyle(Brand.violet)
                 .interpolationMethod(.catmullRom)
             }
+            .dayAxis(days.map(\.day))
             .frame(height: 130)
         }
     }

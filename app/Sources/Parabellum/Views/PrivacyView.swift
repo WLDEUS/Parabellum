@@ -547,7 +547,11 @@ private struct RequestsCard: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                if list.isEmpty {
+                if model.removalRequests.isEmpty && model.loadFailed("privacy") {
+                    DataUnavailableRow {
+                        Task { await model.loadRemovalRequests() }
+                    }
+                } else if list.isEmpty {
                     Text("Aucune demande dans cette catégorie.").foregroundStyle(.secondary)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 0) {

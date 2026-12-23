@@ -1,0 +1,6 @@
+From: DPO <dpo@acme.example>
+Subject: Re: demande
+Authentication-Results: mx; dmarc=pass header.from=acme.example
+Content-Type: text/plain
+
+Merci de passer par https://www.acme.example/rgpd

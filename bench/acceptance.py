@@ -16,7 +16,7 @@ Results: bench-results/acceptance-<UTC date-time>/scorecard.{json,md} (git-ignor
 | A5 | allow-listed / ordinary domain | resolves normally |
 | A6 | `dns pause` then `dns resume` (asks for the admin password) | filtering off, then back |
 | A7 | scan isolation | files parsed by a non-root worker in its sandbox; clamd (if loaded) as nobody |
-| A8 | kill the daemon (sudo) | Internet works in <= 10 s, daemon back in <= 10 s |
+| A8 | kill the daemon (sudo) | Internet works in <= 10 s, daemon back and answering in <= 10 s |
 | A9 | 24 h soak | daemon + worker RSS <= 150 MB, idle CPU < 1 %; clamd <= 1.2 GB when loaded |
 | —  | updater with the network off, uninstall script | manual (see docs/ACCEPTANCE.md) |
 
@@ -40,7 +40,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pab import CLI, Result, cli_json, eicar, run, write  # noqa: E402
+from pab import CLI, ROOT, Result, cli_json, eicar, run, write  # noqa: E402
 
 WORK = Path.home() / "Library/Caches/ParabellumAcceptance"
 DOWNLOADS = Path.home() / "Downloads"
@@ -204,6 +204,11 @@ def processes() -> list[tuple[str, int, float, int, str]]:
     return out
 
 
+def daemon_pids() -> list[int]:
+    """The root daemon itself, not its scan workers. Its path contains a space: never split the command."""
+    return [p[1] for p in processes() if p[0] == "root" and p[4] == str(ROOT / "bin/parabellumd")]
+
+
 def a7_isolation() -> list[Result]:
     _, st = cli_json(["status"])
     mode = st.get("scan_isolation", "")
@@ -235,25 +240,33 @@ def a7_isolation() -> list[Result]:
 def a8_kill(limit_s: float = 10.0) -> list[Result]:
     if os.geteuid() != 0:
         return [Result("A8", "arrêt brutal du daemon", None, "sudo requis", "", "sudo python3 bench/acceptance.py kill")]
-    before = [p for p in processes() if p[4].split()[0].endswith("/parabellumd") and "--scan-worker" not in p[4]]
+    before = daemon_pids()
     if not before:
         return [Result("A8", "arrêt brutal du daemon", False, "daemon introuvable", "")]
-    pid = before[0][1]
+    pid = before[0]
     os.kill(pid, 9)
     t0 = time.monotonic()
     net_at = back_at = None
     while time.monotonic() - t0 < 60 and (net_at is None or back_at is None):
         if net_at is None and internet_ok():
             net_at = time.monotonic() - t0
-        if back_at is None and any(p[1] != pid and p[4].split()[0].endswith("/parabellumd") and "--scan-worker" not in p[4]
-                                   for p in processes()):
+        if back_at is None and any(p != pid for p in daemon_pids()):
             back_at = time.monotonic() - t0
         time.sleep(0.5)
+    # A process is not a service: it must answer the CLI too.
+    answers_at = None
+    while time.monotonic() - t0 < 60 and answers_at is None:
+        if run([CLI, "--timeout", "5", "ping"], timeout=30).returncode == 0:
+            answers_at = time.monotonic() - t0
+        else:
+            time.sleep(0.5)
     return [
         Result("A8", "Internet après kill -9 (s)", net_at is not None and net_at <= limit_s,
                round(net_at, 1) if net_at is not None else "> 60", f"<= {limit_s}", "fail-open du DNS"),
         Result("A8", "daemon relancé par launchd (s)", back_at is not None and back_at <= limit_s,
                round(back_at, 1) if back_at is not None else "> 60", f"<= {limit_s}", "KeepAlive"),
+        Result("A8", "service de nouveau joignable (s)", answers_at is not None and answers_at <= limit_s,
+               round(answers_at, 1) if answers_at is not None else "> 60", f"<= {limit_s}", "parabellum ping"),
     ]
 
 
@@ -297,7 +310,8 @@ def main() -> int:
     r = sub.add_parser("run")
     r.add_argument("--no-realtime", action="store_true", help="sans A1 (qui met vraiment un fichier en quarantaine)")
     r.add_argument("--no-pause", action="store_true", help="sans A6 (qui demande le mot de passe administrateur)")
-    sub.add_parser("kill")
+    k = sub.add_parser("kill")
+    k.add_argument("--limit", type=float, default=10.0, help="délai maximal en secondes (runner de CI : plus lent)")
     s = sub.add_parser("soak")
     s.add_argument("--hours", type=float, default=24)
     ap.add_argument("--out", default="bench-results")
@@ -316,7 +330,7 @@ def main() -> int:
             results += a4_a6_dns(pause=not a.no_pause)
             results += a7_isolation()
         elif a.cmd == "kill":
-            results += a8_kill()
+            results += a8_kill(a.limit)
         elif a.cmd == "soak":
             results += a9_soak(a.hours, out_dir)
     finally:

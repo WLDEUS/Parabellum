@@ -7,6 +7,7 @@
 //! 2. `<workspace>/keys/parabellum-db.pub` / `keys/parabellum-release.pub` (`make keys`), may be absent.
 //!
 //! Written to `$OUT_DIR/pubkey.rs` as `EMBEDDED_PUBKEY` and `EMBEDDED_RELEASE_PUBKEY` (`Option<&str>`).
+//! No release key ⇒ `None`: the app then refuses to update itself, it never falls back to the DB key.
 //! Only light syntactic validation is done here; the key is fully parsed at runtime.
 
 use std::path::{Path, PathBuf};
@@ -24,6 +25,13 @@ fn main() {
         &keys_dir.join("parabellum-release.pub"),
         "release",
     );
+    if release.is_none() {
+        println!(
+            "cargo:warning=pb-updater: no release public key: this build will refuse app updates"
+        );
+    } else if release == db {
+        println!("cargo:warning=pb-updater: release key identical to the DB key: this build will refuse app updates");
+    }
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
     let code = format!(
         "/// Minisign public key (base64) of the threat-DB bundle, compiled in at build time.\n\

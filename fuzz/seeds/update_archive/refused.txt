@@ -1,0 +1,3 @@
+2Lx:dns/ads.txt
+0short:data
+2x../x:y

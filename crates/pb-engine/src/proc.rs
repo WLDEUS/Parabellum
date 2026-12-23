@@ -460,7 +460,8 @@ mod tests {
         let mut c = Command::new("/bin/sh");
         c.args(["-c", "yes | head -c 100000; sleep 30"]);
         let t = Instant::now();
-        let o = run(c, None, Duration::from_millis(300), None, 1000).unwrap();
+        // Large enough for `sh` to start and write on a loaded CI runner.
+        let o = run(c, None, Duration::from_secs(3), None, 1000).unwrap();
         assert!(o.timed_out);
         assert!(o.status.is_none());
         assert_eq!(o.stdout.len(), 1000);

@@ -48,6 +48,13 @@ extension AppModel {
         !freshness.hasLoaded(key) && (isBusy(key) || (!freshness.hasFailed(key) && connection == .connected))
     }
 
+    /// The last load of `key` failed: with nothing to show, a screen says the data is unavailable.
+    func loadFailed(_ key: String) -> Bool {
+        // The bookkeeping is not observed: reading `inFlight` re-renders the view when the load ends.
+        _ = isBusy(key)
+        return freshness.hasFailed(key)
+    }
+
     /// Runs `load` (which returns true on success) unless `key` is fresh or already loading; marks the key
     /// fresh on success.
     func revalidate(_ key: String, maxAge: TimeInterval = AppModel.freshFor, force: Bool = false, _ load: () async -> Bool) async {
