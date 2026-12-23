@@ -197,16 +197,32 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
+## Traces qui identifient le Mac (docs/IDENTITY.md)
+
+- [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**
+  - Goal: Le daemon et la CLI (`parabellum identity`) remplacent les noms du Mac par « Mac », coupent en option les annonces Bonjour, rétablissent les valeurs d'avant et disent si l'adresse Wi-Fi utilisée est privée, selon docs/IDENTITY.md.
+  - Files: `crates/pb-core/src/model.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-daemon/src/identity.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/identity.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `scripts/uninstall.sh`, `.github/workflows/ci.yml`
+  - Done test: `cargo test -p pb-daemon --lib identity::tests::mask_then_restore_puts_names_back -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T61 · Traces du Mac : écran de l'app**
+  - Goal: Une section « Traces du Mac » montre par observateur ce qui est visible, propose de masquer ou de rétablir, et dit clairement ce qui ne peut pas être masqué.
+  - Files: `app/Sources/ParabellumKit/IdentityModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/Stores/IdentityStore.swift`, `app/Sources/Parabellum/Views/IdentityView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Tests/ParabellumKitTests/IdentityTests.swift`, `app/Tests/ParabellumKitTests/ProtocolTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cd app && swift test --filter IdentityTests` (macOS, CI)
+  - Model: opus
+  - Security review: non
+
 ## Ouverture sûre de documents (docs/SAFE-DOCUMENTS.md)
 
-- [x] **T60 · Convertir un PDF suspect en images dans un processus isolé**
+- [x] **T62 · Convertir un PDF suspect en images dans un processus isolé**
   - Goal: `parabellum document convert <fichier.pdf>` écrit à côté de l'original un nouveau PDF fait seulement d'images, le document hostile n'étant lu que par un processus sans privilèges, sans réseau et borné en temps, mémoire et sortie, jamais par le daemon.
   - Files: `crates/pb-core/src/seatbelt.rs`, `crates/pb-core/src/lib.rs`, `crates/pb-core/Cargo.toml`, `crates/pb-daemon/src/scanworker/sandbox.rs`, `crates/pb-cli/src/document/`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/main.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/Cargo.toml`, `Cargo.lock`, `crates/pb-cli/tests/document_sandbox.rs`, `.github/workflows/ci.yml`, `docs/SAFE-DOCUMENTS.md`
   - Done test: `cargo test -p pb-cli --lib document::supervisor::tests::hostile_worker_leaves_no_output -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'` (puis, sur macOS : `cargo test -p pb-cli --test document_sandbox`)
   - Model: opus
   - Security review: oui
 
-- [x] **T61 · Écran « Ouvrir un document suspect »**
+- [x] **T63 · Écran « Ouvrir un document suspect »**
   - Goal: L'écran Analyse et le menu Parabellum du Finder proposent de convertir un PDF suspect puis d'ouvrir la copie en images, en disant que le risque baisse sans disparaître et ce que la copie perd.
   - Files: `app/Sources/Parabellum/Views/SafeDocumentViews.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/FinderActions.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Sources/ParabellumKit/SafeDocument.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/FinderExtension/ParabellumFinderSync.swift`, `app/Tests/ParabellumKitTests/SafeDocumentTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`, `README.md`
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)

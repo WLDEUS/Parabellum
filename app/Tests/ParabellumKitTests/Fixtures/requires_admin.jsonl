@@ -102,3 +102,6 @@
 {"id":102,"requires_admin":true}
 {"id":103,"requires_admin":false}
 {"id":104,"requires_admin":true}
+{"id":105,"requires_admin":false}
+{"id":106,"requires_admin":false}
+{"id":107,"requires_admin":true}

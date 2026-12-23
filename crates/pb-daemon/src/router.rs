@@ -721,6 +721,12 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::TravelStatus => json(&crate::travel::status(ctx)),
         Request::TravelEnable => json(&crate::travel::enable(ctx, false).await?),
         Request::TravelDisable => json(&crate::travel::disable(ctx).await?),
+        // ----- Mac identity traces -----
+        Request::IdentityStatus => json(&crate::identity::status(ctx).await),
+        Request::IdentityMask { quiet_bonjour } => {
+            json(&crate::identity::mask(ctx, quiet_bonjour).await?)
+        }
+        Request::IdentityRestore => json(&crate::identity::restore(ctx).await),
         // ----- Activity report -----
         Request::Report {
             period,
