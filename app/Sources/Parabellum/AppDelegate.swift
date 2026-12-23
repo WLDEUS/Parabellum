@@ -67,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.start()
         // Coffre: auto-lock observers (screen lock, sleep, idle) and first status.
         AppModel.shared.vault.start()
+        // Panic button: shortcut and state of the network cut.
+        AppModel.shared.panic.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -142,6 +142,39 @@ else
     note "CLI absente : restauration de secours après l'arrêt du daemon"
 fi
 
+# ----- Mac identity traces -----
+# 1b. Names of the Mac and Bonjour announcements: "identity off" (root = administrator) puts back the values
+#     from before. When it fails, print the saved names (the administrator needs them to do it by hand).
+identity_state="$ROOT/state/identity.json"
+saved_identity() {
+    local entry key label value
+    for entry in "computer_name:Nom de l'ordinateur" "local_host_name:Nom local" "host_name:Nom d'hôte"; do
+        key="${entry%%:*}"
+        label="${entry#*:}"
+        # Without control characters: this goes to a terminal.
+        value="$(/usr/bin/plutil -extract "entries.$key.before" raw -o - "$identity_state" 2>/dev/null |
+            LC_ALL=C /usr/bin/tr -d '\000-\037\177' || true)"
+        if [[ -n "$value" ]]; then
+            note "$label d'avant : $value"
+        fi
+    done
+    if /usr/bin/plutil -extract entries.bonjour json -o - "$identity_state" >/dev/null 2>&1; then
+        note "Annonces Bonjour : sudo /usr/bin/defaults delete /Library/Preferences/com.apple.mDNSResponder.plist NoMulticastAdvertisements, puis redémarrez"
+    fi
+}
+if [[ -f "$identity_state" ]]; then
+    # Read before "identity off", which erases the record; shown only when it fails.
+    identity_before="$(saved_identity || true)"
+    if [[ -n "$cli" ]] && run_with_timeout 60 "$cli" --timeout 55 identity off >/dev/null; then
+        note "parabellum identity off : OK"
+    else
+        warn "les noms d'origine du Mac n'ont pas tous été rétablis : remettez-les dans Réglages Système > Général (Informations, et Partage pour le nom local)"
+        if [[ -n "$identity_before" ]]; then
+            printf '%s\n' "$identity_before"
+        fi
+    fi
+fi
+
 # 2. Stop the menu bar app and the daemon.
 say "Arrêt de l'app et du daemon"
 if [[ -n "$console_uid" ]]; then
@@ -215,6 +248,28 @@ if [[ -f "$ks_state" ]]; then
         *) /sbin/pfctl -X "$token" >/dev/null 2>&1 || true ;;
     esac
 fi
+
+# Panic button: the network cut outlives the daemon, on purpose. Same treatment, in its own anchor. The
+# record goes first: a daemon still running (bootout failed) must not repair the cut behind us, nor a
+# reinstallation before the next restart bring it back (state/ is kept without --purge).
+readonly PF_PANIC_ANCHOR="com.apple/000.ParabellumPanic"
+panic_state="$ROOT/state/vpn/netcut.json"
+panic_token=""
+if [[ -f "$panic_state" ]]; then
+    panic_token="$(/usr/bin/plutil -extract token raw -o - "$panic_state" 2>/dev/null || true)"
+    /bin/rm -f "$panic_state"
+fi
+if [[ -n "$(/sbin/pfctl -a "$PF_PANIC_ANCHOR" -sr 2>/dev/null || true)" ]]; then
+    if /sbin/pfctl -a "$PF_PANIC_ANCHOR" -F rules >/dev/null 2>&1; then
+        note "coupure du bouton panique levée : réseau rétabli"
+    else
+        warn "le bouton panique a coupé le réseau : redémarrez le Mac pour le rétablir"
+    fi
+fi
+case "$panic_token" in
+    '' | *[!0-9]*) ;;
+    *) /sbin/pfctl -X "$panic_token" >/dev/null 2>&1 || true ;;
+esac
 
 # 3c. Ransomware decoy files (only ours: same name and Parabellum header).
 if [[ -n "$console_user" ]]; then
