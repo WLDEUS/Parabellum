@@ -74,3 +74,20 @@ jobs:
       - name: Annotate errors
         if: failure()
         run: python3 -c "$ANNOTATE_PY"
+  app:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: mkdir -p ci-logs "$RUNNER_TEMP/stringsdata"
+      - working-directory: app
+        run: swift build -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc "$RUNNER_TEMP/stringsdata" 2>&1 | tee ../ci-logs/swift-build.log
+      - run: python3 scripts/check_localization.py --stringsdata "$RUNNER_TEMP/stringsdata" 2>&1 | tee ci-logs/l10n.log
+      - run: scripts/build-finder-extension.sh --check 2>&1 | tee ci-logs/finder.log
+      - working-directory: app
+        run: swift test 2>&1 | tee ../ci-logs/swift-test.log
+      - name: Annotate errors
+        if: failure()
+        run: python3 -c "$ANNOTATE_PY"
