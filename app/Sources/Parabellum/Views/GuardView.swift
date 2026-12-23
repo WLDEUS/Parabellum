@@ -206,7 +206,11 @@ private struct SnapshotsCard: View {
                     .disabled(model.isBusy("snapshot-create"))
                     Spacer()
                 }
-                if model.snapshots.isEmpty {
+                if model.snapshots.isEmpty && model.loadFailed("snapshots") {
+                    DataUnavailableRow {
+                        Task { await model.loadSnapshots() }
+                    }
+                } else if model.snapshots.isEmpty {
                     Text("Aucun instantané local pour l'instant.").foregroundStyle(.secondary)
                 } else {
                     ForEach(model.snapshots) { snapshot in

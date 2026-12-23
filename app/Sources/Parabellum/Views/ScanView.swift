@@ -220,7 +220,11 @@ struct ScanView: View {
     private var recentJobsView: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Analyses récentes").font(.headline)
-            if model.recentJobs.isEmpty {
+            if model.recentJobs.isEmpty && model.loadFailed("jobs") {
+                DataUnavailableRow {
+                    Task { await model.loadJobs() }
+                }
+            } else if model.recentJobs.isEmpty {
                 Text("Aucune analyse récente.").foregroundStyle(.secondary)
             } else {
                 List(selection: Binding(get: { model.selectedJobId }, set: { model.selectedJobId = $0 })) {

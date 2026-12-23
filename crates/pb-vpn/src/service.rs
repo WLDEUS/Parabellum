@@ -5,7 +5,7 @@
 //! changes) else the mode (`off`, `always`, `untrusted_networks` → on unless the current network is trusted;
 //! an unknown / missing network counts as untrusted so a kill switch never opens while classifying).
 
-use crate::killswitch::{render_rules, KillSwitchRules};
+use crate::killswitch::{profile_ports, render_rules, KillSwitchRules};
 use crate::leak::{self, LeakInputs};
 use crate::netprobe::{self, NetworkSnapshot};
 use crate::profile::{self, VpnProfile};
@@ -86,6 +86,8 @@ pub struct Runtime {
     profile: Option<VpnProfile>,
     profile_loaded: bool,
     server_ips: Vec<IpAddr>,
+    /// Ports of the server (empty = unknown, external VPN).
+    server_ports: Vec<(u16, u16)>,
     resolve_cache: HashMap<String, Vec<IpAddr>>,
     engine_path: Option<PathBuf>,
     backoff: Duration,
@@ -130,6 +132,7 @@ impl Runtime {
             profile: None,
             profile_loaded: false,
             server_ips: vec![],
+            server_ports: vec![],
             resolve_cache: HashMap::new(),
             engine_path: None,
             backoff: BACKOFF_MIN,
@@ -682,6 +685,7 @@ impl VpnService {
                 };
                 let config = build_config(&profile, &opts);
                 rt.server_ips = ips;
+                rt.server_ports = profile_ports(&profile);
                 // Kill switch first (the server must stay reachable while traffic is blocked).
                 rt.state = VpnState::Connecting;
                 self.reconcile_killswitch(rt, cfg).await;
@@ -699,6 +703,7 @@ impl VpnService {
                 rt.server_ips = self
                     .resolve_all(rt, &cfg.vpn.external_server_addresses)
                     .await;
+                rt.server_ports = vec![];
                 let st = scutil::status(self.sys.as_ref(), &name).await?;
                 rt.running_backend = Some(VpnBackend::External);
                 rt.external_started = Some(Instant::now());
@@ -803,6 +808,7 @@ impl VpnService {
         let rules = render_rules(&KillSwitchRules {
             tunnel_interfaces: ifs,
             server_ips: rt.server_ips.clone(),
+            server_ports: rt.server_ports.clone(),
             allow_lan: cfg.vpn.allow_lan,
         });
         if let Err(e) = self.killswitch.apply(&rules, now_ts()).await {
