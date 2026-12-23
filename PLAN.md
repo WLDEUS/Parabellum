@@ -217,7 +217,7 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T82 · Commande `parabellum transfer`**
+- [x] **T82 · Commande `parabellum transfer`**
   - Goal: `transfer send`, `transfer pack`, `transfer link` et `transfer receive` fonctionnent sans root ni daemon, lisent les secrets sur l'entrée standard et rendent compte en JSON ligne par ligne.
   - Files: `Cargo.lock`, `crates/pb-cli/Cargo.toml`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/transfer.rs`
   - Done test: `cargo test -p pb-cli --lib transfer::tests::pack_then_receive_round_trip -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
@@ -230,3 +230,19 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q TransferView docs/ui-registry.json` puis `swift test --filter TransferTests` (CI macOS)
   - Model: opus
   - Security review: oui
+
+## Traces qui identifient le Mac (docs/IDENTITY.md)
+
+- [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**
+  - Goal: Le daemon et la CLI (`parabellum identity`) remplacent les noms du Mac par « Mac », coupent en option les annonces Bonjour, rétablissent les valeurs d'avant et disent si l'adresse Wi-Fi utilisée est privée, selon docs/IDENTITY.md.
+  - Files: `crates/pb-core/src/model.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-daemon/src/identity.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/identity.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `scripts/uninstall.sh`, `.github/workflows/ci.yml`
+  - Done test: `cargo test -p pb-daemon --lib identity::tests::mask_then_restore_puts_names_back -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T61 · Traces du Mac : écran de l'app**
+  - Goal: Une section « Traces du Mac » montre par observateur ce qui est visible, propose de masquer ou de rétablir, et dit clairement ce qui ne peut pas être masqué.
+  - Files: `app/Sources/ParabellumKit/IdentityModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/Stores/IdentityStore.swift`, `app/Sources/Parabellum/Views/IdentityView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Tests/ParabellumKitTests/IdentityTests.swift`, `app/Tests/ParabellumKitTests/ProtocolTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `cd app && swift test --filter IdentityTests` (macOS, CI)
+  - Model: opus
+  - Security review: non

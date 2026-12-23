@@ -25,7 +25,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case dashboard, scan, alerts, quarantine, behavior, intelligence
     case network, vpn, lan
     case persistence, devices, permissions, cleaning
-    case privacy, vault, transfer
+    case privacy, identity, vault, transfer
     case components, report, settings
 
     var id: String { rawValue }
@@ -36,7 +36,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .dashboard, .scan, .alerts, .quarantine, .behavior, .intelligence: return .protection
         case .network, .vpn, .lan: return .network
         case .persistence, .devices, .permissions, .cleaning: return .system
-        case .privacy, .vault, .transfer: return .privacy
+        case .privacy, .identity, .vault, .transfer: return .privacy
         case .components, .report, .settings: return .maintenance
         }
     }
@@ -62,6 +62,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .cleaning: return String(localized: "Nettoyage")
         case .vault: return String(localized: "Coffre")
         case .transfer: return String(localized: "Transfert")
+        case .identity: return String(localized: "Traces du Mac")
         }
     }
 
@@ -86,6 +87,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .cleaning: return "sparkles"
         case .vault: return "lock.rectangle.stack"
         case .transfer: return "paperplane"
+        case .identity: return "theatermasks"
         }
     }
 }
@@ -239,6 +241,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var cleaning = CleaningStore(model: self)
     @ObservationIgnored private(set) lazy var intelligence = IntelligenceStore(model: self)
     @ObservationIgnored private(set) lazy var travel = TravelStore(model: self)
+    @ObservationIgnored private(set) lazy var macTraces = IdentityStore(model: self)
     // Activity report (period picker, PDF export).
     @ObservationIgnored private(set) lazy var reports = ReportStore(model: self)
 
