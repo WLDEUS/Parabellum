@@ -616,3 +616,347 @@ async fn networks_do_not_wait_behind_a_running_tick() {
     drop(held);
     assert!(svc.networks().await[0].trusted);
 }
+
+// ----- VPN key as exit -----
+
+const KEY_ID: &str = "0000000a";
+const KEY_PEER: &str = "192.0.2.9";
+const KEY_IN_RULE: &str =
+    "pass in quick proto tcp from any to any port 8822 user 4075 flags S/SA keep state\n";
+
+fn write_keys(svc: &VpnService, expires_at: i64, in_use: bool) {
+    let store = KeyStore {
+        keys: vec![crate::vpnkey::store::tests::key(KEY_ID, 17080, expires_at)],
+        in_use: in_use.then(|| KEY_ID.to_string()),
+        ..Default::default()
+    };
+    store.save(&svc.dir).unwrap();
+}
+
+/// One valid key, its listener running, nothing connected yet.
+async fn key_setup(
+    hooks: &Arc<Hooks>,
+    in_use: bool,
+) -> (tempfile::TempDir, Arc<VpnService>, Arc<FakeSystem>) {
+    let sys = macos_sys();
+    sys.respond(crate::sys::PS, &[], 0, "", "");
+    let (d, svc) = setup(sys.clone(), hooks.clone());
+    write_keys(&svc, now_ts() + 9999, in_use);
+    svc.keys.tick().await;
+    (d, svc, sys)
+}
+
+fn key_connects(sys: &FakeSystem, ip: &str) {
+    let uid = crate::testutil::FAKE_SSH_UID;
+    sys.listeners.lock().unwrap().insert(17080, uid);
+    sys.peers.lock().unwrap().insert(17080, ip.parse().unwrap());
+}
+
+/// The sing-box processes started so far.
+fn engines(sys: &FakeSystem) -> Vec<Arc<crate::testutil::FakeProcess>> {
+    let all = sys.spawned.lock().unwrap();
+    all.iter()
+        .filter(|p| p.program.ends_with("sing-box"))
+        .cloned()
+        .collect()
+}
+
+fn stopped(p: &crate::testutil::FakeProcess) -> bool {
+    p.terminated.load(Ordering::SeqCst)
+}
+
+fn engine_config(svc: &VpnService) -> serde_json::Value {
+    let path = svc.dir.join(crate::runner::CONFIG_FILE);
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+fn pf_rules(svc: &VpnService) -> String {
+    std::fs::read_to_string(svc.dir.join("killswitch.pf")).unwrap()
+}
+
+/// Tunnel started, its TUN visible, then connected.
+async fn key_tunnel_up(svc: &VpnService, sys: &FakeSystem) {
+    key_connects(sys, KEY_PEER);
+    svc.tick().await;
+    sys.respond(IFCONFIG, &["-l"], 0, "lo0 en0 utun0 utun1 utun7\n", "");
+    svc.tick().await;
+    assert_eq!(svc.status().await.state, VpnState::Connected);
+    // As before the start, for the next one.
+    sys.respond(IFCONFIG, &["-l"], 0, "lo0 en0 utun0 utun1\n", "");
+}
+
+fn always(kill_switch: bool) -> Arc<Config> {
+    cfg(|c| {
+        c.vpn.mode = VpnMode::Always;
+        c.vpn.kill_switch = kill_switch;
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn vpn_key_is_used_as_exit() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, false).await;
+    svc.import_profile("trojan://pw@203.0.113.9:443?sni=vpn.example.com#Paris")
+        .await
+        .unwrap();
+    let profile = std::fs::read(svc.profile_path()).unwrap();
+    svc.set_cfg(always(true));
+    svc.tick().await;
+    assert_eq!(svc.status().await.profile.unwrap().name, "Paris");
+    let first = engines(&sys).pop().unwrap();
+
+    // The key replaces the profile: its tunnel stops at once.
+    key_connects(&sys, KEY_PEER);
+    let s = svc.key_use(Some(KEY_ID)).await.unwrap();
+    assert!(stopped(&first));
+    assert_eq!(engines(&sys).len(), 2);
+    assert_eq!(s.state, VpnState::Connecting);
+    let p = s.profile.unwrap();
+    assert_eq!(
+        (
+            p.name.as_str(),
+            p.protocol.as_str(),
+            p.server.as_str(),
+            p.port
+        ),
+        ("Chez Léa", "vpn_key", KEY_PEER, 17080)
+    );
+    let c = engine_config(&svc);
+    assert_eq!(c["outbounds"][0]["type"], "socks");
+    assert_eq!(c["outbounds"][0]["server_port"], 17080);
+    assert!(c["inbounds"][0]["route_exclude_address"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("192.0.2.9/32")));
+    let rules = pf_rules(&svc);
+    assert!(rules.contains(KEY_IN_RULE));
+    assert!(rules.contains(
+        "pass out quick inet proto tcp from any port 8822 to 192.0.2.9 user 4075 flags any no state\n"
+    ));
+    assert!(!rules.contains("203.0.113.9"), "{rules}");
+
+    sys.respond(IFCONFIG, &["-l"], 0, "lo0 en0 utun0 utun1 utun7\n", "");
+    svc.tick().await;
+    let s = svc.status().await;
+    assert_eq!(s.state, VpnState::Connected);
+    assert_eq!(s.kill_switch, KillSwitchState::Armed);
+
+    // Choosing it again changes nothing; neither does the stored profile.
+    svc.key_use(Some(KEY_ID)).await.unwrap();
+    svc.import_profile("trojan://pw@203.0.113.10:443#Lyon")
+        .await
+        .unwrap();
+    assert_eq!(engines(&sys).len(), 2);
+    assert_eq!(svc.status().await.state, VpnState::Connected);
+    std::fs::write(svc.profile_path(), &profile).unwrap();
+
+    // Back to the profile, without any alert about the change itself.
+    let s = svc.key_use(None).await.unwrap();
+    assert!(stopped(&engines(&sys)[1]));
+    assert_eq!(engines(&sys).len(), 3);
+    assert_eq!(s.profile.unwrap().name, "Lyon");
+    assert_eq!(engine_config(&svc)["outbounds"][0]["type"], "trojan");
+    assert!(!pf_rules(&svc).contains("8822"));
+    let keys = hooks.alert_keys();
+    assert!(!keys.iter().any(|k| k.starts_with("vpn-")), "{keys:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn imported_profile_is_untouched_by_a_key() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, false).await;
+    svc.import_profile("trojan://pw@203.0.113.9:443#Paris")
+        .await
+        .unwrap();
+    let before = std::fs::read(svc.profile_path()).unwrap();
+    svc.set_cfg(always(false));
+    svc.key_use(Some(KEY_ID)).await.unwrap();
+    key_tunnel_up(&svc, &sys).await;
+    assert_eq!(std::fs::read(svc.profile_path()).unwrap(), before);
+    // Removing the profile does not cut the key's tunnel either.
+    svc.remove_profile().await.unwrap();
+    assert_eq!(svc.status().await.state, VpnState::Connected);
+    assert!(!stopped(&engines(&sys)[0]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn vpn_key_is_awaited_without_alert() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, true).await;
+    svc.set_cfg(cfg(|c| c.vpn.kill_switch = true));
+    // No imported profile, and an answer without waiting for someone to start the key.
+    let begin = tokio::time::Instant::now();
+    let s = svc.connect().await.unwrap();
+    assert!(begin.elapsed() < Duration::from_secs(1));
+    assert_eq!(s.state, VpnState::Connecting);
+    assert_eq!(
+        s.message.as_deref(),
+        Some("en attente de la clé VPN « Chez Léa »")
+    );
+    assert_eq!(s.profile.unwrap().server, "127.0.0.1");
+    assert_eq!(svc.next_delay().await, KEY_WAIT_POLL);
+    // The key can come in through the kill switch, nothing goes out to anyone.
+    assert_eq!(s.kill_switch, KillSwitchState::Blocking);
+    let rules = pf_rules(&svc);
+    assert!(rules.contains(KEY_IN_RULE) && !rules.contains("from any port 8822"));
+    for _ in 0..5 {
+        svc.tick().await;
+    }
+    assert!(engines(&sys).is_empty());
+    assert!(hooks.alert_keys().is_empty(), "{:?}", hooks.alert_keys());
+    {
+        let mut rt = svc.rt.lock().await;
+        assert_eq!(rt.backoff, BACKOFF_MIN);
+        assert!(rt.next_attempt.is_none());
+        rt.ks_first_deadline = Some(Instant::now() - Duration::from_secs(1));
+    }
+    // Never armed: Internet comes back, the wait goes on.
+    svc.tick().await;
+    assert!(!svc.killswitch.is_applied());
+    assert_eq!(hooks.alert_keys(), ["killswitch-first-arm"]);
+    assert_eq!(svc.status().await.state, VpnState::Connecting);
+    // A port held without a known address is not enough.
+    let uid = crate::testutil::FAKE_SSH_UID;
+    sys.listeners.lock().unwrap().insert(17080, uid);
+    svc.tick().await;
+    assert!(engines(&sys).is_empty());
+
+    key_tunnel_up(&svc, &sys).await;
+    let s = svc.status().await;
+    assert_eq!(s.message, None);
+    assert_eq!(s.kill_switch, KillSwitchState::Armed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_vpn_key_session_stops_the_tunnel() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, true).await;
+    svc.set_cfg(always(true));
+    key_tunnel_up(&svc, &sys).await;
+    // Address unreadable for once: the tunnel stays.
+    sys.peers.lock().unwrap().clear();
+    svc.tick().await;
+    assert_eq!(svc.status().await.state, VpnState::Connected);
+    assert!(pf_rules(&svc).contains(KEY_PEER));
+    sys.listeners.lock().unwrap().clear();
+    svc.tick().await;
+    assert!(stopped(&engines(&sys)[0]));
+    let s = svc.status().await;
+    assert_eq!(s.state, VpnState::Connecting);
+    assert!(s.message.unwrap().starts_with("en attente"));
+    assert_eq!(s.kill_switch, KillSwitchState::Blocking);
+    let rules = pf_rules(&svc);
+    assert!(rules.contains(KEY_IN_RULE) && !rules.contains(KEY_PEER));
+    svc.tick().await;
+    assert_eq!(hooks.alert_keys(), ["vpn-drop", "killswitch-blocking"]);
+    // Back from elsewhere: restarted without waiting.
+    key_connects(&sys, "198.51.100.7");
+    svc.tick().await;
+    assert_eq!(engines(&sys).len(), 2);
+    assert!(pf_rules(&svc).contains("from any port 8822 to 198.51.100.7 "));
+}
+
+#[tokio::test(start_paused = true)]
+async fn vpn_key_from_another_address_restarts_the_tunnel() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, true).await;
+    svc.set_cfg(always(false));
+    // Not connected yet: no alert.
+    key_connects(&sys, "198.51.100.7");
+    svc.tick().await;
+    key_connects(&sys, KEY_PEER);
+    svc.tick().await;
+    assert!(stopped(&engines(&sys)[0]));
+    assert_eq!(engines(&sys).len(), 2);
+    assert!(hooks.alert_keys().is_empty());
+    key_tunnel_up(&svc, &sys).await;
+    // Connected: alert, then a new start.
+    key_connects(&sys, "2001:db8::7");
+    svc.tick().await;
+    assert!(stopped(&engines(&sys)[1]));
+    assert_eq!(hooks.alert_keys(), ["vpn-drop"]);
+    svc.rt.lock().await.next_attempt = None;
+    svc.tick().await;
+    assert_eq!(engines(&sys).len(), 3);
+    assert!(engine_config(&svc)["inbounds"][0]["route_exclude_address"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!("2001:db8::7/128")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_or_expired_vpn_key_in_use() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, true).await;
+    svc.set_cfg(always(false));
+    key_tunnel_up(&svc, &sys).await;
+    {
+        let mut rt = svc.rt.lock().await;
+        assert_eq!(rt.exit_changed(), None);
+        rt.key.as_mut().unwrap().expired = true;
+        assert!(rt.exit_changed().unwrap().ends_with("a expiré"));
+    }
+    svc.key_revoke(KEY_ID).await.unwrap();
+    svc.tick().await;
+    assert!(stopped(engines(&sys).last().unwrap()));
+    assert_eq!(hooks.alert_keys(), ["vpn-drop"]);
+    let alert = hooks.alerts.lock().unwrap()[0].message.clone();
+    assert!(alert.contains("révoquée"), "{alert}");
+    assert!(svc.status().await.profile.is_none());
+
+    // Chosen, but expired since: no way in or out for the listener port.
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, true).await;
+    write_keys(&svc, now_ts() - 1, true);
+    let svc = VpnService::with_system(svc.paths.clone(), hooks.clone(), sys.clone());
+    svc.set_cfg(always(true));
+    svc.tick().await;
+    let s = svc.status().await;
+    assert_eq!(s.state, VpnState::Connecting);
+    assert!(s.message.unwrap().contains("a expiré"));
+    assert_eq!(s.kill_switch, KillSwitchState::Blocking);
+    assert!(!pf_rules(&svc).contains("8822"));
+    assert!(engines(&sys).is_empty() && hooks.alert_keys().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn key_use_checks_its_input() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, _sys) = key_setup(&hooks, false).await;
+    assert!(matches!(
+        svc.key_use(Some("0000000b")).await,
+        Err(VpnError::NotFound(_))
+    ));
+    svc.set_cfg(cfg(|c| c.vpn.backend = VpnBackend::External));
+    let e = svc.key_use(Some(KEY_ID)).await.unwrap_err();
+    assert!(matches!(&e, VpnError::Invalid(m) if m.contains("sing-box")));
+    assert!(svc.keys.selected().await.is_none());
+    svc.key_use(None).await.unwrap();
+    // Chosen before the engine changed: ignored.
+    svc.keys.select(Some(KEY_ID)).await.unwrap();
+    svc.tick().await;
+    assert!(svc.status().await.profile.is_none());
+
+    let (_d, svc, _sys) = key_setup(&hooks, false).await;
+    write_keys(&svc, now_ts() - 1, false);
+    let svc = VpnService::with_system(svc.paths.clone(), hooks, svc.sys.clone());
+    assert!(matches!(
+        svc.key_use(Some(KEY_ID)).await,
+        Err(VpnError::Invalid(_))
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn kill_switch_opens_the_key_port_only_for_a_running_listener() {
+    let hooks = Arc::new(Hooks::default());
+    let (_d, svc, sys) = key_setup(&hooks, true).await;
+    svc.set_cfg(always(true));
+    svc.tick().await;
+    assert!(pf_rules(&svc).contains(KEY_IN_RULE));
+    // Our sshd stops (port taken by another program…).
+    let sshd = sys.spawned.lock().unwrap()[0].clone();
+    sshd.exited.store(true, Ordering::SeqCst);
+    svc.tick().await;
+    assert_eq!(svc.status().await.kill_switch, KillSwitchState::Blocking);
+    assert!(!pf_rules(&svc).contains("8822"));
+}
