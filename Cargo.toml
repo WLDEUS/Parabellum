@@ -61,7 +61,9 @@ yara-x = { version = "1.22", default-features = false, features = [
 ] }
 goblin = { version = "0.10", default-features = false, features = ["std", "mach64", "mach32", "archive"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
-notify = "8"
+# Not 8: Tor (tor-config) turns on the kqueue backend of notify 8, and Cargo gives the same features to every
+# user of one version. See the check in crates/pb-monitor/src/lib.rs.
+notify = "9"
 minisign-verify = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip"] }
 tar = "0.4"
