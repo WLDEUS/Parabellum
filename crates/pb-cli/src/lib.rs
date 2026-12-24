@@ -9,6 +9,7 @@
 //! - [`clean`]: Mac cleaning (local, as the user),
 //! - [`document`]: suspicious document to image-only PDF (local, as the user, isolated worker).
 //! - [`transfer`]: encrypted file transfer over Tor (local, as the user).
+//! - [`tor_proxy`]: Tor client of the chosen apps (started by the daemon, unprivileged).
 
 pub mod clean;
 pub mod cli;
@@ -17,6 +18,7 @@ pub mod commands;
 pub mod document;
 pub mod format;
 pub mod protect;
+pub mod tor_proxy;
 pub mod transfer;
 pub mod vault;
 // Intelligence (domain model + behaviour baseline)

@@ -1,4 +1,4 @@
-//! The Tor client (Arti) behind [`crate::serve()`] and [`crate::fetch()`].
+//! The Tor client (Arti) behind [`crate::serve()`], [`crate::fetch()`] and [`crate::proxy`].
 //!
 //! Its configuration is written here and nowhere else: no file, no environment variable. Someone able to change
 //! it could point the app at a Tor network of their own and see both ends of a transfer.
@@ -15,7 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arti_client::config::{BoolOrAuto, TorClientConfigBuilder};
-use arti_client::{ErrorKind, HasKind, StreamPrefs, TorClient, TorClientConfig};
+use arti_client::status::{BootstrapEvents, BootstrapStatus};
+use arti_client::{
+    ErrorKind, HasKind, IsolationToken, StreamPrefs, TorAddr, TorClient, TorClientConfig,
+};
 use futures::future::BoxFuture;
 use futures::{stream, FutureExt, Stream, StreamExt};
 use safelog::DisplayRedacted;
@@ -36,8 +39,8 @@ use crate::{Result, Source, TransferError};
 
 const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(180);
 /// Finding the service, building the circuits and meeting halfway.
-const ONION_TIMEOUT: Duration = Duration::from_secs(120);
-const HOST_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const ONION_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const HOST_TIMEOUT: Duration = Duration::from_secs(60);
 const TLS_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const ONION_PORT: u16 = 80;
 /// Above this, Arti drops what its slowest streams hold. Its own default follows the memory of the Mac.
@@ -55,12 +58,14 @@ const MAX_STREAMS_PER_CIRCUIT: u32 = 16;
 /// Visits let through by each introduction point, per second and at once.
 const VISITS: (u32, u32) = (5, 25);
 
-/// Which side of a transfer this process plays. Each keeps its own state: Tor must reuse the same few entry
-/// relays ("guards") over time, but nothing else should tie what a user sends to what they receive.
+/// What this process uses Tor for: one side of a transfer, or the traffic of the chosen apps. Each keeps its own
+/// state: Tor must reuse the same few entry relays ("guards") over time, but nothing else should tie what a user
+/// sends to what they receive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
     Send,
     Receive,
+    Apps,
 }
 
 pub struct TorConfig {
@@ -80,7 +85,7 @@ impl TorConfig {
     }
 
     /// **Tests only**: another Tor network. `client` must use `<state_root>/<role>/state` and
-    /// `<state_root>/<role>/cache`, where the role is `send` or `receive`.
+    /// `<state_root>/<role>/cache`, where the role is `send`, `receive` or `apps`.
     #[cfg(feature = "test-network")]
     pub fn private_network_for_tests(state_root: &Path, client: TorClientConfig) -> Self {
         Self {
@@ -93,6 +98,7 @@ impl TorConfig {
         self.state_root.join(match role {
             Role::Send => "send",
             Role::Receive => "receive",
+            Role::Apps => "apps",
         })
     }
 
@@ -123,7 +129,7 @@ impl TorConfig {
     }
 }
 
-/// The folder of a role, held by one transfer at a time.
+/// The folder of a role, held by one process at a time.
 struct RoleDir {
     path: PathBuf,
     /// Released by `drop`.
@@ -191,7 +197,7 @@ impl Drop for RoleDir {
 
 /// Deletes everything Tor keeps between transfers: entry relays, directory of the network, dates. Refused
 /// (`busy`) during a transfer. The next one starts slower, with new entry relays, so this is not for every day.
-/// The files are deleted, not overwritten.
+/// The files are deleted, not overwritten. What [`crate::proxy`] keeps is left alone.
 pub fn forget_tor_state(state_root: &Path) -> Result<()> {
     let config = TorConfig::public(state_root);
     let mut held = Vec::new();
@@ -226,17 +232,20 @@ fn clean_after_crash(config: &TorConfig) {
     }
 }
 
+/// Joins the network, however long it takes.
+async fn join(client: &TorClient<PreferredRuntime>) {
+    while let Err(error) = client.bootstrap().await {
+        tracing::info!(kind = ?error.kind(), "Tor bootstrap failed, trying again");
+        sleep(Duration::from_secs(5)).await;
+    }
+}
+
 async fn bootstrap(
     client: &TorClient<PreferredRuntime>,
     progress: &mut impl FnMut(u8),
 ) -> Result<()> {
     let mut events = client.bootstrap_events();
-    let bootstrap = async {
-        while let Err(error) = client.bootstrap().await {
-            tracing::info!(kind = ?error.kind(), "Tor bootstrap failed, trying again");
-            sleep(Duration::from_secs(5)).await;
-        }
-    };
+    let bootstrap = join(client);
     let deadline = sleep(BOOTSTRAP_TIMEOUT);
     tokio::pin!(bootstrap, deadline);
     let mut last = 0;
@@ -273,6 +282,13 @@ impl Session {
         role: Role,
         mut progress: impl FnMut(u8),
     ) -> Result<Self> {
+        let session = Self::create(config, role).await?;
+        bootstrap(&session.client, &mut progress).await?;
+        Ok(session)
+    }
+
+    /// A client that has not joined the network yet: see [`Session::join`].
+    pub(crate) async fn create(config: &TorConfig, role: Role) -> Result<Self> {
         // Arti's TLS needs a process-wide provider; an error means that one is already there.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let dir = RoleDir::acquire(config.role_dir(role))?;
@@ -291,8 +307,6 @@ impl Session {
                 }
             })?;
 
-        bootstrap(&client, &mut progress).await?;
-
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
@@ -307,6 +321,31 @@ impl Session {
             tls: TlsConnector::from(Arc::new(tls)),
             dir,
         })
+    }
+
+    pub(crate) async fn join(&self) {
+        join(&self.client).await;
+    }
+
+    pub(crate) fn status(&self) -> BootstrapStatus {
+        self.client.bootstrap_status()
+    }
+
+    pub(crate) fn status_events(&self) -> BootstrapEvents {
+        self.client.bootstrap_events()
+    }
+
+    /// A connection that shares its circuits only with those of the same token. Arti refuses local addresses.
+    pub(crate) async fn open_isolated(
+        &self,
+        to: TorAddr,
+        isolation: IsolationToken,
+    ) -> arti_client::Result<BoxIo> {
+        let mut prefs = StreamPrefs::new();
+        prefs.set_isolation(isolation);
+        prefs.connect_to_onion_services(BoolOrAuto::Explicit(true));
+        let stream = self.client.connect_with_prefs(to, &prefs).await?;
+        Ok(Box::new(stream))
     }
 
     async fn open(&self, host: &str, port: u16, onion: bool) -> arti_client::Result<BoxIo> {
@@ -546,7 +585,7 @@ mod tests {
     fn public_configuration() {
         let root = tempfile::tempdir().unwrap();
         let config = TorConfig::public(root.path());
-        for role in [Role::Send, Role::Receive] {
+        for role in [Role::Send, Role::Receive, Role::Apps] {
             let client = config.client_config(role).unwrap();
             assert_eq!(
                 client.keystore().primary_kind(),
@@ -637,6 +676,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let config = TorConfig::public(root.path());
         let (send, receive) = (config.role_dir(Role::Send), config.role_dir(Role::Receive));
+        let apps_root = tempfile::tempdir().unwrap();
+        let apps = TorConfig::public(apps_root.path()).role_dir(Role::Apps);
+        fs::create_dir_all(apps.join("state/state")).unwrap();
+        forget_tor_state(apps_root.path()).unwrap();
+        assert!(apps.join("state/state").exists());
         // Nothing yet: nothing is created either.
         clean_after_crash(&config);
         forget_tor_state(root.path()).unwrap();

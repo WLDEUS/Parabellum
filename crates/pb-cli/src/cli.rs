@@ -309,6 +309,10 @@ pub enum Command {
     /// Envoyer et recevoir des fichiers chiffrés par un lien, à travers Tor. Sans sudo ; le lien et les mots
     /// de passe sont lus sur l'entrée standard (ou demandés sans écho), jamais en argument.
     Transfer(crate::transfer::TransferArgs),
+    // --- Mode Tor par application (started by the daemon) ---
+    /// (Interne) Client Tor des apps choisies, lancé par le daemon.
+    #[command(hide = true)]
+    TorProxy(crate::tor_proxy::TorProxyArgs),
     // --- Ouverture sûre de documents (local, as the user) ---
     /// Documents suspects : en faire une copie composée seulement d'images, sans ouvrir l'original.
     /// Sans sudo.

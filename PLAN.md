@@ -310,9 +310,9 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
 
 ## Mode Tor par application (docs/TOR-MODE.md)
 
-- [ ] **T100 · Client Tor local (`parabellum tor-proxy`)**
+- [x] **T100 · Client Tor local (`parabellum tor-proxy`)**
   - Goal: Un processus sans privilèges reçoit une socket d'écoute sur son entrée standard, y sert un SOCKS5 qui ne sort que par Tor avec des circuits séparés par nom d'utilisateur, et publie son état dans un fichier.
-  - Files: `crates/pb-transfer/src/proxy.rs`, `crates/pb-transfer/src/tor.rs`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/tests/private_tor.rs`, `crates/pb-cli/src/tor_proxy.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `scripts/test-transfer-tor.sh`
+  - Files: `crates/pb-transfer/src/proxy.rs`, `crates/pb-transfer/src/tor.rs`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/tests/private_tor.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/tor_proxy.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `scripts/test-transfer-tor.sh`
   - Done test: `cargo test -p pb-transfer --lib proxy::tests::socks_needs_a_user_and_never_connects_directly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'` et `scripts/test-transfer-tor.sh`
   - Model: opus
   - Security review: oui
@@ -333,7 +333,7 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
 
 - [ ] **T103 · Mode Tor : daemon, CLI, désinstallation**
   - Goal: `parabellum tor status|on|off|add|remove` pilote le service avec approbation administrateur pour ce qui affaiblit la protection, le VPN et le mode Voyage ne le contredisent pas, le mode sans échec reste fermé et la désinstallation rend le réseau.
-  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/tor.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-daemon/src/daemon.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/travel.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/tor.rs`, `scripts/uninstall.sh`
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/tor.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-daemon/src/daemon.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/travel.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/tor.rs`, `scripts/uninstall.sh`
   - Done test: `cargo test -p pb-daemon --lib tor::tests::vpn_and_tor_exclude_each_other -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui

@@ -211,6 +211,10 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
     if let Command::Transfer(args) = &cli.command {
         return crate::transfer::run(cli, io, args);
     }
+    // Mode Tor: the client itself, started by the daemon.
+    if let Command::TorProxy(args) = &cli.command {
+        return crate::tor_proxy::run(io, args);
+    }
     // Ouverture sûre de documents: local, never through the daemon.
     if let Command::Document(args) = &cli.command {
         return crate::document::command::run(cli, io, args);
@@ -666,6 +670,7 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
         // Nettoyage du Mac (handled above, before connecting).
         Command::Clean(args) => return crate::clean::command::run(cli, io, args),
         Command::Transfer(args) => return crate::transfer::run(cli, io, args),
+        Command::TorProxy(args) => return crate::tor_proxy::run(io, args),
         // Ouverture sûre de documents (handled above, before connecting).
         Command::Document(args) => return crate::document::command::run(cli, io, args),
         // Panic button (handled above, before connecting).
