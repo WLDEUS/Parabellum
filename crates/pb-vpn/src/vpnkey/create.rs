@@ -124,6 +124,12 @@ fn rng_error(e: std::io::Error) -> VpnError {
     VpnError::Failed(format!("générateur aléatoire : {e}"))
 }
 
+/// 128 bits, 32 lowercase hexadecimal digits.
+pub(crate) fn random_hex128() -> Result<String, VpnError> {
+    let b = random_bytes::<16>().map_err(rng_error)?;
+    Ok(format!("{:032x}", u128::from_be_bytes(b)))
+}
+
 /// 8 lowercase hexadecimal digits.
 pub fn random_id() -> Result<String, VpnError> {
     let b = random_bytes::<4>().map_err(rng_error)?;

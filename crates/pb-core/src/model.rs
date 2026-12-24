@@ -976,6 +976,52 @@ pub struct VpnStatus {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TorState {
+    #[default]
+    Off,
+    /// The chosen applications are blocked until Tor is ready.
+    Starting,
+    /// Tor has been joined. It says nothing of this very moment: the client does not notice a network that is down.
+    Connected,
+    /// Tor was connected and no longer is: the chosen applications are blocked meanwhile.
+    Reconnecting,
+    /// See `TorStatus::message`. While `enabled`, the network stays blocked and the daemon keeps retrying.
+    Error,
+}
+
+/// An application sent through Tor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TorAppInfo {
+    pub path: String,
+    pub name: String,
+    /// Shows pages with WebKit: Apple's shared network service goes through Tor too, Safari included.
+    pub uses_webkit: bool,
+    /// The application is no longer there.
+    pub missing: bool,
+}
+
+/// A program started by a chosen application, outside its bundle: it is NOT sent through Tor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TorUncovered {
+    /// Name of the chosen application.
+    pub app: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TorStatus {
+    pub enabled: bool,
+    pub state: TorState,
+    /// Progress of the connection to Tor, 0..=100.
+    pub percent: u8,
+    pub apps: Vec<TorAppInfo>,
+    pub uncovered: Vec<TorUncovered>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
 /// A VPN key: a USB key that turns the computer it is started on into this Mac's Internet exit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VpnKeyInfo {

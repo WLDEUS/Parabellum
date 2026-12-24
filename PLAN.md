@@ -317,9 +317,9 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T101 · Tri par app et coupe-circuit (`pb-vpn`)**
+- [x] **T101 · Tri par app et coupe-circuit (`pb-vpn`)**
   - Goal: Un service pose les règles pf, lance le client Tor et sing-box, envoie les apps choisies dans Tor sans aucun repli direct, reste fermé en cas de panne et signale les programmes enfants non couverts.
-  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/src/paths.rs`, `crates/pb-vpn/src/lib.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/runner.rs`, `crates/pb-vpn/src/torapps/`
+  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/src/paths.rs`, `crates/pb-vpn/src/lib.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/runner.rs`, `crates/pb-vpn/src/vpnkey/create.rs`, `crates/pb-vpn/src/torapps/`, `crates/pb-vpn/Cargo.toml`, `Cargo.lock`
   - Done test: `cargo test -p pb-vpn --lib torapps::tests::stays_closed_when_the_engine_dies -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui

@@ -34,6 +34,17 @@ use std::sync::Arc;
 pub const ANCHOR: &str = "com.apple/250.Parabellum";
 /// Stock pf configuration (loaded only if the main ruleset lacks the `com.apple/*` anchor hook).
 pub const PF_CONF: &str = "/etc/pf.conf";
+/// DHCP towards the local network and IPv6 neighbour discovery.
+pub(crate) const LINK_RULES: &str =
+    "pass out quick inet proto udp from any port 68 to { 255.255.255.255, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } port 67\n\
+     pass in quick inet proto udp from any port 67 to any port 68 no state\n\
+     pass out quick inet6 proto udp from any port 546 to ff02::/16 port 547\n\
+     pass in quick inet6 proto udp from any port 547 to any port 546 no state\n\
+     pass quick inet6 proto icmp6 all icmp6-type { routersol, routeradv, neighbrsol, neighbradv, redir }\n";
+/// Private, link-local and multicast ranges.
+pub(crate) const LAN_RULES: &str =
+    "pass out quick inet from any to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 }\n\
+     pass out quick inet6 from any to { fe80::/10, fc00::/7, ff00::/8 }\n";
 const RULES_FILE: &str = "killswitch.pf";
 const STATE_FILE: &str = "killswitch.json";
 
@@ -83,7 +94,7 @@ pub fn profile_ports(profile: &VpnProfile) -> Vec<(u16, u16)> {
     merged
 }
 
-fn valid_ifname(s: &str) -> bool {
+pub(crate) fn valid_ifname(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 15
         && s.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -140,13 +151,7 @@ fn render(r: &KillSwitchRules, key: Option<KeyRules>) -> String {
     for i in ifs {
         out.push_str(&format!("pass quick on {i} all\n"));
     }
-    out.push_str(
-        "pass out quick inet proto udp from any port 68 to { 255.255.255.255, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } port 67\n\
-         pass in quick inet proto udp from any port 67 to any port 68 no state\n\
-         pass out quick inet6 proto udp from any port 546 to ff02::/16 port 547\n\
-         pass in quick inet6 proto udp from any port 547 to any port 546 no state\n\
-         pass quick inet6 proto icmp6 all icmp6-type { routersol, routeradv, neighbrsol, neighbradv, redir }\n",
-    );
+    out.push_str(LINK_RULES);
     let mut ips = match key {
         Some(key) => {
             push_key_rules(&mut out, key);
@@ -181,10 +186,7 @@ fn render(r: &KillSwitchRules, key: Option<KeyRules>) -> String {
         }
     }
     if r.allow_lan {
-        out.push_str(
-            "pass out quick inet from any to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 }\n\
-             pass out quick inet6 from any to { fe80::/10, fc00::/7, ff00::/8 }\n",
-        );
+        out.push_str(LAN_RULES);
     }
     out.push_str("block return out quick all\n");
     out
@@ -374,7 +376,7 @@ impl KillSwitch {
     }
 }
 
-fn last_line(s: &str) -> String {
+pub(crate) fn last_line(s: &str) -> String {
     s.lines()
         .map(str::trim)
         .rfind(|l| !l.is_empty() && !l.contains("ALTQ"))

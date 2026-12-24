@@ -4187,6 +4187,7 @@ dependencies = [
  "once_cell",
  "pb-core",
  "percent-encoding",
+ "plist",
  "regex",
  "reqwest",
  "serde",

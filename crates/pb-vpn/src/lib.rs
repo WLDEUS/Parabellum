@@ -13,6 +13,7 @@
 //!   kill-switch state.
 //! - VPN keys ([`vpnkey`]): a USB key makes a consenting person's computer the Internet exit, through a
 //!   dedicated unprivileged `sshd`.
+//! - Tor mode for chosen applications ([`torapps`]): its own service, pf anchor and sing-box; excludes the VPN.
 //! - Network guard: network fingerprint `gw:<router MAC>` (no Location permission needed), router MAC change
 //!   while on the same network (ARP spoofing), another IP claiming the router's MAC, a known Wi-Fi name that is
 //!   now open (evil twin); drives the `untrusted_networks` VPN mode.
@@ -44,6 +45,7 @@ pub mod store;
 pub mod sys;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod torapps;
 pub mod vpnkey;
 
 use async_trait::async_trait;
@@ -116,6 +118,20 @@ pub async fn recover_kill_switch(paths: &Paths) {
 pub async fn recover_net_cut(paths: &Paths) {
     let sys: Arc<dyn sys::System> = Arc::new(sys::RealSystem::new());
     netcut::NetCut::new(sys, &paths.vpn_dir()).recover().await;
+}
+
+/// Tor mode, first thing at daemon startup, once the single-instance lock is held: an armed mode is closed again
+/// before anything can go out. `enabled` = `tor.enabled`; pass true when the configuration could not be read, false
+/// removes the rules.
+pub async fn recover_tor_guard(paths: &Paths, enabled: bool) {
+    let sys: Arc<dyn sys::System> = Arc::new(sys::RealSystem::new());
+    torapps::recover(sys, &paths.vpn_dir(), enabled).await;
+}
+
+/// Uninstallation, daemon stopped: remove the rules of the Tor mode and stop what it left running.
+pub async fn release_tor_guard(paths: &Paths) -> Result<(), VpnError> {
+    let sys: Arc<dyn sys::System> = Arc::new(sys::RealSystem::new());
+    torapps::release(sys, &paths.vpn_dir()).await
 }
 
 /// Last-resort synchronous flush of the kill-switch anchor, for startup failures before the async runtime

@@ -97,12 +97,17 @@ est faux, si `vpn.mode` n'est pas `off` ou si la liste est vide.
 Testée telle quelle sur macOS 15 avec sing-box 1.14.11 (décembre 2026). Ordre des règles, le premier qui correspond gagne :
 
 1. entrée `dns-in` (`direct`, 127.0.0.1:17053) → `hijack-dns` ; port 53 → `hijack-dns`
-2. `/usr/sbin/mDNSResponder` → rejet (un profil DNS chiffré de macOS contournerait sinon l'adresse factice)
+2. `/usr/sbin/mDNSResponder` → rejet (un profil DNS chiffré de macOS contournerait sinon l'adresse factice) ; chemin exact de
+   notre dnscrypt-proxy → rejet (il ne parle qu'à 127.0.0.1 ; un ancien proxy encore en mode direct ne laisse rien sortir)
 3. chemin exact du client Tor → `direct`
 4. pour chaque app : UDP → rejet ; reste → sa sortie SOCKS (`app-N`)
 5. `/usr/libexec/trustd` (vérifie les certificats des sites visités) et, si besoin, WebKit : UDP → rejet ; reste → Tor (`system`)
 6. `.onion` → rejet ; tout programme identifié → `direct` ; UDP → rejet
 7. `final` : Tor (`rest`)
+
+Règles DNS, dans l'ordre : noms locaux (sans point, suffixes non délégués comme `.lan` ou `.home.arpa`, zones inverses privées,
+mais pas `.onion`) → NXDOMAIN sans rien envoyer ; A, AAAA, HTTPS et SVCB → adresse factice (réponse vide pour HTTPS et SVCB) ;
+le reste → `dns-tor`.
 
 Adresses factices : `rewrite_ttl` à 1 s, et une plage /18 différente à chaque démarrage (une adresse gardée en mémoire par une app
 ne doit pas désigner un autre site). Serveurs : `dns-direct` (DoH 9.9.9.9), `dns-tor` (le même, à travers Tor, `final`).
