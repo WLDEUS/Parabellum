@@ -211,11 +211,13 @@ async fn travel_status_follows_dns_switched_off() {
         firewall: Some(false),
         stealth: None,
         block_all: None,
+        ..Settings::default()
     };
     // Enabled earlier with DNS blocking; the configuration now has it off.
     let snapshot = Snapshot {
         since: 1,
         automatic: false,
+        high_risk: false,
         network_id: None,
         network: None,
         before,

@@ -82,6 +82,7 @@ Détails, choix et contrats : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Buil
 | `parabellum privacy clean <fichiers>` | Copie sans métadonnées (GPS, EXIF, auteur) |
 | `parabellum document convert <fichier.pdf>` | Copie en images d'un PDF suspect, à côté de l'original |
 | `parabellum travel on` / `sudo parabellum travel off` | Mode Voyage : active / rétablit les réglages d'avant |
+| `sudo parabellum high-risk on` / `sudo parabellum high-risk off` | Mode Haut risque : mode Voyage plus strict (connexions entrantes, USB) / rétablit les réglages d'avant ([détails](docs/HIGH-RISK.md)) |
 | `open "parabellum://scan/downloads"` | Liens d'automatisation : `scan?path=…`, `scan/downloads`, `vpn/connect\|disconnect`, `travel/on\|off`, `pause?minutes=15`, `resume`, `update`, `open/<section>` (liste prête à copier dans Réglages > Raccourcis ; ce qui réduit la protection demande le mot de passe) |
 
 ## Couverture du cahier des charges

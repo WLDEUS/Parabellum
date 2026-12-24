@@ -11,6 +11,7 @@ struct VpnView: View {
             VStack(alignment: .leading, spacing: 16) {
                 // Travel mode
                 TravelCard(store: model.travel)
+                HighRiskCard(store: model.travel)
                 if let status = model.vpnStatus {
                     VpnStatusCard(status: status)
                     if status.backend == .singBox {

@@ -44,6 +44,7 @@
     "alert_thunderbolt": true,
     "alert_wifi_networks": true,
     "block_new_hid": false,
+    "block_new_volumes": false,
     "scan_volumes": true
   },
   "dns": {

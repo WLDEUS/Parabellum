@@ -11,6 +11,7 @@
       "label": "Mode furtif du coupe-feu"
     }
   ],
+  "high_risk": false,
   "network": "Gare-WiFi-Gratuit",
   "since": 1793000200,
   "untrusted_network": true,

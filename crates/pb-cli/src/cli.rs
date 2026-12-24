@@ -287,6 +287,13 @@ pub enum Command {
         #[arg(value_enum, default_value_t = DnsArg::Status)]
         state: DnsArg,
     },
+    // ----- High-risk mode -----
+    /// Mode Haut risque (personnes visées) : le mode Voyage, plus le refus de toutes les connexions
+    /// entrantes et des protections USB strictes (sudo) ; « off » rétablit les réglages d'avant (sudo).
+    HighRisk {
+        #[arg(value_enum, default_value_t = DnsArg::Status)]
+        state: DnsArg,
+    },
     // ----- Panic button -----
     /// Bouton panique : dire si le réseau est coupé ; « restore » le rétablit (sudo). La coupure se
     /// déclenche dans l'app.

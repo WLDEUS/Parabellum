@@ -424,7 +424,9 @@ pub fn parse_diskutil_info(bytes: &[u8]) -> Result<Dictionary, MonitorError> {
         .ok_or_else(|| MonitorError::Parse("diskutil output is not a dictionary".into()))
 }
 
-/// Volume from the mount table only (network shares, or when diskutil fails).
+/// Volume from the mount table only (network shares, or when diskutil fails). What the mount table does not
+/// say is not claimed: without diskutil, `described` = `false` and neither `internal` nor `disk_image` is set
+/// (the id differs from the usual one too, so a known volume is not recognized).
 pub fn volume_from_mount(m: &MountEntry) -> DeviceInfo {
     let name = m
         .mount_point
@@ -446,7 +448,9 @@ pub fn volume_from_mount(m: &MountEntry) -> DeviceInfo {
     dev.details
         .insert("mount_from".into(), m.mount_from.clone());
     dev.details.insert("filesystem".into(), m.fstype.clone());
-    dev.details.insert("disk_image".into(), "false".into());
+    if !network {
+        dev.details.insert("described".into(), "false".into());
+    }
     dev
 }
 
@@ -906,6 +910,11 @@ mod tests {
         let s = volume_from_mount(&smb);
         assert_eq!(s.transport.as_deref(), Some("Network"));
         assert_eq!(s.id, "vol:net:__q_nas_share");
+        assert!(!s.details.contains_key("described"));
+        let raw = volume_from_mount(&m);
+        assert_eq!(raw.details["described"], "false");
+        assert_eq!(raw.details["mount_from"], "/dev/disk4s1");
+        assert!(!raw.details.contains_key("disk_image") && !raw.details.contains_key("internal"));
     }
 
     #[test]

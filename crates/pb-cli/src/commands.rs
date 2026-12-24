@@ -227,6 +227,9 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
         Command::Privacy { action } => return crate::protect::privacy(cli, io, &mut c, action),
         // ----- Travel mode -----
         Command::Travel { state } => return crate::travel::run(cli, io, &mut c, *state),
+        Command::HighRisk { state } => {
+            return crate::travel::run_high_risk(cli, io, &mut c, *state)
+        }
         // ----- Mac identity traces -----
         Command::Identity { action } => {
             return crate::identity::run(cli, io, &mut c, action.as_ref())

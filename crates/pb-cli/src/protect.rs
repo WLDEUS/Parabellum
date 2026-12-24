@@ -92,7 +92,9 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
             _ => return None,
         },
         // ----- Travel mode -----
-        Command::Travel { state: DnsArg::Off } => Request::TravelDisable,
+        Command::Travel { state: DnsArg::Off } | Command::HighRisk { state: DnsArg::Off } => {
+            Request::TravelDisable
+        }
         // ----- Panic button -----
         Command::Panic {
             action: PanicCmd::Restore,

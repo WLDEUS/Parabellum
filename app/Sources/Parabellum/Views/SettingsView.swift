@@ -343,6 +343,7 @@ struct SettingsView: View {
             Toggle("Analyser les volumes externes à leur montage", isOn: $draft.devices.scanVolumes)
             Toggle("Alerter pour tout nouveau clavier / HID (BadUSB)", isOn: $draft.devices.alertNewHid)
             Toggle("Bloquer les nouveaux claviers jusqu'à approbation (expérimental)", isOn: $draft.devices.blockNewHid)
+            Toggle("Démonter les nouveaux volumes externes jusqu'à approbation", isOn: $draft.devices.blockNewVolumes)
             Toggle("Alerter pour les nouveaux périphériques Bluetooth", isOn: $draft.devices.alertBluetooth)
             Toggle("Alerter pour les nouvelles interfaces réseau", isOn: $draft.devices.alertNetworkInterfaces)
             Toggle("Alerter pour les nouveaux périphériques Thunderbolt", isOn: $draft.devices.alertThunderbolt)

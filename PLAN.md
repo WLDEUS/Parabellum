@@ -339,3 +339,22 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)
   - Model: sonnet
   - Security review: oui
+
+## Mode haut risque (docs/HIGH-RISK.md)
+
+Un niveau du mode Voyage, plus strict, pour les personnes visées personnellement (journalistes, militants, élus).
+Même instantané, même retour arrière. Une app ne peut pas activer le mode Isolement d'Apple : elle y guide.
+
+- [ ] **T110 · Mode haut risque : service et CLI**
+  - Goal: Le mode haut risque ajoute au mode Voyage le blocage de toutes les connexions entrantes et les protections USB strictes, sait passer de « voyage » à « haut risque » sans perdre les réglages d'origine, et `parabellum high-risk` l'active, l'affiche et le désactive.
+  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-daemon/src/travel.rs`, `crates/pb-daemon/src/devices.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/protect.rs`, `crates/pb-cli/src/travel.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `docs/HIGH-RISK.md`, `README.md`
+  - Done test: `cargo test -p pb-daemon --lib travel::tests::high_risk_upgrade_keeps_the_original_settings -- --exact | grep -q '1 passed' && cargo test -p pb-daemon --lib travel::tests::snapshot_without_usb_fields_still_loads -- --exact | grep -q '1 passed' && cargo test -p pb-cli --lib travel::tests::high_risk_command -- --exact | grep -q '1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T111 · Mode haut risque dans l'app**
+  - Goal: L'écran VPN active le mode haut risque, montre ce qui est appliqué et ce qui reste à faire à la main (mode Isolement d'Apple, accessoires, partages encore ouverts, FileVault), sans jamais présenter une vérification impossible comme une protection active.
+  - Files: `app/Sources/ParabellumKit/Travel.swift`, `app/Sources/ParabellumKit/Config.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/Stores/TravelStore.swift`, `app/Sources/Parabellum/Views/TravelViews.swift`, `app/Sources/Parabellum/Views/VpnView.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Tests/ParabellumKitTests/TravelShortcutsTests.swift`, `app/Tests/ParabellumKitTests/ProtocolTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 scripts/check_localization.py && python3 scripts/ui_registry.py --check && grep -q 'HighRiskCard(store' app/Sources/Parabellum/Views/VpnView.swift && grep -q 'func testHighRisk' app/Tests/ParabellumKitTests/TravelShortcutsTests.swift`
+  - Model: sonnet
+  - Security review: oui

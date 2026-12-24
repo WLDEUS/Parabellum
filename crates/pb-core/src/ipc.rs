@@ -435,6 +435,10 @@ pub enum Request {
     /// Harden for public Wi-Fi: VPN always on + kill switch, DNS blocking, firewall on + stealth (+ block all
     /// incoming if configured). The previous state is saved and restored by `travel_disable`. -> [`TravelStatus`]
     TravelEnable,
+    /// Stricter level of travel mode (docs/HIGH-RISK.md): also refuses every incoming connection and turns on
+    /// the strict USB protections. From travel mode, upgrades in place: `travel_disable` still restores the
+    /// settings from before travel mode. -> [`TravelStatus`]
+    HighRiskEnable,
     /// Put back what travel mode changed (settings you changed meanwhile are kept). Lowers protection:
     /// admin. -> [`TravelStatus`]
     TravelDisable,
@@ -587,6 +591,8 @@ impl Request {
                 | Request::PanicCutNetwork
                 // ----- Mac identity traces -----
                 | Request::IdentityMask { .. }
+                // Refuses incoming connections and blocks devices.
+                | Request::HighRiskEnable
         )
     }
 
@@ -1352,6 +1358,12 @@ mod tests {
         assert!(!r.request.is_mutating() && !r.request.requires_admin());
         let r: RequestEnvelope = serde_json::from_str(r#"{"id":2,"cmd":"travel_enable"}"#).unwrap();
         assert!(r.request.is_mutating() && !r.request.requires_admin());
+        // No approval for the app (it only raises protection), but any program can start the CLI.
+        let r: RequestEnvelope =
+            serde_json::from_str(r#"{"id":4,"cmd":"high_risk_enable"}"#).unwrap();
+        assert_eq!(r.request, Request::HighRiskEnable);
+        assert!(r.request.is_mutating() && !r.request.requires_admin());
+        assert!(r.request.cli_needs_admin() && !Request::TravelEnable.cli_needs_admin());
         let r: RequestEnvelope =
             serde_json::from_str(r#"{"id":3,"cmd":"travel_disable"}"#).unwrap();
         assert!(r.request.is_mutating() && r.request.requires_admin());

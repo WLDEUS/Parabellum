@@ -75,6 +75,110 @@ final class TravelShortcutsTests: XCTestCase {
         XCTAssertEqual(unknown, TravelLocalSettings())
     }
 
+    // MARK: High-risk mode
+
+    func testHighRiskStatusAndRequest() throws {
+        let s = try Fixtures.decode(TravelStatus.self, from: "travel_status_high_risk.json")
+        XCTAssertTrue(s.active)
+        XCTAssertTrue(s.highRisk)
+        XCTAssertEqual(s.changes.map(\.id), ["block_all", "block_new_volumes"])
+        XCTAssertFalse(try Fixtures.decode(TravelStatus.self, from: "travel_status.json").highRisk)
+        // A daemon that does not know the level.
+        let old = try JSONDecoder().decode(TravelStatus.self, from: Data(#"{"active":true}"#.utf8))
+        XCTAssertFalse(old.highRisk)
+        XCTAssertTrue(Request.highRiskEnable.isMutating)
+        XCTAssertFalse(Request.highRiskEnable.requiresAdmin)
+    }
+
+    func testHighRiskVolumeOption() throws {
+        let config = try Fixtures.decode(Config.self, from: "config.json")
+        XCTAssertFalse(config.devices.blockNewVolumes)
+        XCTAssertEqual(try JSONValue(encoding: config.devices)["block_new_volumes"], .bool(false))
+        let on = try JSONDecoder().decode(DevicesConfig.self, from: Data(#"{"block_new_volumes":true}"#.utf8))
+        XCTAssertTrue(on.blockNewVolumes)
+        XCTAssertFalse(on.blockNewHid)
+    }
+
+    func testHighRiskTurnsAirdropOffButNotBluetooth() {
+        var config = TravelConfig()
+        config.airdropOff = false
+        let current = TravelLocalSettings(airdropMode: "Everyone", bluetoothOn: true)
+        XCTAssertEqual(TravelLocalPlan.enable(current: current, config: config), current)
+        XCTAssertEqual(
+            TravelLocalPlan.enable(current: current, config: config, highRisk: true),
+            TravelLocalSettings(airdropMode: "Off", bluetoothOn: true)
+        )
+        // Unknown values are never touched.
+        XCTAssertEqual(
+            TravelLocalPlan.enable(current: TravelLocalSettings(), config: config, highRisk: true),
+            TravelLocalSettings()
+        )
+    }
+
+    func testHighRiskUpgradeKeepsOriginalValues() {
+        let off = TravelLocalSettings(airdropMode: "Off", bluetoothOn: false)
+        let original = TravelLocalSettings(airdropMode: "Contacts Only", bluetoothOn: true)
+        let saved = TravelLocalSnapshot(session: 1, before: original, applied: off)
+        // Still as travel mode left them: the original values are kept, and go back at the end.
+        let same = TravelLocalPlan.upgrade(saved: saved, current: off, target: off)
+        XCTAssertEqual(same.before, original)
+        XCTAssertEqual(same.applied, off)
+        XCTAssertEqual(TravelLocalPlan.restore(before: same.before, applied: same.applied, current: off).target, original)
+        // Changed by hand while travelling: that value is the one to put back.
+        let byHand = TravelLocalSettings(airdropMode: "Everyone", bluetoothOn: false)
+        let changed = TravelLocalPlan.upgrade(saved: saved, current: byHand, target: off)
+        XCTAssertEqual(changed.before, TravelLocalSettings(airdropMode: "Everyone", bluetoothOn: true))
+        XCTAssertEqual(changed.applied, off)
+        // Not readable any more: counts as unchanged.
+        let unread = TravelLocalPlan.upgrade(saved: saved, current: TravelLocalSettings(), target: TravelLocalSettings())
+        XCTAssertEqual(unread.before, original)
+        XCTAssertEqual(unread.applied, off)
+        // Not changed by travel mode (option off): starts from the current value.
+        let untouched = TravelLocalSettings(airdropMode: "Everyone")
+        let first = TravelLocalPlan.upgrade(
+            saved: TravelLocalSnapshot(session: 1, before: untouched, applied: untouched),
+            current: untouched,
+            target: TravelLocalSettings(airdropMode: "Off")
+        )
+        XCTAssertEqual(first.before, untouched)
+        XCTAssertEqual(first.applied, TravelLocalSettings(airdropMode: "Off"))
+    }
+
+    func testHighRiskSnapshotCompatibility() throws {
+        // Saved by an older version: no `highRisk` key.
+        let old = Data(#"{"session":7,"before":{"airdropMode":"Everyone"},"applied":{"airdropMode":"Off"}}"#.utf8)
+        var snapshot = try JSONDecoder().decode(TravelLocalSnapshot.self, from: old)
+        XCTAssertEqual(snapshot.session, 7)
+        XCTAssertNil(snapshot.highRisk)
+        snapshot.highRisk = true
+        // Paths read by scripts/uninstall.sh.
+        let json = try JSONValue(encoding: snapshot)
+        XCTAssertEqual(json["before"]?["airdropMode"], .string("Everyone"))
+        XCTAssertEqual(json["applied"]?["airdropMode"], .string("Off"))
+        XCTAssertEqual(json["highRisk"], .bool(true))
+    }
+
+    private func check(_ id: String, ok: Bool, severity: String) throws -> PostureCheck {
+        let json = #"{"id":"\#(id)","title":"t","ok":\#(ok),"severity":"\#(severity)","detail":"d"}"#
+        return try JSONDecoder().decode(PostureCheck.self, from: Data(json.utf8))
+    }
+
+    func testHighRiskStepsNeverClaimWhatIsUnknown() throws {
+        // Nothing read yet: no step is ok.
+        let none = HighRiskSteps.steps(posture: [], lockdownReportedOn: false)
+        XCTAssertEqual(none.map(\.kind), HighRiskStep.Kind.allCases)
+        XCTAssertTrue(none.allSatisfy { $0.state == .unknown })
+
+        let posture = [
+            try check("filevault", ok: true, severity: "medium"),
+            try check("remote_login", ok: false, severity: "medium"),
+            // Not checked by the daemon: severity `info`.
+            try check("screen_sharing", ok: false, severity: "info"),
+        ]
+        let steps = HighRiskSteps.steps(posture: posture, lockdownReportedOn: true)
+        XCTAssertEqual(steps.map(\.state), [.detected, .unknown, .ok, .todo, .unknown])
+    }
+
     // MARK: URL scheme
 
     private func parse(_ s: String) -> Result<ParabellumURLAction, ParabellumURLError> {

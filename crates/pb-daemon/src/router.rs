@@ -765,6 +765,7 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         // ----- Travel mode -----
         Request::TravelStatus => json(&crate::travel::status(ctx)),
         Request::TravelEnable => json(&crate::travel::enable(ctx, false).await?),
+        Request::HighRiskEnable => json(&crate::travel::enable_high_risk(ctx).await?),
         Request::TravelDisable => json(&crate::travel::disable(ctx).await?),
         // ----- Panic button -----
         Request::PanicStatus => json(&crate::panic::status(ctx)),

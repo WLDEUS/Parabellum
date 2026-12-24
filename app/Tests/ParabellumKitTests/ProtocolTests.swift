@@ -124,6 +124,8 @@ final class ProtocolTests: XCTestCase {
             .identityStatus,
             .identityMask(quietBonjour: true),
             .identityRestore,
+            // High-risk mode
+            .highRiskEnable,
         ]
     }
 

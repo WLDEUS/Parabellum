@@ -217,6 +217,9 @@ public enum Request: Sendable, Equatable {
     case travelStatus
     /// VPN always + kill switch, DNS blocking, stealth firewall; previous state saved. → `TravelStatus`
     case travelEnable
+    /// Stricter level of travel mode, from nothing or over it; also repairs what is no longer in force. Turned
+    /// off with `travelDisable`. → `TravelStatus`
+    case highRiskEnable
     /// Restore what travel mode changed. Admin. → `TravelStatus`
     case travelDisable
 
@@ -338,6 +341,7 @@ public enum Request: Sendable, Equatable {
         // Travel mode
         case .travelStatus: return "travel_status"
         case .travelEnable: return "travel_enable"
+        case .highRiskEnable: return "high_risk_enable"
         case .travelDisable: return "travel_disable"
         // Panic button
         case .panicStatus: return "panic_status"
@@ -458,7 +462,7 @@ public enum Request: Sendable, Equatable {
              .mailAgentRunNow, .privacyFormsSettings, .privacyFormsResume:
             break
         // Travel mode
-        case .travelStatus, .travelEnable, .travelDisable:
+        case .travelStatus, .travelEnable, .highRiskEnable, .travelDisable:
             break
         // Panic button
         case .panicStatus, .panicCutNetwork, .panicRestoreNetwork:

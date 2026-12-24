@@ -28,6 +28,9 @@ final class TravelStore: ObservableObject {
 
     var isActive: Bool { status?.active ?? model.status?.travelActive ?? false }
 
+    /// The stricter level is on (known once `travel_status` was read).
+    var isHighRisk: Bool { status.map { $0.active && $0.highRisk } ?? false }
+
     /// The Mac is on a network that is not trusted (from the VPN status, refreshed live).
     var onUntrustedNetwork: Bool {
         if let network = model.vpnStatus?.network {
@@ -85,13 +88,34 @@ final class TravelStore: ObservableObject {
         status = result
         lastLoad = Date()
         reconcileLocal()
-        var parts = [String(localized: "Mode Voyage activé.")]
+        // No-op in the daemon when a level is already on: name the one in force.
+        var parts = [result.highRisk ? String(localized: "Mode Haut risque activé.") : String(localized: "Mode Voyage activé.")]
         parts.append(contentsOf: result.warnings)
         model.banner = Banner(message: parts.joined(separator: " "), isError: false)
         await model.refreshStatus()
     }
 
+    /// Turn high-risk mode on, or apply it again. Only raises protection: no administrator password.
+    func enableHighRisk() async {
+        let result = await model.perform("travel") {
+            try await self.model.call(.highRiskEnable, as: TravelStatus.self, timeout: 60)
+        }
+        guard let result else { return }
+        status = result
+        lastLoad = Date()
+        reconcileLocal(again: true)
+        var parts = [String(localized: "Mode Haut risque activé.")]
+        parts.append(contentsOf: result.warnings)
+        if let localMessage {
+            parts.append(localMessage)
+        }
+        model.banner = Banner(message: parts.joined(separator: " "), isError: false)
+        await model.refreshStatus()
+    }
+
+    /// Turns everything off, whichever level is on.
     func disable() async {
+        let wasHighRisk = isHighRisk
         let result = await model.perform("travel") {
             try await self.model.call(.travelDisable, as: TravelStatus.self, timeout: 60)
         }
@@ -99,7 +123,10 @@ final class TravelStore: ObservableObject {
         status = result
         lastLoad = Date()
         reconcileLocal()
-        let message = [String(localized: "Mode Voyage désactivé : réglages précédents rétablis."), result.message, localMessage]
+        let done = wasHighRisk
+            ? String(localized: "Mode Haut risque désactivé : réglages précédents rétablis.")
+            : String(localized: "Mode Voyage désactivé : réglages précédents rétablis.")
+        let message = [done, result.message, localMessage]
             .compactMap { $0 }
             .joined(separator: " ")
         model.banner = Banner(message: message, isError: false)
@@ -124,29 +151,39 @@ final class TravelStore: ObservableObject {
         }
     }
 
-    /// Apply (travel on, no snapshot for this session yet) or restore (travel off, snapshot present).
-    private func reconcileLocal() {
+    /// Apply (travel on, this level not applied yet for this session) or restore (travel off, snapshot present).
+    /// `again`: the user asked to apply the mode again, even if this level was already applied.
+    private func reconcileLocal(again: Bool = false) {
         guard let status else { return }
         if status.active {
             let session = status.since ?? 0
-            if let saved = savedSnapshot, saved.session == session {
+            let saved = savedSnapshot.flatMap { $0.session == session ? $0 : nil }
+            if let saved, !again, !status.highRisk || saved.highRisk == true {
                 return
             }
             let config = self.config
-            let current = TravelLocal.read(includeBluetooth: config.bluetoothOff)
-            let target = TravelLocalPlan.enable(current: current, config: config)
+            let bluetoothChanged = saved.map { $0.before.bluetoothOn != $0.applied.bluetoothOn } ?? false
+            let current = TravelLocal.read(includeBluetooth: config.bluetoothOff || bluetoothChanged)
+            let target = TravelLocalPlan.enable(current: current, config: config, highRisk: status.highRisk)
+            var before = current
+            var applied = target
+            if let saved {
+                // Same session: disabling must still restore the values from before the first level.
+                (before, applied) = TravelLocalPlan.upgrade(saved: saved, current: current, target: target)
+            }
+            let level: Bool? = status.highRisk ? true : nil
             // Saved before changing anything.
-            savedSnapshot = TravelLocalSnapshot(session: session, before: current, applied: target)
+            savedSnapshot = TravelLocalSnapshot(session: session, before: before, applied: applied, highRisk: level)
             let failures = TravelLocal.apply(from: current, to: target)
             let achieved = TravelLocal.read(includeBluetooth: config.bluetoothOff || current.bluetoothOn != nil)
-            var applied = target
-            if achieved.airdropMode != target.airdropMode {
+            // A failed step must not be "restored" later.
+            if target.airdropMode != current.airdropMode, achieved.airdropMode != target.airdropMode {
                 applied.airdropMode = current.airdropMode
             }
-            if achieved.bluetoothOn != target.bluetoothOn {
+            if target.bluetoothOn != current.bluetoothOn, achieved.bluetoothOn != target.bluetoothOn {
                 applied.bluetoothOn = current.bluetoothOn
             }
-            savedSnapshot = TravelLocalSnapshot(session: session, before: current, applied: applied)
+            savedSnapshot = TravelLocalSnapshot(session: session, before: before, applied: applied, highRisk: level)
             localMessage = failures.isEmpty ? nil : failures.joined(separator: String(localized: " ; ", comment: "List separator"))
         } else if let saved = savedSnapshot {
             let current = TravelLocal.read(includeBluetooth: saved.before.bluetoothOn != saved.applied.bluetoothOn)
@@ -160,6 +197,21 @@ final class TravelStore: ObservableObject {
             parts.append(contentsOf: failures)
             localMessage = parts.isEmpty ? nil : parts.joined(separator: " ")
         }
+    }
+}
+
+/// Apple's Lockdown Mode, as the user's macOS settings report it.
+enum LockdownMode {
+    /// Undocumented key that any program of the user can write: only a hint, never a proof of protection.
+    static func isReportedOn() -> Bool {
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        let value = CFPreferencesCopyValue(
+            "LDMGlobalEnabled" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        return (value as? Bool) ?? false
     }
 }
 

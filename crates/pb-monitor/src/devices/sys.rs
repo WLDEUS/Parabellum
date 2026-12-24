@@ -32,13 +32,13 @@ fn c_array_to_string(arr: &[libc::c_char]) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Current mount table.
+/// Current mount table, `None` when it cannot be read (never to be taken for "nothing mounted").
 #[cfg(target_os = "macos")]
-pub fn list_mounts() -> Vec<MountEntry> {
+pub fn list_mounts() -> Option<Vec<MountEntry>> {
     // SAFETY: a null buffer asks getfsstat for the number of mounted filesystems.
     let n = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
     if n <= 0 {
-        return Vec::new();
+        return None;
     }
     let cap = (n as usize + 8).min(4096);
     let mut buf: Vec<libc::statfs> = Vec::with_capacity(cap);
@@ -46,27 +46,27 @@ pub fn list_mounts() -> Vec<MountEntry> {
     // SAFETY: `buf` has room for `cap` statfs structs and `bytes` is exactly that size in bytes.
     let got = unsafe { libc::getfsstat(buf.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
     if got <= 0 {
-        return Vec::new();
+        return None;
     }
     // SAFETY: getfsstat initialized `got` (<= cap) entries.
     unsafe { buf.set_len((got as usize).min(cap)) };
-    buf.iter()
-        .map(|s| MountEntry {
-            mount_point: PathBuf::from(c_array_to_string(&s.f_mntonname)),
-            mount_from: c_array_to_string(&s.f_mntfromname),
-            fstype: c_array_to_string(&s.f_fstypename),
-            flags: s.f_flags,
-        })
-        .collect()
+    Some(
+        buf.iter()
+            .map(|s| MountEntry {
+                mount_point: PathBuf::from(c_array_to_string(&s.f_mntonname)),
+                mount_from: c_array_to_string(&s.f_mntfromname),
+                fstype: c_array_to_string(&s.f_fstypename),
+                flags: s.f_flags,
+            })
+            .collect(),
+    )
 }
 
 /// Current mount table (`/proc/self/mounts`, octal escapes decoded).
 #[cfg(not(target_os = "macos"))]
-pub fn list_mounts() -> Vec<MountEntry> {
-    let Ok(text) = std::fs::read_to_string("/proc/self/mounts") else {
-        return Vec::new();
-    };
-    parse_proc_mounts(&text)
+pub fn list_mounts() -> Option<Vec<MountEntry>> {
+    let text = std::fs::read_to_string("/proc/self/mounts").ok()?;
+    Some(parse_proc_mounts(&text))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn enumerations_do_not_fail() {
-        let mounts = list_mounts();
+        let mounts = list_mounts().unwrap();
         assert!(mounts
             .iter()
             .any(|m| m.mount_point == std::path::Path::new("/")));

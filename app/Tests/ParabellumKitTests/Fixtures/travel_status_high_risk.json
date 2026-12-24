@@ -1,0 +1,21 @@
+{
+  "active": true,
+  "automatic": false,
+  "changes": [
+    {
+      "id": "block_all",
+      "label": "Toutes les connexions entrantes bloquées"
+    },
+    {
+      "id": "block_new_volumes",
+      "label": "Nouveaux volumes externes démontés"
+    }
+  ],
+  "high_risk": true,
+  "network": "Gare-WiFi-Gratuit",
+  "since": 1793000200,
+  "untrusted_network": false,
+  "warnings": [
+    "Blocage des nouveaux claviers non activé : clavier non approuvé"
+  ]
+}

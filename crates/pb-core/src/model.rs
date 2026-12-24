@@ -400,6 +400,11 @@ pub enum DeviceChange {
 pub struct DeviceEvent {
     pub device: DeviceInfo,
     pub change: DeviceChange,
+    /// Already present in the first snapshot of its source when monitoring started: not a connection that has
+    /// just happened. Internal to the daemon (never sent to clients). Set for every polled source, volumes
+    /// included; not for devices announced by IOKit notifications (USB, HID, Thunderbolt).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub initial: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2055,6 +2060,9 @@ pub struct TravelItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct TravelStatus {
     pub active: bool,
+    /// The stricter level is on ("Mode Haut risque", docs/HIGH-RISK.md).
+    #[serde(default)]
+    pub high_risk: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
     /// Enabled by the daemon on an untrusted network (`travel.auto_enable`), not by hand.

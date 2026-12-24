@@ -1,12 +1,13 @@
 //! [`DeviceWatcher`]: volumes, USB / HID / Thunderbolt (IOKit), Bluetooth, network interfaces and
 //! known Wi-Fi networks, reported as `MonitorEvent::Device(DeviceEvent { change: Connected |
 //! Disconnected })`. At startup every present device is reported `Connected`; the daemon turns
-//! unknown devices into `New` and owns trust / baseline / alerts.
+//! unknown devices into `New` and owns trust / baseline / alerts. Devices of the first snapshot of a source
+//! (volumes, network, Bluetooth, Wi-Fi, ioreg) carry `initial`: they were there before the watcher.
 //!
 //! Device ids (stable across reboots): `vol:<volume uuid>`, `usb:<vid>:<pid>:<serial|loc-…>`,
 //! `hid:<vid>:<pid>:<serial|loc-…>`, `tb:<switch uid>`, `bt:<address>`, `net:<bsd name>:<mac>`,
 //! `wifi:<ssid>`. Useful `details` keys: volumes `mount_point`, `protocol`, `filesystem`,
-//! `internal`, `disk_image`; HID `is_keyboard`, `built_in`, `usage_page`, `usage`; USB
+//! `internal`, `disk_image` (or `described` = `false` when diskutil could not tell); HID `is_keyboard`, `built_in`, `usage_page`, `usage`; USB
 //! `interface_classes`, `has_hid`, `has_storage`, `built_in`; Thunderbolt `depth`, `built_in`.
 //!
 //! Resource use: IOKit notifications and FSEvents are event-driven; the only polls are
@@ -47,6 +48,12 @@ use parse::{
 use sys::{LinkInterface, MountEntry, VOLUME_ROOTS};
 
 const DISKUTIL: &str = "/usr/sbin/diskutil";
+const DISKUTIL_TIMEOUT: Duration = Duration::from_secs(15);
+const DISKUTIL_RETRY_PAUSE: Duration = Duration::from_millis(500);
+/// Total time `diskutil` may take in one refresh, whatever the number of volumes.
+const DISKUTIL_BUDGET: Duration = Duration::from_secs(20);
+/// Refreshes that try to describe a volume before giving up.
+const DISKUTIL_ATTEMPTS: u8 = 3;
 const NETWORKSETUP: &str = "/usr/sbin/networksetup";
 const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 const IOREG: &str = "/usr/sbin/ioreg";
@@ -115,6 +122,7 @@ pub fn diff_devices(
             out.push(DeviceEvent {
                 device,
                 change: DeviceChange::Connected,
+                initial: false,
             });
         }
     }
@@ -126,6 +134,7 @@ pub fn diff_devices(
             out.push(DeviceEvent {
                 device,
                 change: DeviceChange::Disconnected,
+                initial: false,
             });
         }
     }
@@ -159,6 +168,7 @@ impl RefTracker {
         (slot.0 == 1).then_some(DeviceEvent {
             device: dev,
             change: DeviceChange::Connected,
+            initial: false,
         })
     }
 
@@ -176,6 +186,7 @@ impl RefTracker {
         Some(DeviceEvent {
             device,
             change: DeviceChange::Disconnected,
+            initial: false,
         })
     }
 
@@ -223,53 +234,69 @@ pub(crate) fn build_net_snapshot(
     out
 }
 
-fn describe_volume(m: &MountEntry) -> Option<DeviceInfo> {
+/// Marks the devices of the first snapshot of a source.
+fn mark_initial(mut events: Vec<DeviceEvent>, first: bool) -> Vec<DeviceEvent> {
+    for e in &mut events {
+        e.initial = first && e.change == DeviceChange::Connected;
+    }
+    events
+}
+
+/// Outcome of `diskutil info` on a mount.
+#[derive(Debug)]
+enum Described {
+    /// `None` = not to be reported (internal system volume).
+    Volume(Option<DeviceInfo>),
+    Failed,
+    /// No time left in this refresh: does not count as an attempt.
+    NotTried,
+}
+
+/// A mount already seen.
+#[derive(Debug)]
+struct VolumeEntry {
+    dev: Option<DeviceInfo>,
+    described: bool,
+    attempts: u8,
+    /// Mounted when monitoring started.
+    initial: bool,
+}
+
+fn describe_volume(m: &MountEntry, deadline: Instant) -> Described {
     let network = matches!(
         m.fstype.as_str(),
         "smbfs" | "afpfs" | "nfs" | "webdav" | "ftp"
     );
-    if !network && Path::new(DISKUTIL).is_file() {
-        let mp = m.mount_point.to_string_lossy();
+    if network {
+        return Described::Volume(Some(volume_from_mount(m)));
+    }
+    if !Path::new(DISKUTIL).is_file() {
+        return Described::Failed;
+    }
+    let mp = m.mount_point.to_string_lossy();
+    let mut outcome = Described::NotTried;
+    // A disk that has just been plugged in may not answer at once: a second try, then later refreshes.
+    for pause in [Duration::ZERO, DISKUTIL_RETRY_PAUSE] {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left <= pause {
+            break;
+        }
+        std::thread::sleep(pause);
+        outcome = Described::Failed;
         match run_command_ok(
             DISKUTIL,
             &["info", "-plist", &mp],
-            Duration::from_secs(15),
+            DISKUTIL_TIMEOUT.min(left - pause),
             1024 * 1024,
         ) {
             Ok(bytes) => match parse_diskutil_info(&bytes) {
-                Ok(d) => return volume_from_diskutil(&d, m),
+                Ok(d) => return Described::Volume(volume_from_diskutil(&d, m)),
                 Err(e) => tracing::debug!(mount = %mp, error = %e, "diskutil output unparsable"),
             },
             Err(e) => tracing::debug!(mount = %mp, error = %e, "diskutil failed"),
         }
     }
-    Some(volume_from_mount(m))
-}
-
-/// Mounted volumes; `diskutil` runs once per (mount point, source).
-fn snapshot_volumes(
-    own_root: &Path,
-    cache: &mut HashMap<(PathBuf, String), Option<DeviceInfo>>,
-) -> BTreeMap<String, DeviceInfo> {
-    let mut out = BTreeMap::new();
-    let mut live = HashSet::new();
-    for m in sys::list_mounts()
-        .into_iter()
-        .filter(|m| is_reportable_mount(m, VOLUME_ROOTS, own_root))
-        .take(256)
-    {
-        let key = (m.mount_point.clone(), m.mount_from.clone());
-        live.insert(key.clone());
-        if let Some(d) = cache
-            .entry(key)
-            .or_insert_with(|| describe_volume(&m))
-            .clone()
-        {
-            out.insert(d.id.clone(), d);
-        }
-    }
-    cache.retain(|k, _| live.contains(k));
-    out
+    outcome
 }
 
 fn read_plist_file<T>(path: &str, parse: fn(&[u8]) -> Result<T, crate::MonitorError>) -> Option<T> {
@@ -411,7 +438,13 @@ pub struct DeviceWatcher;
 #[derive(Default)]
 struct State {
     volumes: BTreeMap<String, DeviceInfo>,
-    volume_cache: HashMap<(PathBuf, String), Option<DeviceInfo>>,
+    volume_cache: HashMap<(PathBuf, String), VolumeEntry>,
+    /// Sources whose first snapshot has been reported.
+    volumes_seen: bool,
+    net_seen: bool,
+    bt_seen: bool,
+    bt_profiled: bool,
+    wifi_seen: bool,
     net: BTreeMap<String, DeviceInfo>,
     net_ifs: Vec<LinkInterface>,
     net_ports: BTreeMap<String, (String, Option<String>)>,
@@ -452,46 +485,120 @@ impl State {
         let new = build_net_snapshot(&self.net_ifs, &self.net_ports);
         let ev = diff_devices(&self.net, &new);
         self.net = new;
-        ev
+        mark_initial(ev, !std::mem::replace(&mut self.net_seen, true))
     }
 
     fn refresh_volumes(&mut self, own_root: &Path) -> Vec<DeviceEvent> {
-        let new = snapshot_volumes(own_root, &mut self.volume_cache);
-        let ev = diff_devices(&self.volumes, &new);
+        let Some(mounts) = sys::list_mounts() else {
+            // Not a snapshot: nothing is taken for unmounted, and the first one is still to come.
+            tracing::warn!("mount table unreadable");
+            return Vec::new();
+        };
+        let mounts: Vec<MountEntry> = mounts
+            .into_iter()
+            .filter(|m| is_reportable_mount(m, VOLUME_ROOTS, own_root))
+            .take(256)
+            .collect();
+        let deadline = Instant::now() + DISKUTIL_BUDGET;
+        self.apply_mounts(&mounts, |m| describe_volume(m, deadline))
+    }
+
+    /// Diff of the mounted volumes. A mount is described once; one that could not be is reported from the mount
+    /// table and tried again at the next refreshes. It then gets its real id, and stays `initial` if it was
+    /// mounted before monitoring started.
+    fn apply_mounts(
+        &mut self,
+        mounts: &[MountEntry],
+        mut describe: impl FnMut(&MountEntry) -> Described,
+    ) -> Vec<DeviceEvent> {
+        let first = !std::mem::replace(&mut self.volumes_seen, true);
+        let mut new = BTreeMap::new();
+        let mut live = HashSet::new();
+        let mut appeared = HashSet::new();
+        for m in mounts {
+            let key = (m.mount_point.clone(), m.mount_from.clone());
+            live.insert(key.clone());
+            let e = self.volume_cache.entry(key).or_insert(VolumeEntry {
+                dev: None,
+                described: false,
+                attempts: 0,
+                initial: first,
+            });
+            if !e.described && e.attempts < DISKUTIL_ATTEMPTS {
+                match describe(m) {
+                    Described::Volume(dev) => {
+                        e.dev = dev;
+                        e.described = true;
+                    }
+                    failed => {
+                        e.dev = Some(volume_from_mount(m));
+                        if matches!(failed, Described::Failed) {
+                            e.attempts += 1;
+                        }
+                    }
+                }
+            }
+            if let Some(d) = &e.dev {
+                if !e.initial {
+                    appeared.insert(d.id.clone());
+                }
+                new.insert(d.id.clone(), d.clone());
+            }
+        }
+        self.volume_cache.retain(|k, _| live.contains(k));
+        let mut ev = diff_devices(&self.volumes, &new);
+        for e in &mut ev {
+            e.initial = e.change == DeviceChange::Connected && !appeared.contains(&e.device.id);
+        }
         self.volumes = new;
         ev
     }
 
     fn refresh_bt(&mut self, with_profiler: bool) -> Vec<DeviceEvent> {
+        let mut first = !std::mem::replace(&mut self.bt_seen, true);
         self.bt_plists = snapshot_bt_plists();
         if with_profiler {
             if let Some(p) = snapshot_bt_profiler() {
+                // Its first answer may come later than the first snapshot.
+                first |= !std::mem::replace(&mut self.bt_profiled, true);
                 self.bt_profiler = p;
             }
         }
         let new = merge_bt(&self.bt_plists, &self.bt_profiler);
         let ev = diff_devices(&self.bt, &new);
         self.bt = new;
-        ev
+        mark_initial(ev, first)
     }
 
     fn refresh_wifi(&mut self) -> Vec<DeviceEvent> {
+        let first = !std::mem::replace(&mut self.wifi_seen, true);
         let new = snapshot_wifi();
         let ev = diff_devices(&self.wifi, &new);
         self.wifi = new;
-        ev
+        mark_initial(ev, first)
     }
 
     fn refresh_ioreg(&mut self) -> Vec<DeviceEvent> {
         let mut ev = Vec::new();
         for class in IoClass::ALL {
             if let Some(new) = snapshot_ioreg(class) {
-                let old = self.ioreg.entry(class).or_default();
-                ev.extend(diff_devices(old, &new));
-                *old = new;
+                ev.extend(self.apply_ioreg(class, new));
             }
         }
         ev
+    }
+
+    /// `first` is per class: the first successful `ioreg` of a class may be a later retry.
+    fn apply_ioreg(
+        &mut self,
+        class: IoClass,
+        new: BTreeMap<String, DeviceInfo>,
+    ) -> Vec<DeviceEvent> {
+        let first = !self.ioreg.contains_key(&class);
+        let old = self.ioreg.entry(class).or_default();
+        let ev = diff_devices(old, &new);
+        *old = new;
+        mark_initial(ev, first)
     }
 
     fn count(&self) -> usize {
@@ -757,7 +864,11 @@ async fn handle_io(state: &mut Option<State>, io: IoEvent) -> Result<Vec<DeviceE
             || ev.device.name == "Thunderbolt"
             || ev.device.name.starts_with("IOThunderbolt"));
     if generic {
-        let DeviceEvent { device, change } = ev;
+        let DeviceEvent {
+            device,
+            change,
+            initial,
+        } = ev;
         let fallback = device.clone();
         let device = tokio::task::spawn_blocking(move || {
             let mut d = device;
@@ -766,7 +877,11 @@ async fn handle_io(state: &mut Option<State>, io: IoEvent) -> Result<Vec<DeviceE
         })
         .await
         .unwrap_or(fallback);
-        return Ok(vec![DeviceEvent { device, change }]);
+        return Ok(vec![DeviceEvent {
+            device,
+            change,
+            initial,
+        }]);
     }
     Ok(vec![ev])
 }
@@ -920,6 +1035,86 @@ mod tests {
         );
     }
 
+    fn mount(name: &str, from: &str) -> MountEntry {
+        MountEntry {
+            mount_point: PathBuf::from("/Volumes").join(name),
+            mount_from: from.into(),
+            fstype: "exfat".into(),
+            flags: 0,
+        }
+    }
+
+    fn described(m: &MountEntry) -> Described {
+        let mut d = volume_from_mount(m);
+        d.id = format!("vol:uuid-{}", m.mount_from);
+        d.details.remove("described");
+        d.details.insert("internal".into(), "false".into());
+        Described::Volume(Some(d))
+    }
+
+    #[test]
+    fn only_volumes_of_the_first_snapshot_are_initial() {
+        let mut s = State::default();
+        let (a, b) = (mount("A", "/dev/disk4s1"), mount("B", "/dev/disk5s1"));
+        let ev = s.apply_mounts(std::slice::from_ref(&a), described);
+        assert!(ev.len() == 1 && ev[0].initial);
+        let ev = s.apply_mounts(&[a.clone(), b.clone()], described);
+        assert!(ev.len() == 1 && !ev[0].initial, "mounted later");
+        // Unplugged, then plugged in again: no longer initial.
+        let ev = s.apply_mounts(std::slice::from_ref(&b), described);
+        assert!(ev.len() == 1 && ev[0].change == DeviceChange::Disconnected && !ev[0].initial);
+        let ev = s.apply_mounts(&[a, b], described);
+        assert!(ev.len() == 1 && ev[0].change == DeviceChange::Connected && !ev[0].initial);
+        // An empty first snapshot counts too.
+        let mut s = State::default();
+        assert!(s.apply_mounts(&[], described).is_empty());
+        assert!(!s.apply_mounts(&[mount("A", "/dev/disk4s1")], described)[0].initial);
+    }
+
+    #[test]
+    fn undescribed_volume_is_retried_then_kept_as_it_is() {
+        for initial in [true, false] {
+            let mut s = State::default();
+            if !initial {
+                s.apply_mounts(&[], described);
+            }
+            let m = [mount("A", "/dev/disk4s1")];
+            let ev = s.apply_mounts(&m, |_| Described::Failed);
+            assert_eq!(ev[0].device.details["described"], "false");
+            assert_eq!(ev[0].initial, initial);
+            assert!(s.apply_mounts(&m, |_| Described::NotTried).is_empty());
+            // Described at last: real id, same origin.
+            let ev = s.apply_mounts(&m, described);
+            assert_eq!(ev.len(), 2);
+            let c = ev
+                .iter()
+                .find(|e| e.change == DeviceChange::Connected)
+                .unwrap();
+            assert_eq!(c.device.id, "vol:uuid-/dev/disk4s1");
+            assert_eq!(c.initial, initial);
+        }
+        // Bounded number of attempts.
+        let mut s = State::default();
+        let mut calls = 0;
+        for _ in 0..10 {
+            s.apply_mounts(&[mount("A", "/dev/disk4s1")], |_| {
+                calls += 1;
+                Described::Failed
+            });
+        }
+        assert_eq!(calls, usize::from(DISKUTIL_ATTEMPTS));
+    }
+
+    #[test]
+    fn late_first_ioreg_answer_is_initial_per_class() {
+        let mut s = State::default();
+        let one = |id: &str| BTreeMap::from([(id.to_string(), dev(id, DeviceKind::Hid))]);
+        assert!(s.apply_ioreg(IoClass::Hid, one("hid:1"))[0].initial);
+        assert!(s.apply_ioreg(IoClass::Usb, one("usb:1"))[0].initial);
+        let ev = s.apply_ioreg(IoClass::Hid, one("hid:2"));
+        assert!(ev.len() == 2 && ev.iter().all(|e| !e.initial));
+    }
+
     #[tokio::test]
     async fn watcher_reports_startup_devices_then_health_and_stops() {
         let dir = tempfile::tempdir().unwrap();
@@ -940,7 +1135,10 @@ mod tests {
                 .unwrap()
                 .unwrap()
             {
-                MonitorEvent::Device(e) => assert_eq!(e.change, DeviceChange::Connected),
+                MonitorEvent::Device(e) => {
+                    assert_eq!(e.change, DeviceChange::Connected);
+                    assert!(e.initial);
+                }
                 MonitorEvent::MonitorHealth { ok, monitor, .. } => {
                     assert!(ok);
                     assert_eq!(monitor, MONITOR_DEVICES);
