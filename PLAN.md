@@ -338,9 +338,9 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T104 · Mode Tor : vrai macOS en CI**
+- [x] **T104 · Mode Tor : vrai macOS en CI**
   - Goal: Sur un runner macOS, avec les vraies règles pf, le vrai sing-box et un faux Tor local, une app choisie ne sort que par le SOCKS, une autre sort en direct, et rien ne sort quand le SOCKS ou sing-box s'arrête.
-  - Files: `crates/pb-vpn/tests/tor_apps.rs`, `crates/pb-vpn/Cargo.toml`, `.github/workflows/ci.yml`
+  - Files: `crates/pb-vpn/tests/tor_apps.rs`, `crates/pb-vpn/Cargo.toml`, `crates/pb-cli/src/tor_proxy.rs`, `.github/workflows/ci.yml`
   - Done test: étape CI macOS « Tor mode for apps (real pf and sing-box) » verte
   - Model: opus
   - Security review: oui
