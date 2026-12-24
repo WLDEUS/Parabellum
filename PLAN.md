@@ -55,6 +55,22 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: non
 
+## Vie privée en ligne
+
+- [x] **T50 · Relais DNS privé (dnscrypt-proxy, Anonymized DNSCrypt)**
+  - Goal: Avec `dns.private_relay`, les requêtes DNS passent par un relais d'un autre opérateur que le résolveur ; si les relais ne répondent plus, le daemon revient seul au DNS chiffré direct (puis aux DNS d'origine), réessaie sans couper le DNS, et `DnsStatus` dit si le relais est vraiment utilisé.
+  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-dns/src/lib.rs`, `crates/pb-dns/src/proxy_config.rs`, `crates/pb-dns/src/manager.rs`, `crates/pb-dns/src/supervisor.rs`, `crates/pb-dns/src/system.rs`, `crates/pb-daemon/src/backends.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/format.rs`, `app/Tests/ParabellumKitTests/Fixtures/`, `README.md`, `docs/ARCHITECTURE.md`
+  - Done test: `cargo test -p pb-dns --lib supervisor::tests::relay_down_falls_back_to_direct -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T51 · Relais DNS privé dans l'app**
+  - Goal: Un interrupteur active le relais DNS et l'app dit s'il est utilisé, ce qu'il cache (ton adresse IP au résolveur) et ce qu'il ne cache pas (les sites visités, à ton fournisseur d'accès).
+  - Files: `app/Sources/ParabellumKit/Config.swift`, `app/Sources/ParabellumKit/Models.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Sources/Parabellum/Views/NetworkView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Localization/fr.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/ModelDecodingTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `grep -q 'draft.dns.privateRelay' app/Sources/Parabellum/Views/SettingsView.swift && grep -q 'relayActive' app/Sources/Parabellum/Views/NetworkView.swift && python3 scripts/ui_registry.py --check`
+  - Model: sonnet
+  - Security review: non
+
 ## Agent RGPD : modèle local plus sûr et plus utile
 
 - [x] **T50 · Réponses RGPD : preuve citée et contre-vérification**
@@ -197,6 +213,13 @@ Format (les clés sont lues par un hook de démarrage, les garder telles quelles
   - Model: sonnet
   - Security review: oui
 
+- [x] **T18 · Attacher une image : copie privée ouverte par le daemon**
+  - Goal: Le daemon ouvre lui-même l'image qu'il attache pour le worker, contrôle le fichier ouvert puis en passe à `hdiutil` un clone ou une copie bornée placée dans un dossier que le worker ne peut pas modifier, supprimée après le détachement.
+  - Files: `crates/pb-daemon/src/scanworker/client.rs`
+  - Done test: `cargo test -p pb-daemon --lib scanworker::client::tests::attach_uses_a_private_copy -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
 ## Bouton panique
 
 Un seul geste verrouille le coffre et les dossiers chiffrés, coupe le réseau et verrouille le Mac. Rien
@@ -220,8 +243,70 @@ n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
   - Goal: Tenir ⌃⌥⌘P une seconde, ou le bouton du panneau de menus, lance en parallèle les trois verrouillages ; au retour l'app dit ce qui a réussi et propose de rétablir le réseau.
   - Files: `app/Sources/ParabellumKit/Panic.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/ParabellumKit/Vault.swift`, `app/Sources/Parabellum/AdminAuthorizer.swift`, `app/Sources/Parabellum/AppDelegate.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/GlobalHotKey.swift`, `app/Sources/Parabellum/ScreenLock.swift`, `app/Sources/Parabellum/Stores/PanicStore.swift`, `app/Sources/Parabellum/Views/PanicViews.swift`, `app/Sources/Parabellum/Views/MenuBarContentView.swift`, `app/Sources/Parabellum/Views/SettingsView.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/PanicTests.swift`, `app/Tests/ParabellumKitTests/Fixtures/requests.jsonl`, `app/Tests/ParabellumKitTests/Fixtures/requires_admin.jsonl`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
   - Done test: `cd app && swift test --filter PanicTests` (macOS, en CI)
+
+## Transfert de fichiers chiffré par lien
+
+Transfert de pair à pair : l'expéditeur sert le fichier chiffré depuis un service onion Tor éphémère, le lien
+porte l'adresse et la clé. Second mode : un fichier chiffré que l'on dépose soi-même (release GitHub, clé USB…),
+avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER.md`.
+
+- [x] **T80 · Format chiffré et lien (`pb-transfer`)**
+  - Goal: Des fichiers et dossiers sont regroupés sans métadonnées du Mac, chiffrés au format age (clé post-quantique unique, mot de passe facultatif) puis rouverts sans jamais écrire hors du dossier de réception ; le lien se lit et s'écrit strictement.
+  - Files: `Cargo.toml`, `Cargo.lock`, `crates/pb-transfer/Cargo.toml`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/src/link.rs`, `crates/pb-transfer/src/seal.rs`, `crates/pb-transfer/src/archive.rs`
+  - Done test: `cargo test -p pb-transfer --lib archive::tests::hostile_archive_never_escapes -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui
+
+- [x] **T81 · Transport Tor (`pb-transfer`)**
+  - Goal: L'expéditeur sert un fichier chiffré par un service onion éphémère qui s'arrête après une livraison confirmée, et le destinataire le télécharge (service onion, ou adresse HTTPS par Tor) avec reprise et taille bornée.
+  - Files: `Cargo.lock`, `crates/pb-transfer/Cargo.toml`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/src/http.rs`, `crates/pb-transfer/src/serve.rs`, `crates/pb-transfer/src/fetch.rs`, `crates/pb-transfer/src/tor.rs`, `crates/pb-transfer/tests/private_tor.rs`, `scripts/test-transfer-tor.sh`
+  - Done test: `scripts/test-transfer-tor.sh 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T82 · Commande `parabellum transfer`**
+  - Goal: `transfer send`, `transfer pack`, `transfer link` et `transfer receive` fonctionnent sans root ni daemon, lisent les secrets sur l'entrée standard et rendent compte en JSON ligne par ligne.
+  - Files: `Cargo.lock`, `crates/pb-cli/Cargo.toml`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/transfer.rs`
+  - Done test: `cargo test -p pb-cli --lib transfer::tests::pack_then_receive_round_trip -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T83 · Écran « Transfert »**
+  - Goal: L'app envoie et reçoit des fichiers depuis une entrée « Transfert » de la barre latérale, et un lien `parabellum://receive` ouvre la réception sans rien télécharger avant l'accord de l'utilisateur.
+  - Files: `app/Sources/ParabellumKit/Transfer.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/Sources/Parabellum/Stores/TransferStore.swift`, `app/Sources/Parabellum/Views/TransferView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Sources/Parabellum/Presentation.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/TransferTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q TransferView docs/ui-registry.json` puis `swift test --filter TransferTests` (CI macOS)
+  - Model: opus
+  - Security review: oui
+
+## Clé VPN (docs/VPN-KEY.md)
+
+- [x] **T70 · Clé VPN : magasin, contenu de la clé USB, écoute sur le Mac**
+  - Goal: Parabellum crée, liste, révoque et fait expirer des clés VPN, produit les fichiers à copier sur la clé USB et tient un `sshd` dédié, sans privilèges, qui n'accepte que ces clés et rien d'autre qu'un mandataire SOCKS local.
+  - Files: `crates/pb-vpn/src/vpnkey/`, `crates/pb-vpn/src/lib.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/tests/vpn_key.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/src/paths.rs`
+  - Done test: `PB_REQUIRE_SSHD=1 cargo test -p pb-vpn --test vpn_key 2>&1 | grep -qE 'test result: ok. [1-9][0-9]* passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T71 · Clé VPN : tunnel et coupe-circuit à travers la clé**
+  - Goal: Quand une clé est choisie comme sortie, le VPN sing-box passe par son mandataire local, exclut l'adresse de l'ordinateur distant, attend la clé sans couper Internet et s'arrête quand elle part.
+  - Files: `crates/pb-vpn/src/service.rs`, `crates/pb-vpn/src/service/tests.rs`, `crates/pb-vpn/src/singbox.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/profile.rs`, `crates/pb-vpn/src/lib.rs`
+  - Done test: `cargo test -p pb-vpn --lib service::tests::vpn_key_is_used_as_exit -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T72 · Clé VPN : commandes du daemon et de la CLI**
+  - Goal: `parabellum vpn key` liste, crée (fichiers écrits sur le support choisi), choisit et révoque une clé, avec approbation administrateur côté daemon.
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/protect.rs`
+  - Done test: `cargo test -p pb-cli --lib protect::tests::vpn_key_files_are_written -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [x] **T73 · Clé VPN : écran de l'app**
+  - Goal: L'écran VPN permet de créer une clé sur un support choisi, d'afficher son code une seule fois, de voir si elle est branchée, de l'utiliser comme sortie et de la révoquer.
+  - Files: `app/Sources/ParabellumKit/VpnKeyModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/Views/VpnKeyView.swift`, `app/Sources/Parabellum/Views/VpnView.swift`, `app/Tests/ParabellumKitTests/VpnKeyTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q VpnKeySection app/Sources/Parabellum/Views/VpnView.swift`
+  - Model: sonnet
+  - Security review: non
 
 ## Traces qui identifient le Mac (docs/IDENTITY.md)
 
@@ -241,7 +326,23 @@ n'est supprimé. Un redémarrage du Mac rend toujours le réseau.
 
 - [x] **T19 · Programmes auxiliaires : un seul utilitaire pour changer d'identité**
   - Goal: Tous les programmes que le service lance sous un autre compte passent par un même utilitaire (crate `pb-identity`) qui fixe la liste des groupes au seul groupe du compte, change de groupe puis de compte et vérifie le résultat avant de lancer le programme.
-  - Files: `Cargo.toml`, `Cargo.lock`, `crates/pb-identity/Cargo.toml`, `crates/pb-identity/src/lib.rs`, `crates/pb-engine/Cargo.toml`, `crates/pb-daemon/Cargo.toml`, `crates/pb-updater/Cargo.toml`, `crates/pb-engine/src/proc.rs`, `crates/pb-engine/src/clamav.rs`, `crates/pb-engine/src/quarantine.rs`, `crates/pb-updater/src/process.rs`, `crates/pb-updater/src/adblock.rs`, `crates/pb-daemon/src/clamd.rs`, `crates/pb-daemon/src/mailagent.rs`, `crates/pb-daemon/src/permissions/mod.rs`, `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/guard/snapshots.rs`, `crates/pb-daemon/src/iphone.rs`, `crates/pb-daemon/src/spyware.rs`, `crates/pb-daemon/src/system.rs`, `crates/pb-monitor/src/user.rs`, `crates/pb-cli/src/protect.rs`, `fuzz/Cargo.lock`
+  - Files: `Cargo.toml`, `Cargo.lock`, `crates/pb-identity/Cargo.toml`, `crates/pb-identity/src/lib.rs`, `crates/pb-engine/Cargo.toml`, `crates/pb-daemon/Cargo.toml`, `crates/pb-updater/Cargo.toml`, `crates/pb-engine/src/proc.rs`, `crates/pb-engine/src/clamav.rs`, `crates/pb-engine/src/quarantine.rs`, `crates/pb-updater/src/process.rs`, `crates/pb-updater/src/adblock.rs`, `crates/pb-daemon/src/clamd.rs`, `crates/pb-daemon/src/mailagent.rs`, `crates/pb-daemon/src/permissions/mod.rs`, `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/guard/snapshots.rs`, `crates/pb-daemon/src/iphone.rs`, `crates/pb-daemon/src/spyware.rs`, `crates/pb-daemon/src/system.rs`, `crates/pb-monitor/src/user.rs`, `crates/pb-cli/src/protect.rs`, `crates/pb-vpn/Cargo.toml`, `crates/pb-vpn/src/sys.rs`, `fuzz/Cargo.lock`
   - Done test: `cargo test -p pb-identity --lib tests::child_gets_only_its_own_group -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
+  - Security review: oui
+
+## Ouverture sûre de documents (docs/SAFE-DOCUMENTS.md)
+
+- [x] **T62 · Convertir un PDF suspect en images dans un processus isolé**
+  - Goal: `parabellum document convert <fichier.pdf>` écrit à côté de l'original un nouveau PDF fait seulement d'images, le document hostile n'étant lu que par un processus sans privilèges, sans réseau et borné en temps, mémoire et sortie, jamais par le daemon.
+  - Files: `crates/pb-core/src/seatbelt.rs`, `crates/pb-core/src/lib.rs`, `crates/pb-core/Cargo.toml`, `crates/pb-daemon/src/scanworker/sandbox.rs`, `crates/pb-cli/src/document/`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/main.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/Cargo.toml`, `Cargo.lock`, `crates/pb-cli/tests/document_sandbox.rs`, `.github/workflows/ci.yml`, `docs/SAFE-DOCUMENTS.md`
+  - Done test: `cargo test -p pb-cli --lib document::supervisor::tests::hostile_worker_leaves_no_output -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'` (puis, sur macOS : `cargo test -p pb-cli --test document_sandbox`)
+  - Model: opus
+  - Security review: oui
+
+- [x] **T63 · Écran « Ouvrir un document suspect »**
+  - Goal: L'écran Analyse et le menu Parabellum du Finder proposent de convertir un PDF suspect puis d'ouvrir la copie en images, en disant que le risque baisse sans disparaître et ce que la copie perd.
+  - Files: `app/Sources/Parabellum/Views/SafeDocumentViews.swift`, `app/Sources/Parabellum/Views/ScanView.swift`, `app/Sources/Parabellum/FinderActions.swift`, `app/Sources/Parabellum/URLActions.swift`, `app/Sources/ParabellumKit/SafeDocument.swift`, `app/Sources/ParabellumKit/ParabellumURL.swift`, `app/FinderExtension/ParabellumFinderSync.swift`, `app/Tests/ParabellumKitTests/SafeDocumentTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`, `README.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)
+  - Model: sonnet
   - Security review: oui

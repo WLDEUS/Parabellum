@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import ParabellumKit
 
 /// One Parabellum app per user session.
 ///
@@ -65,6 +66,8 @@ enum SingleInstance {
     /// A duplicate keeps what it was launched for instead of acting on it.
     static func deferIfSecondary(_ url: URL) -> Bool {
         guard isSecondary else { return false }
+        // A transfer link is dropped: the user opens it again (or pastes it).
+        guard ParabellumURL.isForwardable(url) else { return true }
         if pending.count < maxForwarded {
             pending.append(url)
         }

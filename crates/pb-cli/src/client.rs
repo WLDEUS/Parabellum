@@ -16,6 +16,8 @@ pub enum ClientError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("le programme qui répond sur {0} n'est pas le service Parabellum (il ne tourne pas en root)")]
+    NotRoot(PathBuf),
     #[error("délai dépassé en attendant parabellumd")]
     Timeout,
     #[error("connexion au daemon fermée")]
@@ -43,6 +45,56 @@ pub fn default_socket() -> PathBuf {
     pb_core::paths::Paths::system().socket
 }
 
+/// On the socket of the installed service, only root may answer: another program there could pretend that files are
+/// clean. Decided by the path, also when it comes from `--socket` (the app always gives it). Another socket
+/// (development, tests) is used as is.
+fn check_server(
+    path: &Path,
+    server_uid: impl FnOnce() -> std::io::Result<u32>,
+) -> Result<(), ClientError> {
+    if path == Path::new(pb_core::paths::DEFAULT_SOCKET) && server_uid()? != 0 {
+        return Err(ClientError::NotRoot(path.to_path_buf()));
+    }
+    Ok(())
+}
+
+/// User that runs the other end of `stream`.
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+    use std::os::fd::AsRawFd;
+
+    // SAFETY: ucred is three integers, all-zero is a valid value.
+    let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the descriptor is open, SO_PEERCRED writes a `struct ucred` in a buffer of `len` bytes.
+    let status = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut peer).cast(),
+            &mut len,
+        )
+    };
+    match status {
+        0 => Ok(peer.uid),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// User that runs the other end of `stream`.
+#[cfg(not(target_os = "linux"))]
+fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+    use std::os::fd::AsRawFd;
+
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: the descriptor is open and both pointers are valid for the call.
+    match unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } {
+        0 => Ok(uid),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
 /// One connection to the daemon.
 pub struct Client {
     writer: UnixStream,
@@ -59,6 +111,7 @@ impl Client {
             path: path.to_path_buf(),
             source,
         })?;
+        check_server(path, || peer_uid(&stream))?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         stream.set_read_timeout(timeout)?;
         let reader = BufReader::new(stream.try_clone()?);
@@ -225,6 +278,26 @@ mod tests {
         assert_eq!(e.to_string(), "nope");
         drop(c);
         h.join().unwrap();
+    }
+
+    #[test]
+    fn only_root_answers_on_the_default_socket() {
+        let default = Path::new(pb_core::paths::DEFAULT_SOCKET);
+        assert!(check_server(default, || Ok(0)).is_ok());
+        assert!(matches!(
+            check_server(default, || Ok(501)),
+            Err(ClientError::NotRoot(_))
+        ));
+        let unknown = || Err(std::io::ErrorKind::Unsupported.into());
+        assert!(check_server(default, unknown).is_err());
+        assert!(check_server(Path::new("/tmp/dev.sock"), || Ok(501)).is_ok());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let _listener = UnixListener::bind(&path).unwrap();
+        let ours = UnixStream::connect(&path).unwrap();
+        // SAFETY: geteuid has no preconditions.
+        assert_eq!(peer_uid(&ours).unwrap(), unsafe { libc::geteuid() });
     }
 
     #[test]

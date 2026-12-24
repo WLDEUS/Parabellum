@@ -4,15 +4,23 @@
 //! Desired state: `wanted` = manual override (connect → on until disconnect; disconnect → off until the network
 //! changes) else the mode (`off`, `always`, `untrusted_networks` → on unless the current network is trusted;
 //! an unknown / missing network counts as untrusted so a kill switch never opens while classifying).
+//!
+//! VPN key: with the sing-box backend, the key chosen as exit replaces the imported profile. Until its remote
+//! computer is connected nothing starts and nothing fails: the state stays `Connecting`.
+//!
+//! Lock order: `rt` first, then the key service's own lock (taken and released inside each
+//! [`crate::vpnkey::KeyService`] call). The key service knows nothing of the runtime, and no caller holds its
+//! lock across an await on `rt`, so the two cannot deadlock.
 
-use crate::killswitch::{profile_ports, render_rules, KillSwitchRules};
+use crate::killswitch::{profile_ports, render_key_rules, render_rules, KeyRules, KillSwitchRules};
 use crate::leak::{self, LeakInputs};
 use crate::netprobe::{self, NetworkSnapshot};
 use crate::profile::{self, VpnProfile};
 use crate::runner::{RunnerState, SingBoxRunner};
-use crate::singbox::{build_config, SingBoxOptions};
+use crate::singbox::{build_config, build_key_config, SingBoxOptions};
 use crate::store::NetworksFile;
 use crate::sys::System;
+use crate::vpnkey::store::KeyStore;
 use crate::{fsutil, netguard, scutil, NetAlert, VpnError, VpnService};
 use pb_core::config::{Config, VpnBackend, VpnMode};
 use pb_core::model::{
@@ -38,6 +46,8 @@ pub const HOME_IP_INTERVAL: i64 = 6 * 3600;
 const NETWORKS_SAVE_INTERVAL: Duration = Duration::from_secs(600);
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(120);
+/// Loop period while waiting for a VPN key to connect.
+const KEY_WAIT_POLL: Duration = Duration::from_secs(3);
 /// Cached `utun*` list lifetime.
 const UTUN_CACHE: Duration = Duration::from_secs(30);
 /// End-to-end checks through the tunnel: the daemon's own HTTPS requests are routed into the TUN by
@@ -72,6 +82,48 @@ enum Latch {
     EngineFailing,
 }
 
+/// The VPN key chosen as exit, as seen by the last step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KeyExit {
+    id: String,
+    label: String,
+    socks_port: u16,
+    /// Port and account of our `sshd`; `None` = expired key or nothing of ours listening: the kill switch
+    /// must not open that port.
+    listener: Option<(u16, u32)>,
+    created_at: i64,
+    expired: bool,
+    /// Address of the remote computer; `None` = the key cannot be used now.
+    peer: Option<IpAddr>,
+}
+
+impl KeyExit {
+    fn waiting_message(&self) -> String {
+        if self.expired {
+            format!(
+                "la clé VPN « {} » a expiré : choisissez une autre sortie",
+                self.label
+            )
+        } else {
+            format!("en attente de la clé VPN « {} »", self.label)
+        }
+    }
+
+    fn info(&self) -> VpnProfileInfo {
+        VpnProfileInfo {
+            name: self.label.clone(),
+            protocol: "vpn_key".into(),
+            server: self
+                .peer
+                .map_or_else(|| "127.0.0.1".into(), |ip| ip.to_string()),
+            port: self.socks_port,
+            transport: None,
+            imported_at: self.created_at,
+            warnings: vec![],
+        }
+    }
+}
+
 /// Mutable state of the service (guarded by a tokio mutex).
 pub struct Runtime {
     state: VpnState,
@@ -83,6 +135,10 @@ pub struct Runtime {
     wanted: bool,
     running_backend: Option<VpnBackend>,
     runner: SingBoxRunner,
+    /// Exit chosen instead of `profile` (always `None` with the external backend).
+    key: Option<KeyExit>,
+    /// Key the running sing-box was started for (`None` = the profile; meaningless when it does not run).
+    running_key: Option<KeyExit>,
     profile: Option<VpnProfile>,
     profile_loaded: bool,
     server_ips: Vec<IpAddr>,
@@ -129,6 +185,8 @@ impl Runtime {
             wanted: false,
             running_backend: None,
             runner: SingBoxRunner::new(sys, dir),
+            key: None,
+            running_key: None,
             profile: None,
             profile_loaded: false,
             server_ips: vec![],
@@ -158,6 +216,58 @@ impl Runtime {
             last_auto_leak: None,
             loaded: false,
         }
+    }
+
+    /// The tunnel is wanted, but the chosen key cannot carry it yet.
+    fn waits_for_key(&self) -> bool {
+        self.wanted
+            && self.running_backend.is_none()
+            && self.state == VpnState::Connecting
+            && self.key.as_ref().is_some_and(|k| k.peer.is_none())
+    }
+
+    /// Not a failure: no alert, no backoff.
+    fn wait_for_key(&mut self, message: String) {
+        self.state = VpnState::Connecting;
+        self.message = Some(message);
+        self.connected_since = None;
+        self.interface = None;
+        self.next_attempt = None;
+    }
+
+    /// Why the running sing-box no longer matches the chosen exit.
+    fn exit_changed(&self) -> Option<String> {
+        if self.running_backend != Some(VpnBackend::SingBox) {
+            return None;
+        }
+        let Some(old) = &self.running_key else {
+            return self
+                .key
+                .as_ref()
+                .map(|k| format!("la clé VPN « {} » devient la sortie", k.label));
+        };
+        let what = match self.key.as_ref().filter(|k| k.id == old.id) {
+            None => "a été révoquée ou n'est plus la sortie choisie",
+            Some(k) if k.expired => "a expiré",
+            Some(k) if k.peer.is_none() => "n'est plus connectée",
+            Some(k) if k.peer != old.peer => "s'est reconnectée depuis une autre adresse",
+            Some(_) => return None,
+        };
+        Some(format!("la clé VPN « {} » {what}", old.label))
+    }
+
+    /// Stop sing-box if it runs with the imported profile (a VPN key does not depend on it).
+    async fn stop_profile_tunnel(&mut self) {
+        if self.running_backend == Some(VpnBackend::SingBox) && self.running_key.is_none() {
+            self.stop_singbox().await;
+        }
+    }
+
+    async fn stop_singbox(&mut self) {
+        self.runner.stop().await;
+        self.running_backend = None;
+        self.state = VpnState::Disconnected;
+        self.interface = None;
     }
 }
 
@@ -241,6 +351,9 @@ impl VpnService {
         let cfg = self.cfg();
         let rt = self.rt.lock().await;
         let poll = Duration::from_secs(u64::from(cfg.network.poll_seconds.clamp(5, 600)));
+        if rt.waits_for_key() {
+            return KEY_WAIT_POLL;
+        }
         if matches!(rt.state, VpnState::Connecting | VpnState::Disconnecting) {
             return Duration::from_secs(1);
         }
@@ -271,10 +384,7 @@ impl VpnService {
             || old.dns.listen != new.dns.listen;
         if rt.running_backend == Some(VpnBackend::SingBox) && singbox_inputs_changed {
             tracing::info!("sing-box settings changed: restarting the tunnel");
-            rt.runner.stop().await;
-            rt.running_backend = None;
-            rt.state = VpnState::Disconnected;
-            rt.interface = None;
+            rt.stop_singbox().await;
         }
         if old.vpn.external_server_addresses != new.vpn.external_server_addresses
             && rt.running_backend == Some(VpnBackend::External)
@@ -291,6 +401,7 @@ impl VpnService {
         let mut rt = self.rt.lock().await;
         self.ensure_loaded(&mut rt);
         self.maybe_probe_network(&mut rt, &cfg).await;
+        self.refresh_key(&mut rt, &cfg).await;
         self.reconcile_tunnel(&mut rt, &cfg).await;
         self.reconcile_killswitch(&mut rt, &cfg).await;
         self.maybe_auto_leak_test(&mut rt, &cfg).await;
@@ -398,6 +509,42 @@ impl VpnService {
     // -----------------------------------------------------------------------------------------
     // Tunnel
     // -----------------------------------------------------------------------------------------
+
+    /// Read which VPN key is the exit and whether it is connected.
+    async fn refresh_key(&self, rt: &mut Runtime, cfg: &Config) {
+        rt.key = None;
+        if cfg.vpn.backend != VpnBackend::SingBox {
+            return;
+        }
+        let Some(k) = self.keys.selected().await else {
+            return;
+        };
+        let store = KeyStore::load(&self.dir);
+        let stored = store.get(&k.id);
+        let same = rt
+            .running_key
+            .as_ref()
+            .filter(|r| rt.running_backend.is_some() && r.id == k.id);
+        // Connected, address unreadable this time: not a reason to cut a tunnel that works.
+        let peer = k.peer_ip.or(same.and_then(|r| r.peer));
+        let expired = stored.is_some_and(|s| s.expired(now_ts()));
+        // The full key status is only read when it matters.
+        let listening = !expired
+            && (k.connected || (cfg.vpn.kill_switch && self.keys.status().await.listening));
+        let listener = match self.sys.ssh_account() {
+            Ok(a) if listening && a.uid != 0 => Some((store.listen_port, a.uid)),
+            _ => None,
+        };
+        rt.key = Some(KeyExit {
+            listener,
+            created_at: stored.map_or(0, |s| s.created_at),
+            expired,
+            peer: peer.filter(|_| k.connected).map(|ip| ip.to_canonical()),
+            id: k.id,
+            label: k.label,
+            socks_port: k.socks_port,
+        });
+    }
 
     async fn resolve_all(&self, rt: &mut Runtime, hosts: &[String]) -> Vec<IpAddr> {
         let mut out = Vec::new();
@@ -549,7 +696,11 @@ impl VpnService {
             self.hooks.alert(NetAlert {
                 severity: Severity::Medium,
                 title: "Tunnel VPN interrompu".into(),
-                message: format!("{msg}. Reconnexion automatique en cours."),
+                message: if rt.key.as_ref().is_some_and(|k| k.expired) {
+                    format!("{msg}. Choisissez une autre sortie.")
+                } else {
+                    format!("{msg}. Reconnexion automatique en cours.")
+                },
                 network_id: rt.current_network.clone(),
                 key: "vpn-drop".into(),
                 offer_trust: false,
@@ -573,6 +724,18 @@ impl VpnService {
                 self.stop_tunnel(rt).await;
             }
         }
+        if let Some(reason) = rt.exit_changed() {
+            tracing::info!(%reason, "VPN exit changed: stopping sing-box");
+            rt.runner.stop().await;
+            rt.verify_probe = None;
+            if rt.state == VpnState::Connected {
+                self.dropped(rt, reason);
+            } else {
+                // Not a failed attempt: no alert.
+                rt.running_backend = None;
+                rt.wait_for_key(reason);
+            }
+        }
         if !wanted {
             if rt.running_backend.is_none() {
                 rt.state = VpnState::Disconnected;
@@ -585,6 +748,14 @@ impl VpnService {
             return;
         }
         if rt.running_backend.is_none() {
+            // The engine is installed first: the kill switch would block its download later.
+            if rt.engine_path.is_some() {
+                if let Some(k) = rt.key.as_ref().filter(|k| k.peer.is_none()) {
+                    let message = k.waiting_message();
+                    rt.wait_for_key(message);
+                    return;
+                }
+            }
             if rt.next_attempt.map(|t| Instant::now() < t).unwrap_or(false) {
                 return;
             }
@@ -648,6 +819,7 @@ impl VpnService {
 
     async fn start_tunnel(&self, rt: &mut Runtime, cfg: &Config) -> Result<(), VpnError> {
         match cfg.vpn.backend {
+            VpnBackend::SingBox if rt.key.is_some() => self.start_key_tunnel(rt, cfg).await,
             VpnBackend::SingBox => {
                 self.load_profile(rt);
                 let profile = rt.profile.clone().ok_or_else(|| {
@@ -672,27 +844,10 @@ impl VpnService {
                             profile.server
                         ))
                     })?;
-                let local_dns = if cfg.dns.enabled {
-                    cfg.dns.listen.parse::<SocketAddr>().ok()
-                } else {
-                    None
-                };
-                let opts = SingBoxOptions {
-                    server_ip,
-                    tunnel_ipv6: cfg.vpn.tunnel_ipv6,
-                    allow_lan: cfg.vpn.allow_lan,
-                    local_dns,
-                };
-                let config = build_config(&profile, &opts);
+                let config = build_config(&profile, &Self::singbox_options(cfg, server_ip));
                 rt.server_ips = ips;
                 rt.server_ports = profile_ports(&profile);
-                // Kill switch first (the server must stay reachable while traffic is blocked).
-                rt.state = VpnState::Connecting;
-                self.reconcile_killswitch(rt, cfg).await;
-                rt.runner.start(&binary, &config).await?;
-                rt.running_backend = Some(VpnBackend::SingBox);
-                rt.state = VpnState::Connecting;
-                Ok(())
+                self.launch_singbox(rt, cfg, &binary, &config).await
             }
             VpnBackend::External => {
                 let name = cfg.vpn.external_service.clone().ok_or_else(|| {
@@ -720,6 +875,55 @@ impl VpnService {
                 Ok(())
             }
         }
+    }
+
+    fn singbox_options(cfg: &Config, server_ip: IpAddr) -> SingBoxOptions {
+        SingBoxOptions {
+            server_ip,
+            tunnel_ipv6: cfg.vpn.tunnel_ipv6,
+            allow_lan: cfg.vpn.allow_lan,
+            local_dns: if cfg.dns.enabled {
+                cfg.dns.listen.parse::<SocketAddr>().ok()
+            } else {
+                None
+            },
+        }
+    }
+
+    async fn launch_singbox(
+        &self,
+        rt: &mut Runtime,
+        cfg: &Config,
+        binary: &Path,
+        config: &serde_json::Value,
+    ) -> Result<(), VpnError> {
+        // Kill switch first (the server must stay reachable while traffic is blocked).
+        rt.state = VpnState::Connecting;
+        self.reconcile_killswitch(rt, cfg).await;
+        rt.runner.start(binary, config).await?;
+        rt.running_backend = Some(VpnBackend::SingBox);
+        rt.running_key = rt.key.clone();
+        rt.state = VpnState::Connecting;
+        Ok(())
+    }
+
+    /// Start sing-box towards the chosen key, or wait for that key.
+    async fn start_key_tunnel(&self, rt: &mut Runtime, cfg: &Config) -> Result<(), VpnError> {
+        let binary = self.hooks.ensure_singbox().await?;
+        rt.engine_path = Some(binary.clone());
+        // The installation may have taken a while.
+        self.refresh_key(rt, cfg).await;
+        let Some(key) = rt.key.clone() else {
+            // Revoked meanwhile: the next step uses the profile.
+            return Ok(());
+        };
+        let Some(peer) = key.peer else {
+            rt.wait_for_key(key.waiting_message());
+            return Ok(());
+        };
+        rt.message = None;
+        let config = build_key_config(key.socks_port, &Self::singbox_options(cfg, peer));
+        self.launch_singbox(rt, cfg, &binary, &config).await
     }
 
     async fn stop_tunnel(&self, rt: &mut Runtime) {
@@ -805,12 +1009,32 @@ impl VpnService {
                 ifs.push(i.clone());
             }
         }
-        let rules = render_rules(&KillSwitchRules {
+        let mut allowed = KillSwitchRules {
             tunnel_interfaces: ifs,
-            server_ips: rt.server_ips.clone(),
-            server_ports: rt.server_ports.clone(),
             allow_lan: cfg.vpn.allow_lan,
-        });
+            ..Default::default()
+        };
+        let rules = match &rt.key {
+            Some(k) => match k.listener {
+                Some((listen_port, uid)) => {
+                    let peer = k.peer;
+                    render_key_rules(
+                        &allowed,
+                        KeyRules {
+                            listen_port,
+                            uid,
+                            peer,
+                        },
+                    )
+                }
+                None => render_rules(&allowed),
+            },
+            None => {
+                allowed.server_ips = rt.server_ips.clone();
+                allowed.server_ports = rt.server_ports.clone();
+                render_rules(&allowed)
+            }
+        };
         if let Err(e) = self.killswitch.apply(&rules, now_ts()).await {
             let _ = self.killswitch.remove().await;
             rt.ks_state = KillSwitchState::Error;
@@ -847,9 +1071,14 @@ impl VpnService {
                     title: "Coupe-circuit retiré : tunnel injoignable".into(),
                     message: format!(
                         "Le VPN ne s'est pas connecté dans les {} s suivant l'activation du coupe-circuit : les \
-                         règles ont été retirées pour ne pas couper Internet. Vérifiez le profil VPN ; le \
+                         règles ont été retirées pour ne pas couper Internet. Vérifiez {} ; le \
                          coupe-circuit se réactivera dès que le tunnel sera établi.",
-                        FIRST_ARM_TIMEOUT.as_secs()
+                        FIRST_ARM_TIMEOUT.as_secs(),
+                        if rt.key.is_some() {
+                            "que la clé VPN est lancée sur l'autre ordinateur"
+                        } else {
+                            "le profil VPN"
+                        }
                     ),
                     network_id: rt.current_network.clone(),
                     key: "killswitch-first-arm".into(),
@@ -863,7 +1092,7 @@ impl VpnService {
                 title: "VPN coupé : Internet bloqué par le coupe-circuit".into(),
                 message: "Le tunnel est tombé ; le coupe-circuit bloque le trafic jusqu'à la reconnexion. Sur un \
                           Wi-Fi à portail captif (hôtel, gare), connectez-vous d'abord : désactivez temporairement le \
-                          coupe-circuit (Parabellum > VPN, ou `sudo parabellum vpn disconnect`), puis réactivez-le."
+                          coupe-circuit (Parabellum > VPN), puis réactivez-le."
                     .into(),
                 network_id: rt.current_network.clone(),
                 key: "killswitch-blocking".into(),
@@ -1046,7 +1275,10 @@ impl VpnService {
             state: rt.state,
             wanted: rt.wanted,
             manual_override: rt.manual_override,
-            profile: rt.profile.as_ref().map(VpnProfile::info),
+            profile: match &rt.key {
+                Some(k) => Some(k.info()),
+                None => rt.profile.as_ref().map(VpnProfile::info),
+            },
             external_service: cfg.vpn.external_service.clone(),
             connected_since: rt.connected_since,
             interface: rt.interface.clone(),
@@ -1087,10 +1319,11 @@ impl VpnService {
         {
             let mut rt = self.rt.lock().await;
             self.ensure_loaded(&mut rt);
+            self.refresh_key(&mut rt, &cfg).await;
             match cfg.vpn.backend {
-                VpnBackend::SingBox if rt.profile.is_none() => {
+                VpnBackend::SingBox if rt.profile.is_none() && rt.key.is_none() => {
                     return Err(VpnError::Unavailable(
-                        "aucun profil VPN : importez d'abord un lien ou un fichier WireGuard"
+                        "aucun profil VPN : importez d'abord un lien ou un fichier WireGuard, ou choisissez une clé VPN"
                             .into(),
                     ))
                 }
@@ -1124,6 +1357,8 @@ impl VpnService {
                     ))
                 }
                 _ if Instant::now() >= deadline => return Ok(s),
+                // Someone has to start the key on the other computer: nothing to wait for here.
+                VpnState::Connecting if self.rt.lock().await.waits_for_key() => return Ok(s),
                 _ => tokio::time::sleep(Duration::from_millis(500)).await,
             }
         }
@@ -1153,12 +1388,7 @@ impl VpnService {
             rt.resolve_cache.clear();
             rt.next_attempt = None;
             rt.backoff = BACKOFF_MIN;
-            if rt.running_backend == Some(VpnBackend::SingBox) {
-                rt.runner.stop().await;
-                rt.running_backend = None;
-                rt.state = VpnState::Disconnected;
-                rt.interface = None;
-            }
+            rt.stop_profile_tunnel().await;
         }
         self.wake.notify_one();
         self.tick().await;
@@ -1173,12 +1403,7 @@ impl VpnService {
             let mut rt = self.rt.lock().await;
             rt.profile = None;
             rt.profile_loaded = true;
-            if rt.running_backend == Some(VpnBackend::SingBox) {
-                rt.runner.stop().await;
-                rt.running_backend = None;
-                rt.state = VpnState::Disconnected;
-                rt.interface = None;
-            }
+            rt.stop_profile_tunnel().await;
         }
         self.tick().await;
         Ok(())
@@ -1215,6 +1440,35 @@ impl VpnService {
         };
         self.wake.notify_one();
         Ok(NetworksFile::info(&stored, trusted, current))
+    }
+
+    pub(crate) async fn do_key_use(&self, id: Option<&str>) -> Result<VpnStatus, VpnError> {
+        let cfg = self.cfg();
+        if id.is_some() && cfg.vpn.backend != VpnBackend::SingBox {
+            return Err(VpnError::Invalid(
+                "une clé VPN passe par le moteur sing-box : choisissez-le d'abord (vpn.backend)"
+                    .into(),
+            ));
+        }
+        {
+            // `rt` is held across the choice: no step sees it before sing-box is stopped (no false alert).
+            let mut rt = self.rt.lock().await;
+            self.ensure_loaded(&mut rt);
+            self.keys.select(id).await?;
+            self.refresh_key(&mut rt, &cfg).await;
+            if rt.exit_changed().is_some() {
+                rt.stop_singbox().await;
+            }
+            if rt.running_backend.is_none() {
+                rt.verify_probe = None;
+                rt.message = None;
+                rt.next_attempt = None;
+                rt.backoff = BACKOFF_MIN;
+            }
+        }
+        self.wake.notify_one();
+        self.tick().await;
+        Ok(self.status().await)
     }
 
     pub(crate) async fn do_shutdown(&self) {

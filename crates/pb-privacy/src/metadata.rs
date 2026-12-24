@@ -4,12 +4,18 @@
 //! image; ICC colour profiles and JFIF/Adobe segments kept; a minimal EXIF with only the orientation is
 //! written back when the photo was rotated), PNG (`tEXt`/`zTXt`/`iTXt`/`eXIf`/`tIME`), WebP (`EXIF`/`XMP `
 //! chunks, VP8X flags fixed), Office Open XML (`docx`/`xlsx`/`pptx`…: author, last editor, dates, revision,
-//! company / manager). Anything else goes through `exiftool` when it is installed (Homebrew).
+//! company / manager, custom properties, thumbnail, and the images inside). Anything else goes through `exiftool`
+//! when it is installed (Homebrew).
+//!
+//! What could not be removed, or not be checked, is listed in `remaining`: a file is only clean when it is empty.
+//! Always the case of what `exiftool` writes: it leaves what it does not know without saying so.
 
 use regex::Regex;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// What was done to one file.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -19,15 +25,30 @@ pub struct CleanReport {
     pub output: Option<PathBuf>,
     /// Human-readable list of what was removed (French), e.g. `GPS`, `EXIF (appareil, date)`.
     pub removed: Vec<String>,
+    /// What may still identify someone (French). Empty: the file is clean.
+    pub remaining: Vec<String>,
     /// `native` or `exiftool`.
     pub method: String,
     pub error: Option<String>,
 }
 
+/// A file cleaned in memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cleaned {
+    pub data: Vec<u8>,
+    /// See [`CleanReport::removed`].
+    pub removed: Vec<String>,
+    /// See [`CleanReport::remaining`].
+    pub remaining: Vec<String>,
+}
+
 /// Inputs above this size are not loaded in memory (exiftool only).
-const MAX_NATIVE: u64 = 512 * 1024 * 1024;
+pub const MAX_NATIVE: u64 = 512 * 1024 * 1024;
 /// Where Homebrew installs exiftool (fixed paths: never resolved through `PATH`).
 pub const EXIFTOOL_PATHS: [&str; 2] = ["/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"];
+
+/// Longest run of exiftool, which rewrites the whole file.
+const EXIFTOOL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Detected container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,20 +62,51 @@ pub enum Format {
 
 /// Format from the content (magic bytes; OOXML = zip with `[Content_Types].xml` + `docProps/`).
 pub fn detect(data: &[u8]) -> Format {
+    match detect_image(data) {
+        Format::Other if data.starts_with(b"PK\x03\x04") && is_ooxml(data) => Format::Ooxml,
+        format => format,
+    }
+}
+
+fn detect_image(data: &[u8]) -> Format {
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Format::Jpeg
     } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         Format::Png
     } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
         Format::Webp
-    } else if data.starts_with(b"PK\x03\x04") && is_ooxml(data) {
-        Format::Ooxml
     } else {
         Format::Other
     }
 }
 
+/// Whether a file that starts with `start` (12 bytes at least) may be one that [`clean_bytes`] handles.
+pub fn may_be_native(start: &[u8]) -> bool {
+    start.starts_with(b"PK\x03\x04") || detect(start) != Format::Other
+}
+
+/// Cleans a file held in memory; `None` when its format is not handled here.
+pub fn clean_bytes(data: &[u8]) -> Option<Result<Cleaned, String>> {
+    let image = |(data, removed)| Cleaned {
+        data,
+        removed,
+        remaining: vec![],
+    };
+    Some(match detect(data) {
+        Format::Jpeg => clean_jpeg(data).map(image),
+        Format::Png => clean_png(data).map(image),
+        Format::Webp => clean_webp(data).map(image),
+        Format::Ooxml => clean_ooxml(data),
+        Format::Other => return None,
+    })
+}
+
 fn is_ooxml(data: &[u8]) -> bool {
+    // Before the parser, which keeps every entry of the index in memory.
+    let entries = data.windows(4).filter(|w| w == b"PK\x01\x02");
+    if entries.take(MAX_ZIP_ENTRIES + 1).count() > MAX_ZIP_ENTRIES {
+        return false;
+    }
     let Ok(mut z) = zip::ZipArchive::new(std::io::Cursor::new(data)) else {
         return false;
     };
@@ -219,7 +271,7 @@ pub fn clean_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
                 pos = i;
                 continue;
             }
-            0xE0 => {
+            0xE0 if payload.starts_with(b"JFIF\0") => {
                 out.extend_from_slice(&data[seg_start..seg_end]);
                 if is_first {
                     insert_at = out.len();
@@ -246,9 +298,11 @@ pub fn clean_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
             }
             0xE2 => push_unique(&mut removed, "MPF / FlashPix (aperçus)"),
             0xED => push_unique(&mut removed, "IPTC / Photoshop"),
-            0xEE => out.extend_from_slice(&data[seg_start..seg_end]),
+            0xEE if payload.starts_with(b"Adobe") => {
+                out.extend_from_slice(&data[seg_start..seg_end])
+            }
             0xFE => push_unique(&mut removed, "commentaire"),
-            0xE3..=0xEF => push_unique(&mut removed, "données d'application"),
+            0xE0 | 0xE3..=0xEF => push_unique(&mut removed, "données d'application"),
             _ => out.extend_from_slice(&data[seg_start..seg_end]),
         }
         pos = seg_end;
@@ -266,6 +320,12 @@ pub fn clean_jpeg(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
 // ---------------------------------------------------------------------------------------------
 // PNG
 // ---------------------------------------------------------------------------------------------
+
+/// Optional chunks kept in a PNG.
+const PNG_DISPLAY: &[&[u8]] = &[
+    b"tRNS", b"cHRM", b"gAMA", b"iCCP", b"sBIT", b"sRGB", b"bKGD", b"hIST", b"pHYs", b"sPLT",
+    b"cICP", b"mDCV", b"cLLI", b"acTL", b"fcTL", b"fdAT", b"iDOT",
+];
 
 pub fn clean_png(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
     const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -292,7 +352,11 @@ pub fn clean_png(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
             }
             b"eXIf" => push_unique(&mut removed, "EXIF"),
             b"tIME" => push_unique(&mut removed, "date de modification"),
-            _ => out.extend_from_slice(&data[pos..end]),
+            // Needed to show the image, or known to describe nothing but its display.
+            _ if typ[0].is_ascii_uppercase() || PNG_DISPLAY.contains(&typ) => {
+                out.extend_from_slice(&data[pos..end])
+            }
+            _ => push_unique(&mut removed, "données d'application"),
         }
         pos = end;
         if typ == b"IEND" {
@@ -334,8 +398,11 @@ pub fn clean_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
         }
         let chunk_end = (pos + 8 + padded).min(end_all);
         match fourcc {
-            b"EXIF" => push_unique(&mut removed, "EXIF"),
-            b"XMP " => push_unique(&mut removed, "XMP"),
+            b"EXIF" | b"XMP " => {
+                push_unique(&mut removed, if fourcc == b"EXIF" { "EXIF" } else { "XMP" });
+                pos = pos + 8 + padded;
+                continue;
+            }
             b"VP8X" => {
                 let start = out.len();
                 out.extend_from_slice(&data[pos..chunk_end]);
@@ -344,7 +411,14 @@ pub fn clean_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
                     out[start + 8] &= !0x0C;
                 }
             }
-            _ => out.extend_from_slice(&data[pos..chunk_end]),
+            b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" | b"ICCP" => {
+                out.extend_from_slice(&data[pos..chunk_end])
+            }
+            _ => {
+                push_unique(&mut removed, "données d'application");
+                pos = pos + 8 + padded;
+                continue;
+            }
         }
         if chunk_end - (pos + 8) < padded {
             out.push(0); // keep chunks even-aligned
@@ -364,9 +438,10 @@ pub fn clean_webp(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
 // ---------------------------------------------------------------------------------------------
 
 fn element_regex(name: &str) -> Regex {
-    // Optional namespace prefix; self-closing or with content (no nesting in these properties).
+    // Optional namespace prefix; self-closing or with text. Never looks beyond the next tag: the time stays linear on
+    // a file made to be slow. What is nested is left, and noticed by `properties_are_clean`.
     Regex::new(&format!(
-        r"(?s)<(?:[A-Za-z][\w.-]*:)?{name}\b[^>]*?(?:/>|>.*?</(?:[A-Za-z][\w.-]*:)?{name}\s*>)"
+        r"(?s)<(?:[A-Za-z][\w.-]*:)?{name}\b[^<>]*?(?:/>|>[^<]*</(?:[A-Za-z][\w.-]*:)?{name}\s*>)"
     ))
     .expect("static regex")
 }
@@ -381,6 +456,12 @@ fn core_regexes() -> &'static [(Regex, &'static str)] {
             ("modified", "dates"),
             ("lastPrinted", "dates"),
             ("revision", "nombre de révisions"),
+            ("subject", "sujet"),
+            ("description", "commentaires du document"),
+            ("keywords", "mots-clés"),
+            ("category", "catégorie"),
+            ("contentStatus", "état du document"),
+            ("identifier", "identifiant"),
         ]
         .into_iter()
         .map(|(n, l)| (element_regex(n), l))
@@ -388,21 +469,22 @@ fn core_regexes() -> &'static [(Regex, &'static str)] {
     })
 }
 
-fn app_regexes() -> &'static [(Regex, &'static str, &'static str)] {
-    static R: OnceLock<Vec<(Regex, &'static str, &'static str)>> = OnceLock::new();
+fn app_regexes() -> &'static [(Regex, &'static str)] {
+    static R: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     R.get_or_init(|| {
         [
             ("Company", "société"),
             ("Manager", "responsable"),
             ("HyperlinkBase", "base des liens"),
+            ("Template", "modèle"),
         ]
         .into_iter()
-        .map(|(n, l)| (element_regex(n), n, l))
+        .map(|(n, l)| (element_regex(n), l))
         .collect()
     })
 }
 
-/// Remove author / editor / dates / revision from `docProps/core.xml`.
+/// Remove author / editor / dates / revision / description… (all but title, language and version) from `docProps/core.xml`.
 pub fn clean_core_xml(xml: &str, removed: &mut Vec<String>) -> String {
     let mut s = xml.to_string();
     for (re, label) in core_regexes() {
@@ -414,15 +496,20 @@ pub fn clean_core_xml(xml: &str, removed: &mut Vec<String>) -> String {
     s
 }
 
-/// Empty Company / Manager / HyperlinkBase in `docProps/app.xml`.
+/// Empty Company / Manager / HyperlinkBase / Template in `docProps/app.xml`.
 pub fn clean_app_xml(xml: &str, removed: &mut Vec<String>) -> String {
     let mut s = xml.to_string();
-    for (re, name, label) in app_regexes() {
+    for (re, label) in app_regexes() {
         let mut changed = false;
         s = re
             .replace_all(&s, |caps: &regex::Captures<'_>| {
                 let m = &caps[0];
-                if m.ends_with("/>") || m.ends_with(&format!("<{name}></{name}>")) {
+                // With its namespace prefix.
+                let name = m[1..]
+                    .split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                    .next()
+                    .unwrap_or_default();
+                if m.ends_with("/>") || m.ends_with(&format!("></{name}>")) {
                     m.to_string()
                 } else {
                     changed = true;
@@ -438,53 +525,349 @@ pub fn clean_app_xml(xml: &str, removed: &mut Vec<String>) -> String {
 }
 
 const MAX_ZIP_ENTRIES: usize = 20_000;
-const MAX_PROPS_XML: u64 = 4 * 1024 * 1024;
 
-pub fn clean_ooxml(data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+/// Sizes in bytes above which a document is refused: a small file may hold huge parts.
+struct OfficeLimits {
+    /// One part, once decompressed.
+    part: u64,
+    /// All of them.
+    parts: u64,
+    /// `docProps/core.xml` or `docProps/app.xml`: a few hundred bytes in general.
+    properties: u64,
+    /// The document written.
+    output: u64,
+}
+
+const OFFICE_LIMITS: OfficeLimits = OfficeLimits {
+    part: 256 * 1024 * 1024,
+    parts: 1024 * 1024 * 1024,
+    properties: 256 * 1024,
+    output: MAX_NATIVE,
+};
+
+/// Written to memory, up to `max` bytes.
+struct Bounded {
+    inner: std::io::Cursor<Vec<u8>>,
+    max: u64,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.inner.position().saturating_add(buf.len() as u64) > self.max {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Seek for Bounded {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+const LEFT_AUTHORS: &str = "auteurs (commentaires, suivi des modifications)";
+const LEFT_PATHS: &str = "chemins de dossiers";
+const LEFT_CUSTOM: &str = "données personnalisées ou non vérifiées";
+const LEFT_EMBEDDED: &str = "image non prise en charge ou objet incorporé";
+const LEFT_LINKS: &str = "liens vers des fichiers externes";
+
+fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(pattern).expect("static regex"))
+}
+
+/// XML parts that Office always writes and that only name someone in ways [`scan_xml`] knows. All others (comments,
+/// people, custom XML, connections, signatures, pivot caches…) count as not cleaned.
+fn is_known_part(lower_name: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    regex(
+        &R,
+        r"(?x)^(?:
+        \[content_types\]\.xml
+        | (?:[^/]+/)*_rels/[^/]*\.rels
+        | docprops/(?:core|app)\.xml
+        | word/(?:glossary/)?(?:document|styles|styleswitheffects|settings|websettings|fonttable|numbering
+            |footnotes|endnotes|header|footer)[0-9]*\.xml
+        | xl/(?:workbook|styles|sharedstrings|metadata|calcchain)[0-9]*\.xml
+        | xl/(?:worksheets|chartsheets)/sheet[0-9]*\.xml
+        | xl/tables/table[0-9]*\.xml
+        | xl/drawings/drawing[0-9]*\.xml
+        | ppt/(?:presentation|presprops|viewprops|tablestyles)[0-9]*\.xml
+        | ppt/(?:slides/slide|slidelayouts/slidelayout|slidemasters/slidemaster|notesslides/notesslide
+            |notesmasters/notesmaster|handoutmasters/handoutmaster)[0-9]*\.xml
+        | (?:word|xl|ppt)/theme/theme[0-9]*\.xml
+        | (?:word|xl|ppt)/charts/(?:chart|style|colors)[0-9]*\.xml
+        | (?:word|xl|ppt)/diagrams/(?:data|layout|quickstyle|colors|drawing)[0-9]*\.xml
+        )$",
+    )
+    .is_match(lower_name)
+}
+
+/// Adds to `remaining` what may identify someone in an XML part. Prefers a false alarm to a miss.
+fn scan_xml(xml: &str, remaining: &mut Vec<String>) {
+    static ENCODING: OnceLock<Regex> = OnceLock::new();
+    static AUTHOR: OnceLock<Regex> = OnceLock::new();
+    static PATH: OnceLock<Regex> = OnceLock::new();
+    static CUSTOM: OnceLock<Regex> = OnceLock::new();
+
+    // Another declared encoding would be read otherwise by Office; entities and comments may hide anything.
+    let encoding = regex(
+        &ENCODING,
+        r#"(?i)^\s*<\?xml[^>]*\sencoding\s*=\s*["']([^"']*)"#,
+    );
+    let start = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+    let other_encoding = encoding
+        .captures(start)
+        .is_some_and(|c| !matches!(c[1].to_ascii_lowercase().as_str(), "utf-8" | "us-ascii"));
+    let custom = regex(
+        &CUSTOM,
+        r"<!--|<!DOCTYPE|<!ENTITY|\x00|custom-properties|<(?:[^\s<>/:]+:)?(?:docVar|mailMerge|binData)[\s/>]|gfxdata\s*=",
+    );
+    if other_encoding || custom.is_match(xml) {
+        push_unique(remaining, LEFT_CUSTOM);
+    }
+    let author = regex(
+        &AUTHOR,
+        r#"(?x)
+        [\s:](?i:author|userName|userId|initials|refreshedBy|lastEditedBy|lastModifiedBy|modifiedBy|createdBy)
+            \s*=\s*(?:"[^"]|'[^'])
+        | <(?:[^\s<>/:]+:)?(?i:creator|lastModifiedBy|author|fileSharing|userInfo)[\s/>]"#,
+    );
+    if author.is_match(xml) {
+        push_unique(remaining, LEFT_AUTHORS);
+    }
+    let path = regex(
+        &PATH,
+        r"(?i)file:/|\b[a-z]:\\|[/\\]users[/\\]|<(?:[^\s<>/:]+:)?absPath[\s/>]",
+    );
+    if path.is_match(xml) {
+        push_unique(remaining, LEFT_PATHS);
+    }
+}
+
+/// Whether a `.rels` part points outside the document other than by a hyperlink of the text: attached template, linked
+/// image or workbook… In doubt, yes.
+fn has_external_links(xml: &str) -> bool {
+    static START: OnceLock<Regex> = OnceLock::new();
+    static TAG: OnceLock<Regex> = OnceLock::new();
+    static ATTRIBUTE: OnceLock<Regex> = OnceLock::new();
+    let start = regex(&START, r"<(?:[^\s<>/:]+:)?Relationship[\s/>]");
+    let tag = regex(
+        &TAG,
+        r#"<(?:[^\s<>/:]+:)?Relationship\s((?:[^"'<>]|"[^"]*"|'[^']*')*)>"#,
+    );
+    let attribute = regex(&ATTRIBUTE, r#"([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#);
+    let mut understood = 0;
+    for tag in tag.captures_iter(xml) {
+        understood += 1;
+        let (mut external, mut hyperlink) = (false, false);
+        for c in attribute.captures_iter(&tag[1]) {
+            let value = c.get(2).or(c.get(3)).map_or("", |m| m.as_str());
+            match &c[1] {
+                "TargetMode" => external = value != "Internal",
+                "Type" => hyperlink = value.ends_with("/hyperlink"),
+                _ => {}
+            }
+        }
+        if external && !hyperlink {
+            return true;
+        }
+    }
+    understood != start.find_iter(xml).count()
+}
+
+/// `true` when the properties cleaned by [`clean_core_xml`] or [`clean_app_xml`] are really gone.
+fn properties_are_clean(xml: &str, is_core: bool) -> bool {
+    static CORE: OnceLock<Regex> = OnceLock::new();
+    static APP: OnceLock<Regex> = OnceLock::new();
+    if is_core {
+        let element = regex(&CORE, r"<(?:[^\s<>/?!:]+:)?([^\s<>/?!:]+)");
+        element
+            .captures_iter(xml)
+            .all(|c| matches!(&c[1], "coreProperties" | "title" | "language" | "version"))
+    } else {
+        let filled = regex(
+            &APP,
+            r"<(?:[^\s<>/:]+:)?(?:Company|Manager|HyperlinkBase|Template)(?:\s[^>]*)?>(?:[^<]|<[^/])",
+        );
+        !filled.is_match(xml)
+    }
+}
+
+/// The custom properties and the thumbnail are left out, with their relationships.
+fn is_dropped_part(lower_name: &str) -> bool {
+    lower_name == "docprops/custom.xml"
+        || lower_name == "docprops/_rels/custom.xml.rels"
+        || lower_name.starts_with("docprops/thumbnail.")
+}
+
+/// Removes from `[Content_Types].xml` or `_rels/.rels` the elements that point to a dropped part.
+fn forget_dropped_parts(xml: &str) -> String {
+    static ELEMENT: OnceLock<Regex> = OnceLock::new();
+    static TARGET: OnceLock<Regex> = OnceLock::new();
+    let element = regex(
+        &ELEMENT,
+        r"(?s)<(?:[A-Za-z][\w.-]*:)?(?:Relationship|Override)\s[^>]*?(?:/>|>\s*</[^>]*>)",
+    );
+    let target = regex(
+        &TARGET,
+        r#"\s(?:Target|PartName)\s*=\s*(?:"([^"]*)"|'([^']*)')"#,
+    );
+    element
+        .replace_all(xml, |caps: &regex::Captures<'_>| {
+            let dropped = target.captures(&caps[0]).is_some_and(|c| {
+                let name = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
+                let name = name.strip_prefix("./").unwrap_or(name);
+                is_dropped_part(&name.trim_start_matches('/').to_ascii_lowercase())
+            });
+            if dropped { "" } else { &caps[0] }.to_owned()
+        })
+        .into_owned()
+}
+
+/// Cleans an Office document, the images inside included. Whatever is not known to be clean goes to
+/// [`Cleaned::remaining`].
+pub fn clean_ooxml(data: &[u8]) -> Result<Cleaned, String> {
+    clean_ooxml_within(data, &OFFICE_LIMITS)
+}
+
+fn clean_ooxml_within(data: &[u8], limits: &OfficeLimits) -> Result<Cleaned, String> {
+    const TOO_LARGE: &str = "document Office trop volumineux pour être vérifié";
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(data))
         .map_err(|e| format!("document Office illisible : {e}"))?;
     if z.len() > MAX_ZIP_ENTRIES {
         return Err("document Office : trop d'entrées".into());
     }
+    // Many entries on the same bytes: a trap, never a real document.
+    if z.has_overlapping_entries().map_err(|e| e.to_string())? {
+        return Err("document Office invalide (parties superposées)".into());
+    }
     let mut removed = Vec::new();
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::with_capacity(data.len())));
+    let mut remaining = Vec::new();
+    let mut w = zip::ZipWriter::new(Bounded {
+        inner: std::io::Cursor::new(Vec::new()),
+        max: limits.output,
+    });
+    let mut budget = limits.parts;
     for i in 0..z.len() {
-        let name = z
-            .by_index_raw(i)
+        let (name, is_dir) = {
+            let entry = z.by_index_raw(i).map_err(|e| e.to_string())?;
+            let name = entry.name().map_err(|e| e.to_string())?.into_owned();
+            (name, entry.is_dir())
+        };
+        let lower = name.to_ascii_lowercase();
+        if is_dropped_part(&lower) {
+            push_unique(
+                &mut removed,
+                match lower.starts_with("docprops/thumbnail.") {
+                    true => "aperçu (vignette)",
+                    false => "propriétés personnalisées",
+                },
+            );
+            continue;
+        }
+        // Default options: neither date nor extra field of the original entry.
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        if is_dir {
+            w.add_directory(name, options).map_err(|e| e.to_string())?;
+            continue;
+        }
+        let is_properties = matches!(lower.as_str(), "docprops/core.xml" | "docprops/app.xml");
+        let limit = match is_properties {
+            true => limits.properties,
+            false => limits.part,
+        }
+        .min(budget);
+        let mut part = Vec::new();
+        z.by_index(i)
             .map_err(|e| e.to_string())?
-            .name()
-            .map_err(|e| e.to_string())?
-            .into_owned();
-        let is_core = name == "docProps/core.xml";
-        let is_app = name == "docProps/app.xml";
-        if is_core || is_app {
-            let mut f = z.by_index(i).map_err(|e| e.to_string())?;
-            if f.size() > MAX_PROPS_XML {
-                return Err(format!("{name} trop volumineux"));
-            }
-            let mut xml = String::new();
-            f.by_ref()
-                .take(MAX_PROPS_XML)
-                .read_to_string(&mut xml)
-                .map_err(|e| format!("{name} illisible : {e}"))?;
-            drop(f);
-            let cleaned = if is_core {
-                clean_core_xml(&xml, &mut removed)
-            } else {
-                clean_app_xml(&xml, &mut removed)
-            };
-            let opts = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            w.start_file(name.clone(), opts)
-                .map_err(|e| e.to_string())?;
-            w.write_all(cleaned.as_bytes()).map_err(|e| e.to_string())?;
+            .take(limit + 1)
+            .read_to_end(&mut part)
+            .map_err(|e| format!("document Office illisible : {e}"))?;
+        if part.len() as u64 > limit {
+            return Err(TOO_LARGE.into());
+        }
+        budget -= part.len() as u64;
+
+        let is_xml = lower.ends_with(".xml") || lower.ends_with(".rels");
+        let part = if is_xml {
+            clean_xml_part(&lower, part, &mut removed, &mut remaining)
         } else {
-            let f = z.by_index_raw(i).map_err(|e| e.to_string())?;
-            w.raw_copy_file(f).map_err(|e| e.to_string())?;
+            clean_image_part(part, &mut removed, &mut remaining)
+        };
+        w.start_file(name, options).map_err(|e| e.to_string())?;
+        w.write_all(&part).map_err(|e| e.to_string())?;
+    }
+    let data = w.finish().map_err(|e| e.to_string())?.inner.into_inner();
+    Ok(Cleaned {
+        data,
+        removed,
+        remaining,
+    })
+}
+
+fn clean_xml_part(
+    lower_name: &str,
+    part: Vec<u8>,
+    removed: &mut Vec<String>,
+    remaining: &mut Vec<String>,
+) -> Vec<u8> {
+    let xml = match String::from_utf8(part) {
+        Ok(xml) => xml,
+        Err(e) => {
+            // UTF-16, most likely.
+            push_unique(remaining, LEFT_CUSTOM);
+            return e.into_bytes();
+        }
+    };
+    let xml = match lower_name {
+        "docprops/core.xml" => clean_core_xml(&xml, removed),
+        "docprops/app.xml" => clean_app_xml(&xml, removed),
+        "[content_types].xml" | "_rels/.rels" => forget_dropped_parts(&xml),
+        _ => xml,
+    };
+    let is_core = lower_name == "docprops/core.xml";
+    if !is_known_part(lower_name)
+        || ((is_core || lower_name == "docprops/app.xml") && !properties_are_clean(&xml, is_core))
+    {
+        push_unique(remaining, LEFT_CUSTOM);
+    }
+    scan_xml(&xml, remaining);
+    if lower_name.ends_with(".rels") && has_external_links(&xml) {
+        push_unique(remaining, LEFT_LINKS);
+    }
+    xml.into_bytes()
+}
+
+/// Not XML: an image we know, or something that may hold anything (other documents, macros, fonts, videos…).
+fn clean_image_part(
+    part: Vec<u8>,
+    removed: &mut Vec<String>,
+    remaining: &mut Vec<String>,
+) -> Vec<u8> {
+    let cleaned = match detect_image(&part) {
+        Format::Jpeg => clean_jpeg(&part),
+        Format::Png => clean_png(&part),
+        Format::Webp => clean_webp(&part),
+        Format::Ooxml | Format::Other => Err(String::new()),
+    };
+    match cleaned {
+        Ok((data, list)) => {
+            for what in list {
+                push_unique(removed, &format!("{what} d'une image incluse"));
+            }
+            data
+        }
+        Err(_) => {
+            push_unique(remaining, LEFT_EMBEDDED);
+            part
         }
     }
-    let out = w.finish().map_err(|e| e.to_string())?.into_inner();
-    Ok((out, removed))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -567,6 +950,7 @@ pub fn clean_file(input: &Path, in_place: bool) -> CleanReport {
         input: input.to_path_buf(),
         output: None,
         removed: vec![],
+        remaining: vec![],
         method: "native".into(),
         error: None,
     };
@@ -605,14 +989,11 @@ fn clean_inner(input: &Path, in_place: bool, report: &mut CleanReport) -> Result
         return clean_with_exiftool(input, in_place, report);
     }
     let data = std::fs::read(input).map_err(|e| format!("lecture impossible : {e}"))?;
-    let (cleaned, removed) = match format {
-        Format::Jpeg => clean_jpeg(&data),
-        Format::Png => clean_png(&data),
-        Format::Webp => clean_webp(&data),
-        Format::Ooxml => clean_ooxml(&data),
-        Format::Other => unreachable!("handled above"),
-    }?;
-    report.removed = removed;
+    // `None`: replaced since by a file of another format.
+    let cleaned = clean_bytes(&data).ok_or("le fichier a changé pendant la lecture")??;
+    report.removed = cleaned.removed;
+    report.remaining = cleaned.remaining;
+    let cleaned = cleaned.data;
     if in_place {
         let tmp = tmp_sibling(input);
         write_new(&tmp, &cleaned, mode).map_err(|e| format!("écriture impossible : {e}"))?;
@@ -625,6 +1006,30 @@ fn clean_inner(input: &Path, in_place: bool, report: &mut CleanReport) -> Result
         let out = output_path(input).ok_or("aucun nom de sortie disponible")?;
         write_new(&out, &cleaned, mode).map_err(|e| format!("écriture impossible : {e}"))?;
         Ok(out)
+    }
+}
+
+/// Runs `command` without input nor output: what it says about hostile files goes nowhere. `None`: killed after
+/// `timeout`.
+fn run_quietly(command: &mut Command, timeout: Duration) -> std::io::Result<Option<ExitStatus>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Some(status)),
+            Ok(None) if start.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return result.map(|_| None);
+            }
+        }
     }
 }
 
@@ -643,7 +1048,8 @@ fn clean_with_exiftool(
     } else {
         output_path(&abs).ok_or("aucun nom de sortie disponible")?
     };
-    let status = std::process::Command::new(&exiftool)
+    let mut command = Command::new(&exiftool);
+    command
         .args([
             "-q",
             "-q",
@@ -654,21 +1060,28 @@ fn clean_with_exiftool(
             "-o",
         ])
         .arg(&target)
-        .arg(&abs)
-        .stdin(std::process::Stdio::null())
-        .status()
-        .map_err(|e| format!("exiftool n'a pas pu démarrer : {e}"))?;
+        .arg(&abs);
+    let status = match run_quietly(&mut command, EXIFTOOL_TIMEOUT) {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            // exiftool never writes to a file that exists: this one is its own, unfinished.
+            let _ = std::fs::remove_file(&target);
+            return Err("exiftool a été arrêté : délai dépassé".into());
+        }
+        Err(e) => return Err(format!("exiftool n'a pas pu démarrer : {e}")),
+    };
     if !status.success() || !target.is_file() {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("exiftool a échoué ({status})"));
     }
-    report.removed = vec!["toutes les métadonnées (exiftool)".into()];
+    report.removed = vec!["métadonnées qu'exiftool sait retirer".into()];
+    report.remaining = vec!["métadonnées qu'exiftool ne retire pas (non vérifié)".into()];
     if abs
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
     {
-        report.removed.push(
-            "avertissement : dans un PDF, exiftool laisse les anciennes métadonnées récupérables \
+        report.remaining.push(
+            "dans un PDF, exiftool laisse les anciennes métadonnées récupérables \
 (mise à jour incrémentale) ; réécrivez le fichier (qpdf, Aperçu > Exporter en PDF) pour les supprimer"
                 .into(),
         );
@@ -841,7 +1254,12 @@ mod tests {
         let app = r#"<Properties><Company>Capgemini</Company><Manager>Boss</Manager><Pages>3</Pages></Properties>"#;
         let data = docx(core, app);
         assert_eq!(detect(&data), Format::Ooxml);
-        let (out, removed) = clean_ooxml(&data).unwrap();
+        let Cleaned {
+            data: out,
+            removed,
+            remaining,
+        } = clean_ooxml(&data).unwrap();
+        assert_eq!(remaining, [""; 0]);
         for l in [
             "auteur",
             "dernière modification par",
@@ -889,6 +1307,280 @@ mod tests {
             .unwrap();
         w.write_all(b"x").unwrap();
         assert_eq!(detect(&w.finish().unwrap().into_inner()), Format::Other);
+    }
+
+    const TYPES: &str = r#"<Types><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="d"/><Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>"#;
+    const RELS: &str = r#"<Relationships><Relationship Id="rId1" Type="http://x/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://x/metadata/thumbnail" Target="docProps/thumbnail.jpeg"/><Relationship Id="rId3" Type="http://x/custom-properties" Target="/docProps/custom.xml"></Relationship></Relationships>"#;
+
+    /// A document with everything we remove, plus `parts`.
+    fn office(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let photo = jpeg(6);
+        let base: [(&str, &[u8]); 8] = [
+            ("[Content_Types].xml", TYPES.as_bytes()),
+            ("_rels/.rels", RELS.as_bytes()),
+            ("word/document.xml", b"<w:document>texte</w:document>"),
+            ("docProps/core.xml", b"<cp:coreProperties><dc:creator>Camille</dc:creator><dc:description>secret</dc:description></cp:coreProperties>"),
+            ("docProps/app.xml", b"<ap:Properties><ap:Company>Capgemini</ap:Company><ap:Template/></ap:Properties>"),
+            ("docProps/custom.xml", b"<Properties>Camille</Properties>"),
+            ("docProps/thumbnail.jpeg", b"Camille"),
+            ("word/media/image1.jpeg", &photo),
+        ];
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let replaced = |name: &str| parts.iter().any(|(n, _)| *n == name);
+        let base = base.iter().filter(|(n, _)| !replaced(n));
+        for (name, data) in base.chain(parts) {
+            w.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    fn part(document: &[u8], name: &str) -> Option<Vec<u8>> {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(document)).unwrap();
+        let mut data = Vec::new();
+        z.by_name(name).ok()?.read_to_end(&mut data).unwrap();
+        Some(data)
+    }
+
+    #[test]
+    fn ooxml_images_custom_properties_and_thumbnail() {
+        let clean = clean_ooxml(&office(&[])).unwrap();
+        assert_eq!(clean.remaining, [""; 0]);
+        for what in [
+            "GPS d'une image incluse",
+            "propriétés personnalisées",
+            "aperçu (vignette)",
+            "société",
+            "commentaires du document",
+        ] {
+            assert!(clean.removed.iter().any(|r| r == what), "{what}");
+        }
+        let photo = part(&clean.data, "word/media/image1.jpeg").unwrap();
+        assert_eq!(photo, clean_jpeg(&jpeg(6)).unwrap().0);
+        assert_eq!(part(&clean.data, "docProps/custom.xml"), None);
+        assert_eq!(part(&clean.data, "docProps/thumbnail.jpeg"), None);
+        let text = |name| String::from_utf8(part(&clean.data, name).unwrap()).unwrap();
+        assert_eq!(
+            text("[Content_Types].xml"),
+            r#"<Types><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="d"/></Types>"#
+        );
+        assert_eq!(
+            text("_rels/.rels"),
+            r#"<Relationships><Relationship Id="rId1" Type="http://x/officeDocument" Target="word/document.xml"/></Relationships>"#
+        );
+        assert_eq!(
+            text("docProps/app.xml"),
+            "<ap:Properties><ap:Company></ap:Company><ap:Template/></ap:Properties>"
+        );
+        // Nothing more to remove but the orientation, rewritten.
+        let again = clean_ooxml(&clean.data).unwrap();
+        assert_eq!(again.removed.len(), 1, "{:?}", again.removed);
+    }
+
+    #[test]
+    fn ooxml_is_never_called_clean_when_something_is_left() {
+        let utf16: Vec<u8> = "<a author='x'/>"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let cases: [(&str, &[u8], &str); 23] = [
+            (
+                "word/comments.xml",
+                br#"<w:comments><w:comment w:author="Camille"/></w:comments>"#,
+                LEFT_AUTHORS,
+            ),
+            (
+                "word/document.xml",
+                br#"<w:ins w:id="1" w:author="Camille" w:date="x">a</w:ins>"#,
+                LEFT_AUTHORS,
+            ),
+            (
+                "word/header1.xml",
+                b"<w:del w:author = 'Camille'/>",
+                LEFT_AUTHORS,
+            ),
+            ("word/people.xml", b"<w15:people/>", LEFT_CUSTOM),
+            (
+                "xl/comments1.xml",
+                b"<comments><authors><author>Camille</author></authors></comments>",
+                LEFT_AUTHORS,
+            ),
+            ("xl/persons/person.xml", b"<personList/>", LEFT_CUSTOM),
+            (
+                "xl/workbook.xml",
+                br#"<workbook><x15ac:absPath url="x"/></workbook>"#,
+                LEFT_PATHS,
+            ),
+            ("ppt/commentAuthors.xml", b"<p:cmAuthorLst/>", LEFT_CUSTOM),
+            ("customXml/item1.xml", b"<a/>", LEFT_CUSTOM),
+            ("docMetadata/LabelInfo.xml", b"<a/>", LEFT_CUSTOM),
+            (
+                "word/settings.xml",
+                b"<w:docVars><w:docVar w:name='a'/></w:docVars>",
+                LEFT_CUSTOM,
+            ),
+            (
+                "word/_rels/settings.xml.rels",
+                br#"<Relationship Target="file:///C:\Users\camille\a.dotm"/>"#,
+                LEFT_PATHS,
+            ),
+            (
+                "word/styles.xml",
+                b"<!-- Camille --><w:styles/>",
+                LEFT_CUSTOM,
+            ),
+            (
+                "word/styles.xml",
+                b"<?xml version='1.0' encoding='UTF-7'?><w:styles/>",
+                LEFT_CUSTOM,
+            ),
+            ("word/styles.xml", &utf16, LEFT_CUSTOM),
+            (
+                "docProps/core.xml",
+                b"<cp:coreProperties><dc:creator>Camille",
+                LEFT_CUSTOM,
+            ),
+            (
+                "docProps/core.xml",
+                b"<cp:coreProperties><x:autre>Camille</x:autre></cp:coreProperties>",
+                LEFT_CUSTOM,
+            ),
+            (
+                "docProps/app.xml",
+                b"<Properties><Company>Capgemini",
+                LEFT_CUSTOM,
+            ),
+            (
+                "package/services/metadata/core-properties/1.psmdcp",
+                b"<a/>",
+                LEFT_EMBEDDED,
+            ),
+            (
+                "word/embeddings/oleObject1.bin",
+                b"\xd0\xcf\x11\xe0",
+                LEFT_EMBEDDED,
+            ),
+            (
+                "word/embeddings/classeur.xlsx",
+                b"PK\x03\x04",
+                LEFT_EMBEDDED,
+            ),
+            ("word/media/image2.emf", b"\x01\0\0\0", LEFT_EMBEDDED),
+            // Cut in the middle: cannot be cleaned.
+            (
+                "word/media/image3.jpeg",
+                b"\xFF\xD8\xFF\xE1\x00",
+                LEFT_EMBEDDED,
+            ),
+        ];
+        for (name, data, left) in cases {
+            let clean = clean_ooxml(&office(&[(name, data)])).unwrap();
+            assert!(
+                clean.remaining.iter().any(|r| r == left),
+                "{name}: {:?}",
+                clean.remaining
+            );
+        }
+        // The report of the app and of `privacy clean` says it too.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.docx");
+        std::fs::write(&file, office(&[(cases[0].0, cases[0].1)])).unwrap();
+        let report = clean_file(&file, false);
+        assert!(report.error.is_none() && report.output.is_some());
+        assert_eq!(report.remaining.len(), 2);
+        assert!(report.remaining.iter().any(|r| r == LEFT_AUTHORS));
+    }
+
+    #[test]
+    fn links_out_of_an_office_document() {
+        let rels = |attributes: &str| {
+            let rels = format!("<Relationships><Relationship {attributes}/></Relationships>");
+            let part = ("word/_rels/settings.xml.rels", rels.as_bytes());
+            clean_ooxml(&office(&[part])).unwrap().remaining
+        };
+        for attributes in [
+            r#"Type="http://x/attachedTemplate" Target="https://exemple.fr/a.dotm" TargetMode="External""#,
+            "TargetMode = 'External'\n Type = 'http://x/attachedTemplate' Target='https://exemple.fr/a.dotm'",
+            r#"Type="http://x/image" Target="https://exemple.fr/a.png" TargetMode="Extern&#97;l""#,
+            r#"Type="http://x/image" Target='a Type="x/hyperlink" > ' TargetMode="External""#,
+            r#"TargetMode="External" Target="https://exemple.fr/a""#,
+            r#"Type="x/hyperlink" Target="abc"#,
+        ] {
+            assert_eq!(rels(attributes), [LEFT_LINKS], "{attributes}");
+        }
+        for attributes in [
+            r#"Type="http://x/hyperlink" Target="https://exemple.fr/?a>b" TargetMode="External""#,
+            "TargetMode = 'External' Type = 'http://x/hyperlink' Target='https://exemple.fr'",
+            r#"Type="http://x/image" Target="media/image1.jpeg" TargetMode="Internal""#,
+            r#"Type="http://x/image" Target="media/image1.jpeg""#,
+        ] {
+            assert_eq!(rels(attributes), [""; 0], "{attributes}");
+        }
+    }
+
+    #[test]
+    fn office_documents_made_to_exhaust_memory_or_time_are_refused() {
+        let good = office(&[]);
+        let overlapping = {
+            let mut w = zip::ZipWriter::new_append(std::io::Cursor::new(good.clone())).unwrap();
+            w.shallow_copy_file("word/document.xml", "word/header1.xml")
+                .unwrap();
+            w.finish().unwrap().into_inner()
+        };
+        assert_eq!(detect(&overlapping), Format::Ooxml);
+        assert!(clean_ooxml(&overlapping)
+            .unwrap_err()
+            .contains("superposées"));
+
+        let run = |change: fn(&mut OfficeLimits)| {
+            let mut limits = OFFICE_LIMITS;
+            change(&mut limits);
+            clean_ooxml_within(&good, &limits)
+        };
+        assert!(run(|_| {}).is_ok());
+        assert!(run(|l| l.part = 100).is_err());
+        assert!(run(|l| l.parts = 1000).is_err());
+        assert!(run(|l| l.properties = 50).is_err());
+        assert!(run(|l| l.output = 1000).is_err());
+
+        let max = OFFICE_LIMITS.properties as usize;
+        for unit in [
+            "<creator><creator/>",
+            "<Company><Company/>",
+            "<creator",
+            "<Company>",
+        ] {
+            for name in ["docProps/core.xml", "docProps/app.xml"] {
+                let start = Instant::now();
+                let xml = unit.repeat(max / unit.len());
+                let clean = clean_ooxml(&office(&[(name, xml.as_bytes())])).unwrap();
+                assert!(start.elapsed() < Duration::from_secs(5), "{name} {unit}");
+                // Only `<creator` in app.xml, cut short, has no name to keep.
+                assert!(
+                    unit == "<creator" || !clean.remaining.is_empty(),
+                    "{name} {unit}"
+                );
+                let xml = "x".repeat(max + 1);
+                assert!(clean_ooxml(&office(&[(name, xml.as_bytes())])).is_err());
+            }
+        }
+
+        let index = b"PK\x01\x02".repeat(MAX_ZIP_ENTRIES + 1);
+        assert!(!is_ooxml(&[good, index].concat()));
+    }
+
+    #[test]
+    fn external_tool_is_silent_and_bounded() {
+        let start = Instant::now();
+        let mut slow = Command::new("sleep");
+        let killed = run_quietly(slow.arg("30"), Duration::from_millis(50)).unwrap();
+        assert_eq!(killed, None);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        let mut chatty = Command::new("sh");
+        chatty.args(["-c", "head -c 1000000 /dev/zero; exit 3"]);
+        let status = run_quietly(&mut chatty, Duration::from_secs(20)).unwrap();
+        assert_eq!(status.unwrap().code(), Some(3));
     }
 
     #[test]

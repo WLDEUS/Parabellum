@@ -683,6 +683,13 @@ pub struct DnsStatus {
     /// DNS blocking paused until this Unix time (`dns_pause`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_until: Option<i64>,
+    /// The private relay is asked for (`dns.private_relay`).
+    #[serde(default)]
+    pub private_relay: bool,
+    /// The queries really go through a relay right now: proxy confirmed healthy in relay mode and system
+    /// DNS pointing at it. `false` during a fallback to direct encrypted DNS.
+    #[serde(default)]
+    pub relay_active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -967,6 +974,77 @@ pub struct VpnStatus {
     pub engine_installed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+/// A VPN key: a USB key that turns the computer it is started on into this Mac's Internet exit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct VpnKeyInfo {
+    /// 8 lowercase hexadecimal digits.
+    pub id: String,
+    pub label: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    /// The remote computer shares its connection right now.
+    pub connected: bool,
+    /// Address the remote computer connects from, while connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<i64>,
+    /// Local SOCKS5 proxy (127.0.0.1) whose exit is the remote computer.
+    pub socks_port: u16,
+    /// Chosen as the VPN exit.
+    pub in_use: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct VpnKeyStatus {
+    /// The dedicated SSH listener runs (only while a key is valid).
+    pub listening: bool,
+    pub listen_port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub keys: Vec<VpnKeyInfo>,
+}
+
+/// One file to write on the USB key.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VpnKeyFile {
+    /// Relative path, `/` separators.
+    pub path: String,
+    pub content: String,
+    pub executable: bool,
+}
+
+impl std::fmt::Debug for VpnKeyFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VpnKeyFile")
+            .field("path", &self.path)
+            .field("content", &"<hidden>")
+            .field("executable", &self.executable)
+            .finish()
+    }
+}
+
+/// Result of a key creation. The passphrase and the private key exist nowhere else: shown / written once.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VpnKeyBundle {
+    pub key: VpnKeyInfo,
+    pub passphrase: String,
+    /// `host:port` tried by the remote computer, in order.
+    pub addresses: Vec<String>,
+    pub files: Vec<VpnKeyFile>,
+}
+
+impl std::fmt::Debug for VpnKeyBundle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VpnKeyBundle")
+            .field("key", &self.key)
+            .field("passphrase", &"<hidden>")
+            .field("addresses", &self.addresses)
+            .field("files", &self.files)
+            .finish()
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2460,6 +2538,26 @@ mod tests {
         assert_eq!(v["mode"], "off");
         assert_eq!(v["backend"], "sing_box");
         assert!(v.get("profile").is_none());
+    }
+
+    #[test]
+    fn vpn_key_bundle_debug_hides_secrets() {
+        let b = VpnKeyBundle {
+            key: VpnKeyInfo::default(),
+            passphrase: "abcd-efgh".into(),
+            addresses: vec!["192.0.2.1:8822".into()],
+            files: vec![VpnKeyFile {
+                path: "Cle-VPN/donnees/cle".into(),
+                content: "PRIVATE".into(),
+                executable: false,
+            }],
+        };
+        let d = format!("{b:?}");
+        assert!(d.contains("Cle-VPN/donnees/cle"));
+        assert!(!d.contains("abcd-efgh") && !d.contains("PRIVATE"));
+        let v = serde_json::to_value(&b).unwrap();
+        assert!(v["key"].get("peer_ip").is_none());
+        assert_eq!(serde_json::from_value::<VpnKeyBundle>(v).unwrap(), b);
     }
 
     #[test]

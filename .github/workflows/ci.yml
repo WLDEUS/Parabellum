@@ -97,6 +97,9 @@ jobs:
         run: cargo fmt --all --check 2>&1 | tee ci-logs/cargo-fmt.log
       - name: cargo clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee ci-logs/cargo-clippy.log
+      # The private Tor network test (scripts/test-transfer-tor.sh) needs a test-only feature: keep it compiling.
+      - name: cargo clippy (pb-transfer test network)
+        run: cargo clippy --locked -p pb-transfer --all-targets --features test-network -- -D warnings 2>&1 | tee ci-logs/cargo-clippy-transfer.log
       - name: cargo test
         run: cargo test --locked --workspace 2>&1 | tee ci-logs/cargo-test.log
       - name: no embedded malware signatures in release artifacts
@@ -170,6 +173,24 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "14.0"
           RUST_LOG: info,pb_engine=debug
         run: cargo test --locked --release --target aarch64-apple-darwin -p pb-daemon --test scan_worker_sandbox --test scan_worker 2>&1 | tee ci-logs/scan-worker.log
+      # VPN key with Apple's own OpenSSH, end to end: as the runner's user, then as root like the daemon
+      # (sshd must accept to run as the unprivileged `_sshd` account).
+      - name: VPN key with the system sshd
+        timeout-minutes: 15
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          PB_REQUIRE_SSHD: "1"
+        run: |
+          cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test vpn_key -- --nocapture 2>&1 | tee ci-logs/vpn-key.log
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" \
+            cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test vpn_key -- --nocapture 2>&1 | tee ci-logs/vpn-key-root.log
+      # `parabellum document convert` for real on macOS: PDF rendered by CoreGraphics inside the document
+      # worker's Seatbelt profile, and the profile really refuses files, network and processes.
+      - name: Document worker in its Seatbelt profile
+        timeout-minutes: 15
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: cargo test --locked --release --target aarch64-apple-darwin -p pb-cli --test document_sandbox 2>&1 | tee ci-logs/document-sandbox.log
       # Tests unitaires Rust de tout le workspace sur macOS : le job Linux ne voit pas les chemins,
       # outils et appels système propres à macOS (ex. /bin/true absent).
       - name: cargo test --workspace --lib (macOS)

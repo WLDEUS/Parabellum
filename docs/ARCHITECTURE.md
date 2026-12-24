@@ -42,6 +42,7 @@
 | `crates/pb-privacy` | Demandes RGPD aux courtiers (courriers, délais, relances, plainte CNIL), fuites, Pwned Passwords, alias, métadonnées | Rust |
 | `crates/pb-daemon` | `parabellumd` : orchestration, serveur IPC, SQLite, planificateur | Rust |
 | `crates/pb-cli` | `parabellum` : client en ligne de commande | Rust |
+| `crates/pb-transfer` | Envoi de fichiers chiffrés par lien, à travers Tor (format age), sans daemon | Rust |
 | `app/` | App SwiftUI (barre de menus + fenêtre), paquet SwiftPM | Swift |
 | `pipeline/` | Construction nocturne de la base (flux abuse.ch, listes DNS, règles YARA, tests FP/détection) | Python |
 | `ml/` | Entraînement hebdo du classifieur Mach-O | Python |
@@ -70,6 +71,9 @@
   est supprimé et l'original intact. `keys.json` scelle le mot de passe (AES-GCM) pour Touch ID (ECDH avec une clé
   P-256 de la Secure Enclave, contrôle d'accès biométrique, CryptoKit : pas d'entitlement) et pour un fichier clé
   (32 octets, HKDF-SHA256). Le mot de passe reste l'accès de secours, même sans Parabellum.
+- **Transfert de fichiers par lien** (`crates/pb-transfer`, `docs/TRANSFER.md`) : tout se passe dans la CLI, en tant
+  qu'utilisateur, sans passer par le daemon (il analyse seulement le dossier reçu). L'app lance la CLI et lit ses
+  événements JSON ; le lien et le mot de passe passent par l'entrée standard, jamais par les arguments.
 - **Suppression définitive** : `vault shred` (réécriture, renommage, suppression via descripteurs `O_NOFOLLOW`), puis
   en option `purge_snapshots` (daemon, admin) : `tmutil deletelocalsnapshots` pour les instantanés pris depuis la
   création la plus ancienne des éléments supprimés. Sur un Mac Apple silicon, le volume de données est chiffré par une
@@ -108,6 +112,20 @@
   partage d'écran vérifiés chaque jour (outils système, chemins absolus, délais) ; alerte dédupliquée par réglage
   à corriger, résolue automatiquement une fois corrigé (`parabellum posture`, carte « Sécurité de macOS »).
 - **DNS en mode fail-open** : si dnscrypt-proxy tombe, le daemon restaure les DNS d'origine pour ne jamais couper Internet.
+- **Relais DNS privé** (`dns.private_relay`, désactivé par défaut) : Anonymized DNSCrypt, résolveurs (Quad9, dnscry.pt)
+  et relais (CryptoStorm, Frank Denis) épinglés et d'opérateurs différents. Ce qu'il cache : ton adresse IP au
+  résolveur ; le relais voit l'adresse, pas les noms demandés. Ce qu'il ne cache pas : ton fournisseur d'accès voit
+  toujours les sites visités par les connexions elles-mêmes, et un relais et un résolveur de connivence pourraient
+  recouper leurs données. Ce n'est pas un VPN. La disponibilité passe avant : après deux contrôles ratés (quatre au
+  premier démarrage), le proxy repart en DNS chiffré direct vers `upstream_servers`, qui voient l'adresse IP, puis le
+  fail-open ci-dessus s'applique. Un second proxy de courte durée, sur un autre port local, vérifie les relais avant
+  d'y revenir (60 s, puis délai doublé jusqu'à 30 min). C'est donc une amélioration, pas une garantie : `relay_active`
+  (`parabellum dns status`) dit si le relais est vraiment utilisé, après relecture du DNS de chaque service réseau
+  actif et des résolveurs par défaut réellement en service (`scutil --dns`, chaque minute : un VPN qui les remplace le
+  fait passer à faux). Limite : un profil de DNS chiffré, une app qui fait son propre DNS (navigateur en DoH) ou un DNS
+  réservé à certains domaines contourne Parabellum sans que ce contrôle le voie. `skip_incompatible = true` et
+  `direct_cert_fallback = false` sont indispensables : par défaut, dnscrypt-proxy peut abandonner le relais et
+  interroger le résolveur directement.
 - **VPN open source plutôt que Shadowrocket** : Shadowrocket n'a ni API ni CLI. Le daemon fait tourner sing-box
   (GPL-3.0, mêmes protocoles) avec une interface TUN et une route stricte, depuis un profil importé (lien de partage,
   abonnement, `.conf` WireGuard) ; les noms d'hôte des serveurs sont résolus à l'avance pour que le kill switch les

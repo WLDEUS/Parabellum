@@ -717,14 +717,19 @@ public struct CleanReport: Codable, Sendable, Hashable, Identifiable {
     public let output: String?
     /// What was removed (French), e.g. `GPS`.
     public let removed: [String]
+    /// What may still identify someone (French). Empty: the copy is clean.
+    public let remaining: [String]
     /// `native` or `exiftool`.
     public let method: String
     public let error: String?
 
     public var id: String { input }
 
+    /// Written, but not to be announced as clean.
+    public var isIncomplete: Bool { error == nil && !remaining.isEmpty }
+
     enum CodingKeys: String, CodingKey {
-        case input, output, removed, method, error
+        case input, output, removed, remaining, method, error
     }
 
     public init(from decoder: Decoder) throws {
@@ -732,6 +737,7 @@ public struct CleanReport: Codable, Sendable, Hashable, Identifiable {
         input = try c.decode(String.self, forKey: .input)
         output = try c.decodeIfPresent(String.self, forKey: .output)
         removed = try c.decodeOr(.removed, [String]())
+        remaining = try c.decodeOr(.remaining, [String]())
         method = try c.decodeOr(.method, "")
         error = try c.decodeIfPresent(String.self, forKey: .error)
     }

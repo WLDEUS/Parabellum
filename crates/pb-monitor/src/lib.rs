@@ -111,6 +111,12 @@ pub enum MonitorError {
     Refused(String),
 }
 
+/// Real-time monitoring needs FSEvents. This does not compile if any crate of the workspace turns on `macos_kqueue`
+/// for our version of `notify`: `recommended_watcher` would then silently use kqueue, which opens every watched
+/// file and misses events.
+#[cfg(target_os = "macos")]
+const _: fn(notify::RecommendedWatcher) -> notify::FsEventWatcher = |watcher| watcher;
+
 impl From<notify::Error> for MonitorError {
     fn from(e: notify::Error) -> Self {
         MonitorError::Notify(e.to_string())

@@ -10,7 +10,9 @@
       "Wi-Fi",
       "USB 10/100/1000 LAN"
     ],
+    "private_relay": true,
     "queries_blocked_24h": 5321,
+    "relay_active": true,
     "running": true
   },
   "safari_store_url": "https://apps.apple.com/app/ublock-origin-lite/id6745342698",

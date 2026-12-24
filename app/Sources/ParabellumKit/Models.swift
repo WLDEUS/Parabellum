@@ -668,11 +668,17 @@ public struct DnsStatus: Codable, Sendable, Hashable {
     public let message: String?
     /// DNS filtering paused until this Unix time (`dns_pause`).
     public let pausedUntil: Int64?
+    /// The private DNS relay is turned on in the configuration.
+    public let privateRelay: Bool
+    /// Queries currently go through the relay.
+    public let relayActive: Bool
 
     public var pausedUntilDate: Date? { pausedUntil.map(Date.init(unixSeconds:)) }
 
     enum CodingKeys: String, CodingKey {
         case enabled, running, listen
+        case privateRelay = "private_relay"
+        case relayActive = "relay_active"
         case blockedDomains = "blocked_domains"
         case listVersion = "list_version"
         case queriesBlocked24h = "queries_blocked_24h"
@@ -692,6 +698,8 @@ public struct DnsStatus: Codable, Sendable, Hashable {
         managedServices = try c.decodeOr(.managedServices, [String]())
         message = try c.decodeIfPresent(String.self, forKey: .message)
         pausedUntil = try c.decodeIfPresent(Int64.self, forKey: .pausedUntil)
+        privateRelay = try c.decodeOr(.privateRelay, false)
+        relayActive = try c.decodeOr(.relayActive, false)
     }
 }
 

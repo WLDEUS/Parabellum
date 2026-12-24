@@ -16,6 +16,7 @@
 //!   quarantine/                                 (root:wheel 0700) neutralised files + metadata
 //!   state/parabellum.sqlite                     alerts, scan history, devices, persistence baseline, reports
 //!   state/vpn/                                  VPN profile (secrets), sing-box config, kill-switch rules
+//!   vpn-key/                                    (root:wheel 0711) sshd configuration of the VPN keys
 //!   state/privacy/                              identity used for GDPR erasure requests
 //!   cache/                                      scan cache, compiled YARA rules cache
 //!   tmp/                                        scratch (DMG mounts, PKG expansion), wiped at start
@@ -122,6 +123,11 @@ impl Paths {
     /// VPN profile (secrets), generated sing-box config, kill-switch rules (root-only, under `state/`).
     pub fn vpn_dir(&self) -> PathBuf {
         self.state_dir().join("vpn")
+    }
+    /// Files of the VPN-key `sshd`, which runs as an unprivileged account: outside `state/`, which that
+    /// account cannot traverse. Created on demand (0711) by the VPN service, not part of [`Self::all_dirs`].
+    pub fn vpn_key_dir(&self) -> PathBuf {
+        self.root.join("vpn-key")
     }
     /// Identity profile for GDPR requests (root-only, under `state/`).
     pub fn privacy_dir(&self) -> PathBuf {

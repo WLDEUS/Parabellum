@@ -272,6 +272,13 @@ final class ProtectionTests: XCTestCase {
         XCTAssertEqual(reports.count, 2)
         XCTAssertEqual(reports[0].removed.first, "GPS")
         XCTAssertNil(reports[1].output)
+        // An older command line does not send `remaining`.
+        XCTAssertEqual(reports[0].remaining, [])
+        XCTAssertFalse(reports[0].isIncomplete)
+        let partial = #"[{"input":"/a.docx","output":"/a.clean.docx","removed":["auteur"],"remaining":["chemins de dossiers"],"method":"native","error":null},{"input":"/b.docx","output":null,"removed":[],"remaining":["x"],"method":"native","error":"illisible"}]"#
+        let partialReports = try JSONDecoder().decode([CleanReport].self, from: Data(partial.utf8))
+        XCTAssertEqual(partialReports[0].remaining, ["chemins de dossiers"])
+        XCTAssertEqual(partialReports.map(\.isIncomplete), [true, false])
         let leaked = #"[{"name":"Exemple","url":"https://exemple.fr","username":"q","count":12}]"#
         let entries = try JSONDecoder().decode([LeakedPasswordEntry].self, from: Data(leaked.utf8))
         XCTAssertEqual(entries.first?.count, 12)

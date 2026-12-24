@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 pb-core = { workspace = true }
+pb-identity = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -12,7 +12,8 @@
 //! - JSON field names are `snake_case`, enum values are `snake_case` strings.
 //! - Timestamps are `i64` Unix epoch **seconds** (UTC).
 //! - Optional fields are omitted when `None`.
-#![forbid(unsafe_code)]
+// `deny`, not `forbid`: `seatbelt` alone needs a small FFI.
+#![deny(unsafe_code)]
 
 pub mod config;
 pub mod db;
@@ -22,6 +23,8 @@ pub mod ipc;
 pub mod model;
 pub mod own;
 pub mod paths;
+#[allow(unsafe_code)]
+pub mod seatbelt;
 // speed: short-lived caches for slow request handlers.
 pub mod cache;
 
