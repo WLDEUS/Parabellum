@@ -17,6 +17,8 @@ use crate::commands::{CliError, Output, EXIT_OK};
 
 /// Descriptors: up to 512 connections, and what Tor opens. macOS starts programs with 256.
 const OPEN_FILES: libc::rlim_t = 2048;
+/// Same as the standard library.
+const BACKLOG: libc::c_int = 128;
 
 #[derive(Debug, Args)]
 pub struct TorProxyArgs {
@@ -86,24 +88,15 @@ fn take_stdin() -> Result<TcpListener, CliError> {
 }
 
 fn check_listener(fd: OwnedFd) -> Result<TcpListener, CliError> {
-    let mut listens: libc::c_int = 0;
-    let mut size = size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: the descriptor is open, `listens` and `size` are valid for writes and `size` is the size of `listens`.
-    let asked = unsafe {
-        libc::getsockopt(
-            fd.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_ACCEPTCONN,
-            (&raw mut listens).cast(),
-            &mut size,
-        )
-    };
     let listener = TcpListener::from(fd);
     // `local_addr` fails for what is not an internet socket.
     let local = listener
         .local_addr()
         .is_ok_and(|address| address.ip().is_loopback());
-    if asked != 0 || listens == 0 || !local {
+    // `listen` again: no effect on a listening socket, refused for a connected one or for UDP. macOS cannot tell
+    // which one it is (`SO_ACCEPTCONN`).
+    // SAFETY: `listener` keeps the descriptor open.
+    if !local || unsafe { libc::listen(listener.as_raw_fd(), BACKLOG) } != 0 {
         let message = "l'entrée standard doit être une socket TCP en écoute sur la boucle locale";
         return Err(CliError::Usage(message.to_owned()));
     }
