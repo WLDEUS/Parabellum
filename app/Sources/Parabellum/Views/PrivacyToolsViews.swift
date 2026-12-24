@@ -335,14 +335,19 @@ struct PrivacyToolsTab: View {
 
     private func reportRow(_ report: CleanReport) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: report.error == nil ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(report.error == nil ? Color.green : Color.red)
+            reportIcon(report)
             VStack(alignment: .leading, spacing: 2) {
                 Text((report.input as NSString).lastPathComponent)
                 Text(reportDetail(report))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if report.isIncomplete {
+                    Text("Nettoyage incomplet, il peut rester : \(report.remaining.joined(separator: ", "))")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer()
             if let output = report.output {
@@ -354,12 +359,26 @@ struct PrivacyToolsTab: View {
         }
     }
 
+    @ViewBuilder
+    private func reportIcon(_ report: CleanReport) -> some View {
+        if report.error != nil {
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        } else if report.isIncomplete {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        } else {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        }
+    }
+
     private func reportDetail(_ report: CleanReport) -> String {
         if let error = report.error {
             return String(localized: "Échec : \(error)")
         }
         if report.output == nil {
             return String(localized: "Rien à retirer.")
+        }
+        if report.removed.isEmpty, report.isIncomplete {
+            return String(localized: "Copie écrite (\(report.method)).")
         }
         if report.removed.isEmpty {
             return String(localized: "Copie écrite (\(report.method)), rien d'identifiant trouvé.")

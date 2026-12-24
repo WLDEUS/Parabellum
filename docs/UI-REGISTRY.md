@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
+Compteurs : action 281, ipc 100, screen 20, sheet 13, tab 18, view 180
 
 ## Écrans (ordre de la barre latérale)
 
@@ -26,6 +26,7 @@ Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `screen:privacy` | `view:PrivacyView` | app/Sources/Parabellum/Views/PrivacyView.swift:6 | 7 | — | aliasCreate, breachCheckNow, mailAgentRun, mailAgentRunNow, mailAgentStatus, privacyComplaint, privacyGetProfile, privacyListRequests, privacySetProfile, privacyStartRemoval, privacySummary, privacyUpdateRequest … |
 | `screen:identity` | `view:IdentityView` | app/Sources/Parabellum/Views/IdentityView.swift:7 | 6 | — | identityMask, identityRestore, identityStatus |
 | `screen:vault` | `view:VaultView` | app/Sources/Parabellum/Views/VaultView.swift:7 | 15 | PasswordPromptSheet, ShredConfirmSheet, HoldersSheet, ChangePasswordSheet, DestroyVaultSheet | — |
+| `screen:transfer` | `view:TransferView` | app/Sources/Parabellum/Views/TransferView.swift:8 | 2 | — | scan |
 | `screen:components` | `view:ComponentsView` | app/Sources/Parabellum/Views/ComponentsView.swift:4 | 3 | — | installComponent, report, scan, setComponentAutoUpdate, updateNow |
 | `screen:report` | `view:ReportView` | app/Sources/Parabellum/Views/ReportView.swift:5 | 10 | — | — |
 | `screen:settings` | `view:SettingsView` | app/Sources/Parabellum/Views/SettingsView.swift:6 | 6 | — | getConfig, panicRestoreNetwork, report, scan, setConfig |
@@ -68,7 +69,7 @@ Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `view:DetectionList` | app/Sources/Parabellum/Views/CommonViews.swift:68 | `view:FindingRow` | — |
 | `view:DeviceRow` | app/Sources/Parabellum/Views/DevicesView.swift:84 | `view:DevicesView` | Pill, InfoRow |
 | `view:DevicesView` | app/Sources/Parabellum/Views/DevicesView.swift:4 | `screen:devices` | DataUnavailableView, DeviceRow, RefreshButton |
-| `view:DisconnectedBar` | app/Sources/Parabellum/Views/MainWindowView.swift:128 | `view:MainWindowView` | — |
+| `view:DisconnectedBar` | app/Sources/Parabellum/Views/MainWindowView.swift:129 | `view:MainWindowView` | — |
 | `view:DnsBlockedChart` | app/Sources/Parabellum/Views/ReportCharts.swift:95 | `view:ReportView` | — |
 | `view:DomainTestCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:312 | `view:IntelligenceView` | Card, Pill |
 | `view:EncryptFolderView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:26 | `view:FinderActionsRoot` | — |
@@ -108,7 +109,7 @@ Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `view:LanguageSettingsSection` | app/Sources/Parabellum/Views/LanguageSettingsSection.swift:6 | `view:SettingsView` | — |
 | `view:LeakTestCard` | app/Sources/Parabellum/Views/VpnView.swift:277 | `view:VpnView` | Card, InfoRow |
 | `view:MailAgentCard` | app/Sources/Parabellum/Views/PrivacyView.swift:601 | `view:RemovalTab` | Card, Pill |
-| `view:MainWindowView` | app/Sources/Parabellum/Views/MainWindowView.swift:6 | `view:ParabellumApp` | BrandWordmark, SidebarRow, BannerView, OnboardingView, DisconnectedBar, UnreachableView, DashboardView, ScanView, AlertsView, QuarantineView, PersistenceView, DevicesView, NetworkView, VpnView, GuardView, PrivacyView, ComponentsView, ReportView, SettingsView, IntelligenceView, LanView, PermissionsView, CleaningView, VaultView, IdentityView |
+| `view:MainWindowView` | app/Sources/Parabellum/Views/MainWindowView.swift:6 | `view:ParabellumApp` | BrandWordmark, SidebarRow, BannerView, OnboardingView, DisconnectedBar, UnreachableView, DashboardView, ScanView, AlertsView, QuarantineView, PersistenceView, DevicesView, NetworkView, VpnView, GuardView, PrivacyView, ComponentsView, ReportView, SettingsView, IntelligenceView, LanView, PermissionsView, CleaningView, VaultView, TransferView, IdentityView |
 | `view:MenuActionButton` | app/Sources/Parabellum/Views/MenuBarContentView.swift:341 | `view:MenuBarContentView` | — |
 | `view:MenuBanner` | app/Sources/Parabellum/Views/MenuBarContentView.swift:374 | `view:MenuBarContentView` | — |
 | `view:MenuBarContentView` | app/Sources/Parabellum/Views/MenuBarContentView.swift:6 | `view:ParabellumApp` | MenuBanner, UnreachableView, TravelMenuCard, PanicMenuRow, StatusRing, BrandMark, MenuActionButton, MenuToggleRow, VaultMenuRow |
@@ -165,7 +166,7 @@ Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `view:ShredCard` | app/Sources/Parabellum/Views/VaultView.swift:434 | `view:VaultView` | Card, VaultDropZone, ShredReportRow |
 | `view:ShredConfirmSheet` | app/Sources/Parabellum/Views/VaultView.swift:520 | `view:VaultView` | ShredReportRow |
 | `view:ShredReportRow` | app/Sources/Parabellum/Views/VaultView.swift:476 | `view:ShredCard` | — |
-| `view:SidebarRow` | app/Sources/Parabellum/Views/MainWindowView.swift:242 | `view:MainWindowView` | — |
+| `view:SidebarRow` | app/Sources/Parabellum/Views/MainWindowView.swift:243 | `view:MainWindowView` | — |
 | `view:SnapshotRow` | app/Sources/Parabellum/Views/GuardView.swift:225 | `view:SnapshotsCard` | Pill |
 | `view:SnapshotsCard` | app/Sources/Parabellum/Views/GuardView.swift:170 | `view:GuardView` | Card, InfoRow, DataUnavailableRow, SnapshotRow |
 | `view:StatTile` | app/Sources/Parabellum/Design.swift:216 | `view:CleaningView` | — |
@@ -174,12 +175,31 @@ Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `view:StringListEditor` | app/Sources/Parabellum/Views/CommonViews.swift:242 | `view:IdentityEditor` | — |
 | `view:SuspendedCard` | app/Sources/Parabellum/Views/GuardView.swift:100 | `view:GuardView` | Card |
 | `view:TopListChart` | app/Sources/Parabellum/Views/ReportCharts.swift:127 | `view:ReportView` | — |
+| `view:TransferActivity` | app/Sources/Parabellum/Views/TransferView.swift:713 | `view:TransferReceiveSection` | — |
+| `view:TransferConsentCard` | app/Sources/Parabellum/Views/TransferView.swift:500 | `view:TransferReceiveSection` | Card |
+| `view:TransferCopyButton` | app/Sources/Parabellum/Views/TransferView.swift:399 | `view:TransferLinkBox` | — |
+| `view:TransferDropZone` | app/Sources/Parabellum/Views/TransferView.swift:115 | `view:TransferFilesCard` | — |
+| `view:TransferFilesCard` | app/Sources/Parabellum/Views/TransferView.swift:84 | `view:TransferSendSection` | Card, TransferDropZone |
+| `view:TransferLinkBox` | app/Sources/Parabellum/Views/TransferView.swift:375 | `view:TransferPackedCard` | TransferCopyButton |
+| `view:TransferOptionsCard` | app/Sources/Parabellum/Views/TransferView.swift:162 | `view:TransferSendSection` | Card |
+| `view:TransferOutcomeCard` | app/Sources/Parabellum/Views/TransferView.swift:774 | `view:TransferReceiveSection` | Card |
+| `view:TransferPackedCard` | app/Sources/Parabellum/Views/TransferView.swift:275 | `view:TransferSendSection` | Card, TransferSealedSummary, TransferLinkBox, TransferCopyButton |
+| `view:TransferPasswordCard` | app/Sources/Parabellum/Views/TransferView.swift:581 | `view:TransferReceiveSection` | Card, TransferStopButton |
+| `view:TransferProposedLinkCard` | app/Sources/Parabellum/Views/TransferView.swift:475 | `view:TransferReceiveSection` | Card |
+| `view:TransferReceiveSection` | app/Sources/Parabellum/Views/TransferView.swift:433 | `view:TransferView` | TransferProposedLinkCard, TransferConsentCard, Card, TransferActivity, TransferStopButton, TransferPasswordCard, TransferReceivedCard, TransferOutcomeCard |
+| `view:TransferReceivedCard` | app/Sources/Parabellum/Views/TransferView.swift:619 | `view:TransferReceiveSection` | Card, TransferScanStatus |
+| `view:TransferScanStatus` | app/Sources/Parabellum/Views/TransferView.swift:647 | `view:TransferReceivedCard` | — |
+| `view:TransferSealedSummary` | app/Sources/Parabellum/Views/TransferView.swift:343 | `view:TransferPackedCard` | — |
+| `view:TransferSendProgressCard` | app/Sources/Parabellum/Views/TransferView.swift:245 | `view:TransferSendSection` | Card, TransferActivity, TransferSealedSummary, TransferLinkBox, TransferStopButton |
+| `view:TransferSendSection` | app/Sources/Parabellum/Views/TransferView.swift:39 | `view:TransferView` | TransferFilesCard, TransferOptionsCard, TransferSendProgressCard, TransferPackedCard, TransferOutcomeCard |
+| `view:TransferStopButton` | app/Sources/Parabellum/Views/TransferView.swift:755 | `view:TransferPasswordCard` | — |
+| `view:TransferView` | app/Sources/Parabellum/Views/TransferView.swift:8 | `screen:transfer` | TransferSendSection, TransferReceiveSection |
 | `view:TravelCard` | app/Sources/Parabellum/Views/TravelViews.swift:92 | `view:VpnView` | Card, Pill |
 | `view:TravelDashboardTile` | app/Sources/Parabellum/Views/TravelViews.swift:70 | `view:DashboardView` | StatTile |
 | `view:TravelMenuCard` | app/Sources/Parabellum/Views/TravelViews.swift:8 | `view:MenuBarContentView` | — |
 | `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:163 | `view:SettingsView` | — |
 | `view:UnlockCoffreView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:131 | `view:FinderActionsRoot` | — |
-| `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:174 | `view:MainWindowView` | StatusRing |
+| `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:175 | `view:MainWindowView` | StatusRing |
 | `view:VaultDashboardTile` | app/Sources/Parabellum/Views/VaultView.swift:1006 | `view:DashboardView` | StatTile |
 | `view:VaultDropZone` | app/Sources/Parabellum/Views/VaultView.swift:319 | `view:AddToVaultCard` | — |
 | `view:VaultHero` | app/Sources/Parabellum/Views/VaultView.swift:134 | `view:VaultView` | StatusRing |
@@ -273,7 +293,7 @@ Compteurs : action 254, ipc 100, screen 19, sheet 13, tab 18, view 161
 | `restore` | Request.swift:30 | AppModel.restore |
 | `restoreFromSnapshot` | Request.swift:142 | AppModel.restore |
 | `retroHunt` | Request.swift:79 | AppModel.retroHunt |
-| `scan` | Request.swift:14 | AppModel.refresh, AppModel.startScan, AppModel.pickAndScan, AppModel.scanDownloads |
+| `scan` | Request.swift:14 | AppModel.refresh, AppModel.startScan, AppModel.pickAndScan, AppModel.scanDownloads, TransferStore.scan, TransferStore.showScan |
 | `setComponentAutoUpdate` | Request.swift:50 | AppModel.setAutoUpdate |
 | `setConfig` | Request.swift:67 | AppModel.saveConfig |
 | `setDeviceTrust` | Request.swift:42 | AppModel.setDeviceTrust, AppModel.decideKeyboardTrust |

@@ -37,6 +37,9 @@ public enum ParabellumURLAction: Equatable, Sendable {
     case openCoffre(path: String)
     /// `parabellum://coffre/lock?path=/x.coffre`
     case lockCoffre(path: String)
+    /// `parabellum://receive#v=1&o=…&k=…`: opens the « Transfert » screen with the link filled in; nothing
+    /// is downloaded without the user's consent. The link holds the decryption key: never logged nor shown.
+    case receiveTransfer(link: String)
     /// `parabellum://document?path=/x.pdf`: offers to convert the PDF into an image-only copy (a click is needed).
     case safeDocument(path: String)
 }
@@ -73,6 +76,15 @@ public enum ParabellumURL {
             segments.append(host.lowercased())
         }
         segments += c.path.split(separator: "/").map { String($0).lowercased() }
+        // Before anything that quotes part of the link in its error.
+        if segments.first == "receive" {
+            return parseTransfer(url, c)
+        }
+        // A damaged transfer link: `parabellum:receive#…` has no fragment for Foundation, which leaves the key
+        // in the path. No message below may repeat it.
+        if url.absoluteString.lowercased().contains("age-secret-key") {
+            return .failure(invalidTransferLink)
+        }
         let items = c.queryItems ?? []
         var query: [String: [String]] = [:]
         for item in items {
@@ -211,6 +223,39 @@ public enum ParabellumURL {
         }
     }
 
+    /// May `url` go through a distributed notification, which any program can read? Never a transfer link: it
+    /// holds the key of the files. `parabellum:receive#…` may have no fragment for Foundation, so the text
+    /// itself is checked. (In a file URL a `#` of the name is escaped.)
+    public static func isForwardable(_ url: URL) -> Bool {
+        if url.isFileURL { return true }
+        let text = url.absoluteString.lowercased()
+        let decoded = text.removingPercentEncoding ?? text
+        return url.host?.lowercased() != "receive" && !text.hasPrefix("parabellum:receive") && !text.contains("#")
+            && !text.contains("age-secret-key") && !decoded.lowercased().contains("age-secret-key")
+    }
+
+    /// Longest transfer link, in bytes (same as the CLI).
+    public static let maxTransferLinkLength = 4096
+    /// Same text whatever is wrong, so that no part of the link (it holds a key) is ever repeated.
+    public static let invalidTransferLink = ParabellumURLError(String(localized: "Ce lien de transfert n'est pas valide."))
+
+    /// `parabellum://receive#…` with the only parameters v, o, u, k, once each. Their values are checked by
+    /// the CLI.
+    private static func parseTransfer(_ url: URL, _ c: URLComponents) -> Result<ParabellumURLAction, ParabellumURLError> {
+        guard c.host?.lowercased() == "receive", c.path.isEmpty || c.path == "/", c.percentEncodedQuery == nil,
+              let fragment = c.percentEncodedFragment, !fragment.isEmpty,
+              url.absoluteString.utf8.count <= maxTransferLinkLength else {
+            return .failure(invalidTransferLink)
+        }
+        let link = "parabellum://receive#" + fragment
+        let names = TransferLink.parameters(link).map { $0.name }
+        guard link.utf8.count <= maxTransferLinkLength, Set(names).count == names.count,
+              Set(names).isSubset(of: ["v", "o", "u", "k"]) else {
+            return .failure(invalidTransferLink)
+        }
+        return .success(.receiveTransfer(link: link))
+    }
+
     /// Absolute, normalized, printable path (no `..`, `.`, `//`, NUL or control characters).
     static func validatePath(_ p: String) -> ParabellumURLError? {
         guard p.hasPrefix("/"), p.utf8.count <= maxPathLength else {
@@ -270,9 +315,9 @@ extension ParabellumURLAction {
         case .dnsPause(let minutes): return .dnsPause(minutes: minutes)
         // The Finder actions never act on a link alone: each opens its own window (encrypt, shred) or
         // only creates copies (clean) / opens or locks an encrypted folder. A document link only fills in
-        // the card: nothing is converted or opened without a click.
+        // the card and a transfer link the « Transfert » screen: nothing starts without a click.
         case .scan, .scanDownloads, .vpnConnect, .travelOn, .resume, .dnsResume, .update, .open,
-             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre, .safeDocument: return nil
+             .cleanMetadata, .encrypt, .shred, .openCoffre, .lockCoffre, .safeDocument, .receiveTransfer: return nil
         }
     }
 

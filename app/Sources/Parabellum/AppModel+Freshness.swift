@@ -169,6 +169,9 @@ extension AppModel {
         case .settings:
             if due("config") { await loadConfig() }
             if due("vpn-services") { await loadExternalVpnServices() }
+        case .transfer:
+            // Nothing to load: its state lives in the store.
+            break
         case .intelligence, .lan, .permissions, .cleaning, .vault, .identity:
             if force { freshness.invalidate(prefix: section.rawValue) }
             switch section {

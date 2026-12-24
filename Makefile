@@ -84,6 +84,7 @@ test: ## Tests Rust (workspace) + tests Swift (macOS)
 lint: ## cargo fmt --check, clippy -D warnings, shellcheck des scripts
 	cd "$(ROOT_DIR)" && $(CARGO) fmt --all -- --check
 	cd "$(ROOT_DIR)" && $(CARGO) clippy --workspace --all-targets -- -D warnings
+	cd "$(ROOT_DIR)" && $(CARGO) clippy -p pb-transfer --all-targets --features test-network -- -D warnings
 	@if command -v shellcheck >/dev/null 2>&1; then \
 	echo "==> shellcheck"; cd "$(ROOT_DIR)" && shellcheck -x scripts/*.sh scripts/lib/*.sh installer/scripts/preinstall installer/scripts/postinstall; \
 	else echo "(shellcheck absent : ignoré, brew install shellcheck)"; fi

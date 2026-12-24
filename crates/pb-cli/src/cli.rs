@@ -305,6 +305,10 @@ pub enum Command {
     /// Nettoyage du Mac : caches, journaux, installeurs, gros fichiers, restes d'applications, corbeille.
     /// Sans sudo ; tout va à la corbeille sauf demande contraire.
     Clean(crate::clean::command::CleanArgs),
+    // --- Transfert chiffré (local, as the user) ---
+    /// Envoyer et recevoir des fichiers chiffrés par un lien, à travers Tor. Sans sudo ; le lien et les mots
+    /// de passe sont lus sur l'entrée standard (ou demandés sans écho), jamais en argument.
+    Transfer(crate::transfer::TransferArgs),
     // --- Ouverture sûre de documents (local, as the user) ---
     /// Documents suspects : en faire une copie composée seulement d'images, sans ouvrir l'original.
     /// Sans sudo.
