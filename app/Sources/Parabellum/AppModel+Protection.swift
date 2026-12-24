@@ -200,6 +200,7 @@ extension AppModel {
         }
         let summary = due("privacy"), profile = due("privacy-profile"), brokers = due("brokers")
         let breaches = due("breaches"), aliases = due("aliases"), mailAgent = due("mail-agent")
+        let visibility = due("visibility")
         await concurrently(
             { if summary { await self.loadRemovalRequests() } },
             {
@@ -226,6 +227,7 @@ extension AppModel {
                     }
                 }
             },
+            { if visibility { await self.loadVisibility() } },
             {
                 guard aliases else { return }
                 await self.fetch("aliases", .aliasList, as: [EmailAlias].self) { list in
@@ -407,6 +409,27 @@ extension AppModel {
     func complaint(for request: RemovalRequest) async -> ComplaintDraft? {
         await perform("complaint-\(request.id)") {
             try await self.call(.privacyComplaint(requestId: request.id), as: ComplaintDraft.self)
+        }
+    }
+
+    /// Computed by the daemon from what it already knows: cheap, nothing leaves the Mac.
+    func loadVisibility() async {
+        await fetch("visibility", .visibilityReport, as: VisibilityReport.self) { value in
+            if self.visibility != value {
+                self.visibility = value
+            }
+        }
+    }
+
+    func setBreach(_ finding: BreachFinding, handled: Bool) async {
+        let list = await perform("breach-handled-\(finding.id)") {
+            try await self.call(
+                .breachSetHandled(email: finding.email, breach: finding.breach, handled: handled),
+                as: [BreachFinding].self
+            )
+        }
+        if let list {
+            breaches = list
         }
     }
 

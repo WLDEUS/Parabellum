@@ -666,8 +666,11 @@ public struct BreachFinding: Codable, Sendable, Hashable, Identifiable {
     public let firstSeen: Int64
     /// Seen for the first time by the last check.
     public let new: Bool
+    /// You said it is settled; nothing verifies it.
+    public let handledAt: Int64?
 
     public var id: String { "\(email)|\(breach)" }
+    public var isHandled: Bool { handledAt != nil }
     /// The breach exposed passwords: change it everywhere it was reused.
     public var exposesPasswords: Bool { dataClasses.contains { $0.lowercased().contains("password") } }
 
@@ -677,6 +680,7 @@ public struct BreachFinding: Codable, Sendable, Hashable, Identifiable {
         case dataClasses = "data_classes"
         case firstSeen = "first_seen"
         case new
+        case handledAt = "handled_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -687,6 +691,7 @@ public struct BreachFinding: Codable, Sendable, Hashable, Identifiable {
         dataClasses = try c.decodeOr(.dataClasses, [String]())
         firstSeen = try c.decode(Int64.self, forKey: .firstSeen)
         new = try c.decodeOr(.new, false)
+        handledAt = try c.decodeIfPresent(Int64.self, forKey: .handledAt)
     }
 }
 

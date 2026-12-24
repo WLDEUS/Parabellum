@@ -39,7 +39,7 @@
 | `crates/pb-updater` | MAJ de la base (minisign, bascule atomique, rollback), freshclam, gestion des composants tiers, auto-MAJ de l'app | Rust |
 | `crates/pb-dns` | Blocage DNS global (dnscrypt-proxy), bascule sûre des DNS système | Rust |
 | `crates/pb-vpn` | VPN (sing-box ou VPN de macOS), kill switch pf, tests de fuite, garde réseau (ARP spoofing, faux point d'accès) | Rust |
-| `crates/pb-privacy` | Demandes RGPD aux courtiers (courriers, délais, relances, plainte CNIL), fuites, Pwned Passwords, alias, métadonnées | Rust |
+| `crates/pb-privacy` | Demandes RGPD aux courtiers (courriers, délais, relances, plainte CNIL), fuites, Pwned Passwords, alias, métadonnées, score de visibilité (docs/VISIBILITY.md) | Rust |
 | `crates/pb-daemon` | `parabellumd` : orchestration, serveur IPC, SQLite, planificateur | Rust |
 | `crates/pb-cli` | `parabellum` : client en ligne de commande | Rust |
 | `crates/pb-transfer` | Envoi de fichiers chiffrés par lien, à travers Tor (format age), sans daemon | Rust |

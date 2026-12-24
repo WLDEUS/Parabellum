@@ -2,14 +2,15 @@ import AppKit
 import ParabellumKit
 import SwiftUI
 
-/// Privacy: GDPR erasure campaign towards data brokers, breaches, email aliases, local tools.
+/// Privacy: visibility score, GDPR erasure campaign towards data brokers, breaches, email aliases, local tools.
 struct PrivacyView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case removal, breaches, aliases, tools
+        case visibility, removal, breaches, aliases, tools
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .visibility: return String(localized: "Visibilité")
             case .removal: return String(localized: "Effacement RGPD")
             case .breaches: return String(localized: "Fuites")
             case .aliases: return String(localized: "Alias e-mail")
@@ -19,7 +20,7 @@ struct PrivacyView: View {
     }
 
     @Environment(AppModel.self) private var model
-    @State private var tab: Tab = .removal
+    @State private var tab: Tab = .visibility
     @State private var query = ""
     @State private var searchKind: PrivacySearch.Kind?
 
@@ -47,6 +48,7 @@ struct PrivacyView: View {
                         }
                     } else {
                         switch tab {
+                        case .visibility: VisibilityTab { tab = $0 }
                         case .removal: RemovalTab()
                         case .breaches: BreachesTab()
                         case .aliases: AliasesTab()

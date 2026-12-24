@@ -80,6 +80,7 @@ Détails, choix et contrats : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Buil
 | `parabellum vpn import <lien>` / `vpn connect` / `vpn leak-test` | Importe un nœud (lien Shadowrocket, `.conf` WireGuard), connecte, teste les fuites |
 | `parabellum guard` / `guard snapshots` | État de la garde comportementale, instantanés APFS |
 | `parabellum privacy start` / `privacy requests` | Lance la campagne d'effacement RGPD, suit les demandes |
+| `parabellum privacy visibility` | Ce qu'on peut trouver sur toi en ligne : quoi régler en premier, puis le score ([docs/VISIBILITY.md](docs/VISIBILITY.md)) |
 | `parabellum privacy clean <fichiers>` | Copie sans métadonnées (GPS, EXIF, auteur) |
 | `parabellum document convert <fichier.pdf>` | Copie en images d'un PDF suspect, à côté de l'original |
 | `parabellum travel on` / `sudo parabellum travel off` | Mode Voyage : active / rétablit les réglages d'avant |

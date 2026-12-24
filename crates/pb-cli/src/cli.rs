@@ -784,11 +784,28 @@ pub enum PrivacyCmd {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+    /// Ce qu'on peut trouver sur vous en ligne : quoi régler en premier, puis le score. Aucune recherche
+    /// n'est lancée : seul ce que Parabellum sait déjà est lu.
+    Visibility,
     /// Fuites de données connues pour vos adresses.
     Breaches {
         /// Vérifier maintenant.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["done", "undo"])]
         check: bool,
+        /// Noter cette fuite comme réglée (mot de passe changé partout, ou compte fermé).
+        #[arg(
+            long,
+            value_name = "FUITE",
+            requires = "email",
+            conflicts_with = "undo"
+        )]
+        done: Option<String>,
+        /// Annuler `--done`.
+        #[arg(long, value_name = "FUITE", requires = "email")]
+        undo: Option<String>,
+        /// Adresse concernée par `--done` ou `--undo`.
+        #[arg(long)]
+        email: Option<String>,
     },
     /// Alias e-mail (addy.io / SimpleLogin).
     Alias {

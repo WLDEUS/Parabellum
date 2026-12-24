@@ -376,6 +376,15 @@ pub enum Request {
     BreachList,
     /// Check `breach.emails` now. -> `Vec<BreachFinding>`
     BreachCheckNow,
+    /// Record that a leak is settled (password changed, account closed) or not. -> `Vec<BreachFinding>`
+    BreachSetHandled {
+        email: String,
+        breach: String,
+        handled: bool,
+    },
+    /// What can be found about you, from the state already stored: nothing is looked up.
+    /// -> [`VisibilityReport`]
+    VisibilityReport,
     /// -> `Vec<EmailAlias>`
     AliasList,
     /// Create a new alias (provider from `aliases`) labelled with what it is for. -> [`EmailAlias`]
@@ -603,6 +612,8 @@ impl Request {
                 | Request::PrivacyFormsSettings
                 | Request::PrivacySetFormsSettings { .. }
                 | Request::BreachList
+                | Request::BreachSetHandled { .. }
+                | Request::VisibilityReport
                 | Request::AliasList
                 | Request::InstallComponent { .. }
                 | Request::VpnKeyStatus
@@ -1324,6 +1335,15 @@ mod tests {
         };
         assert!(!off.requires_admin() && off.is_mutating());
         assert!(Request::PrivacyFormsResume.requires_admin());
+        // Sites where you have an account, and hiding one of them.
+        for r in [
+            r#"{"id":5,"cmd":"visibility_report"}"#,
+            r#"{"id":6,"cmd":"breach_set_handled","email":"a@b.fr","breach":"Shop","handled":true}"#,
+        ] {
+            let r: RequestEnvelope = serde_json::from_str(r).unwrap();
+            assert!(r.request.is_mutating() && r.request.cli_needs_admin());
+            assert!(!r.request.requires_admin());
+        }
         // Identity and broker names: installed app only, never any local process or the CLI alone.
         let plan = Request::PrivacyFormPlan {
             request_id: "r".into(),

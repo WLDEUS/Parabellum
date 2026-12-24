@@ -418,3 +418,26 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Done test: `python3 -I scripts/ui_registry.py --check && grep -q SafeDocumentRow app/Sources/Parabellum/Views/ScanView.swift` (puis, sur macOS : `cd app && swift test --filter SafeDocumentTests`)
   - Model: sonnet
   - Security review: oui
+
+## Score de visibilité en ligne (docs/VISIBILITY.md)
+
+- [x] **T110 · Score de visibilité : calcul et commandes du daemon**
+  - Goal: Le daemon calcule, sans aucune requête réseau, le rapport de visibilité (fourchette, domaines, choses à faire) selon docs/VISIBILITY.md, et enregistre qu'une fuite est traitée.
+  - Files: `crates/pb-core/src/model.rs`, `crates/pb-core/src/ipc.rs`, `crates/pb-core/examples/gen_fixtures.rs`, `crates/pb-privacy/src/visibility.rs`, `crates/pb-privacy/src/breach.rs`, `crates/pb-privacy/src/lib.rs`, `crates/pb-privacy/src/tests.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/ipc.rs`, `crates/pb-daemon/src/report.rs`, `app/Tests/ParabellumKitTests/Fixtures/`
+  - Done test: `cargo test -p pb-privacy --lib visibility::tests::unknown_never_lowers_the_score -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [x] **T111 · Score de visibilité : CLI**
+  - Goal: `parabellum privacy visibility` affiche les choses à faire puis la fourchette, et `privacy breaches --done / --undo <fuite> --email <adresse>` marque une fuite traitée ou non.
+  - Files: `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/protect.rs`, `README.md`
+  - Done test: `cargo test -p pb-cli --lib protect::tests::visibility_says_unknown_and_never_anonymous -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: sonnet
+  - Security review: oui
+
+- [x] **T112 · Score de visibilité : écran de l'app**
+  - Goal: Vie privée s'ouvre sur un onglet « Visibilité » qui liste quoi régler en premier, puis la fourchette et l'état de chaque domaine, et l'onglet Fuites permet de marquer une fuite réglée.
+  - Files: `app/Sources/ParabellumKit/VisibilityModels.swift`, `app/Sources/ParabellumKit/ProtectionModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Sources/Parabellum/AppModel+Protection.swift`, `app/Sources/Parabellum/AppModel+Freshness.swift`, `app/Sources/Parabellum/Views/VisibilityView.swift`, `app/Sources/Parabellum/Views/PrivacyView.swift`, `app/Sources/Parabellum/Views/PrivacyToolsViews.swift`, `app/Tests/ParabellumKitTests/VisibilityTests.swift`, `app/Tests/ParabellumKitTests/ProtocolTests.swift`, `app/Localization/en.lproj/Localizable.strings`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q VisibilityTab app/Sources/Parabellum/Views/PrivacyView.swift` (puis, sur macOS : `cd app && swift test --filter VisibilityTests`)
+  - Model: opus
+  - Security review: non

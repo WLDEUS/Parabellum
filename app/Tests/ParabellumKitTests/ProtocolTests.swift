@@ -70,6 +70,8 @@ final class ProtocolTests: XCTestCase {
             .mailAgentRunNow,
             .breachList,
             .breachCheckNow,
+            .breachSetHandled(email: "c.m@example.com", breach: "ExampleShop", handled: true),
+            .visibilityReport,
             .aliasList,
             .aliasCreate(label: "boutique"),
             .resolveAlert(alertId: 31, action: .killProcess),

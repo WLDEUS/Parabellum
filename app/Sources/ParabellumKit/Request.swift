@@ -182,6 +182,10 @@ public enum Request: Sendable, Equatable {
     case breachList
     /// → `[BreachFinding]`
     case breachCheckNow
+    /// A leak is settled (password changed, account closed) or not. → `[BreachFinding]`
+    case breachSetHandled(email: String, breach: String, handled: Bool)
+    /// Computed from the stored state: nothing is looked up. → `VisibilityReport`
+    case visibilityReport
     /// → `[EmailAlias]`
     case aliasList
     /// → `EmailAlias`
@@ -336,6 +340,8 @@ public enum Request: Sendable, Equatable {
         case .mailAgentRunNow: return "mail_agent_run_now"
         case .breachList: return "breach_list"
         case .breachCheckNow: return "breach_check_now"
+        case .breachSetHandled: return "breach_set_handled"
+        case .visibilityReport: return "visibility_report"
         case .aliasList: return "alias_list"
         case .aliasCreate: return "alias_create"
         case .intelStatus: return "intel_status"
@@ -480,7 +486,7 @@ public enum Request: Sendable, Equatable {
             if let password { o["password"] = .string(password) }
         case .vpnStatus, .vpnConnect, .vpnDisconnect, .vpnRemoveProfile, .vpnLeakTest, .vpnListServices,
              .listNetworks, .guardStatus, .listSnapshots, .createSnapshot, .privacyListBrokers, .privacyListRequests,
-             .privacySummary, .breachList, .breachCheckNow, .aliasList, .mailAgentStatus, .mailAgentRun,
+             .privacySummary, .breachList, .breachCheckNow, .visibilityReport, .aliasList, .mailAgentStatus, .mailAgentRun,
              .mailAgentRunNow, .privacyFormsSettings, .privacyFormsResume:
             break
         // Travel mode
@@ -520,6 +526,10 @@ public enum Request: Sendable, Equatable {
         case let .restoreFromSnapshot(snapshot, path):
             o["snapshot"] = .string(snapshot)
             o["path"] = .string(path)
+        case let .breachSetHandled(email, breach, handled):
+            o["email"] = .string(email)
+            o["breach"] = .string(breach)
+            o["handled"] = .bool(handled)
         case let .privacyGetProfile(reveal):
             o["reveal"] = .bool(reveal)
         case let .privacySetProfile(profile):

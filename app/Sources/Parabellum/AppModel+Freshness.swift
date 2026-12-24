@@ -254,6 +254,7 @@ extension AppModel {
             case .network: freshness.invalidate("networks")
             case .privacy:
                 freshness.invalidate("breaches")
+                freshness.invalidate("visibility")
                 freshness.invalidate("privacy")
             default: break
             }
