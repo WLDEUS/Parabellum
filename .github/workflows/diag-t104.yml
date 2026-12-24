@@ -1,0 +1,86 @@
+name: diag-t104
+# Throwaway: only the Tor mode step of ci.yml, to iterate on it. Not for main.
+on:
+  push:
+    branches: [claude/tor-mode-diag2]
+permissions:
+  contents: read
+concurrency:
+  group: diag-t104
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+# Same environment and job name as ci.yml: the build cache of main is found.
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+jobs:
+  attestation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      attestations: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          curl -fsSL -o sb.tar.gz https://github.com/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-darwin-arm64.tar.gz
+          sha256sum sb.tar.gz
+          gh attestation verify sb.tar.gz --repo SagerNet/sing-box
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # branch "stable" (2026-10)
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - run: mkdir -p ci-logs
+      - name: cargo build --release (CLI)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: cargo build --locked --release --target aarch64-apple-darwin -p pb-cli 2>&1 | tee ci-logs/cargo-build.log
+      # Tor mode (docs/TOR-MODE.md) for real, as root: pf, sing-box, applications as another account, a local
+      # stand-in for Tor (never reached), then the real Tor client in its Seatbelt profile with no network.
+      # The digest is the one GitHub's build attestation covers: change it with the version, after
+      # `gh attestation verify <archive> --repo SagerNet/sing-box`.
+      - name: Tor mode for apps (real pf and sing-box)
+        timeout-minutes: 25
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          SINGBOX_VERSION: "1.14.11"
+          SINGBOX_SHA256: d0a70b99f597a6c8fdda1e74f3d378f534dea04c2ca43517f25717545b33f01a
+        run: |
+          name="sing-box-$SINGBOX_VERSION-darwin-arm64"
+          dir="$RUNNER_TEMP/sing-box"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/$name.tar.gz" \
+            "https://github.com/SagerNet/sing-box/releases/download/v$SINGBOX_VERSION/$name.tar.gz"
+          echo "$SINGBOX_SHA256  $dir/$name.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$dir/$name.tar.gz" -C "$dir" "$name/sing-box"
+          # Built as the runner's user, run as root.
+          PB_REAL_TOR_TEST=1 PB_TOR_SINGBOX="$dir/$name/sing-box" \
+            PB_TOR_CLIENT="$PWD/target/aarch64-apple-darwin/release/parabellum" \
+            CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" \
+            cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test tor_apps 2>&1 | tee ci-logs/tor-apps.log
+      # The test gives the network back itself; this is for the case where it was killed.
+      - name: Tor mode test, network given back
+        if: always()
+        run: |
+          for anchor in com.apple/240.ParabellumTor com.apple/230.ParabellumTorTest; do
+            sudo pfctl -a "$anchor" -F rules || true
+          done
+          sudo pkill -9 -f '^/private/var/db/pb tor ' || true
+          networksetup -listallnetworkservices | tail -n +2 | while read -r service; do
+            if [[ "$(networksetup -getdnsservers "$service")" == 127.0.0.1 ]]; then
+              sudo networksetup -setdnsservers "$service" empty
+            fi
+          done
