@@ -18,6 +18,8 @@ path = "src/main.rs"
 pb-core = { workspace = true }
 pb-privacy = { workspace = true }
 pb-transfer = { workspace = true }
+# `tor off` without the daemon.
+pb-vpn = { workspace = true }
 tokio = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true }

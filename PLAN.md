@@ -331,9 +331,9 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T103 · Mode Tor : daemon, CLI, désinstallation**
+- [x] **T103 · Mode Tor : daemon, CLI, désinstallation**
   - Goal: `parabellum tor status|on|off|add|remove` pilote le service avec approbation administrateur pour ce qui affaiblit la protection, le VPN et le mode Voyage ne le contredisent pas, le mode sans échec reste fermé et la désinstallation rend le réseau.
-  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/tor.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-daemon/src/daemon.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/travel.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/tor.rs`, `scripts/uninstall.sh`
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/tor.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-daemon/src/daemon.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/travel.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/commands.rs`, `crates/pb-cli/src/tor.rs`, `crates/pb-cli/src/tor/offline.rs`, `crates/pb-cli/src/protect.rs`, `crates/pb-cli/src/format.rs`, `crates/pb-daemon/src/vpn.rs`, `crates/pb-daemon/src/ipc.rs`, `crates/pb-vpn/src/torapps/`, `scripts/uninstall.sh`, `docs/TOR-MODE.md`
   - Done test: `cargo test -p pb-daemon --lib tor::tests::vpn_and_tor_exclude_each_other -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
   - Model: opus
   - Security review: oui

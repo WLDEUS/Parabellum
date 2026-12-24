@@ -121,14 +121,20 @@ pub async fn recover_net_cut(paths: &Paths) {
 }
 
 /// Tor mode, first thing at daemon startup, once the single-instance lock is held: an armed mode is closed again
-/// before anything can go out. `enabled` = `tor.enabled`; pass true when the configuration could not be read, false
-/// removes the rules.
+/// before anything can go out. A mode that has worked stays closed whatever the configuration says, only
+/// [`torapps::TorApps::disable`] opens it. `enabled` = `tor.enabled` (true when unreadable) decides for an activation
+/// interrupted before its end: false removes its rules.
 pub async fn recover_tor_guard(paths: &Paths, enabled: bool) {
     let sys: Arc<dyn sys::System> = Arc::new(sys::RealSystem::new());
     torapps::recover(sys, &paths.vpn_dir(), enabled).await;
 }
 
-/// Uninstallation, daemon stopped: remove the rules of the Tor mode and stop what it left running.
+/// The rules of the Tor mode are in force, or will be again at the next start of the daemon.
+pub fn tor_guard_armed(paths: &Paths) -> bool {
+    torapps::guard::armed_on_disk(&paths.vpn_dir())
+}
+
+/// Daemon stopped (uninstallation, `parabellum tor off` without a daemon): remove the rules of the Tor mode and stop what it left running.
 pub async fn release_tor_guard(paths: &Paths) -> Result<(), VpnError> {
     let sys: Arc<dyn sys::System> = Arc::new(sys::RealSystem::new());
     torapps::release(sys, &paths.vpn_dir()).await

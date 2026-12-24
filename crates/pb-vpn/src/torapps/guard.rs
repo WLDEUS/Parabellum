@@ -3,7 +3,8 @@
 //!
 //! `tor-guard.json` is written before the rules and erased after them: while it exists the mode is armed, and the
 //! rules are put back first thing by every daemon start, after a restart of the Mac too. An unreadable record
-//! counts as armed. Nothing here opens the network but [`Guard::release`].
+//! counts as armed, whatever the configuration says. Nothing here opens the network but [`Guard::release`], which
+//! first notes in the record that it was asked for: a record that could not be erased does not close anything again.
 
 use crate::fsutil;
 use crate::killswitch::{
@@ -38,6 +39,9 @@ pub(super) struct GuardRecord {
     /// Where the chosen applications were moved while they ran, by path.
     #[serde(default, deserialize_with = "or_default")]
     pub places: Places,
+    /// The removal of the rules was asked for: the record only remains because it could not be erased.
+    #[serde(default)]
+    pub released: bool,
 }
 
 pub(super) type Places = BTreeMap<String, Vec<String>>;
@@ -46,6 +50,14 @@ pub(super) type Places = BTreeMap<String, Vec<String>>;
 fn or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Places, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// Same answer as [`Guard::armed`] after [`Guard::load`].
+pub(crate) fn armed_on_disk(dir: &Path) -> bool {
+    match fsutil::read_json::<GuardRecord>(&dir.join(STATE_FILE)) {
+        Ok(r) => r.is_some_and(|r| !r.released),
+        Err(_) => true,
+    }
 }
 
 /// Anchor rules (pure). `interface`: the TUN of our running sing-box.
@@ -100,7 +112,7 @@ impl Guard {
         self.dir.join(STATE_FILE)
     }
 
-    /// Read the record left on disk; true when armed.
+    /// Read the record left on disk; true when there is one.
     pub fn load(&mut self) -> bool {
         self.record = match fsutil::read_json(&self.state_path()) {
             Ok(r) => r,
@@ -113,6 +125,7 @@ impl Guard {
                     proven: true,
                     fake_range: 0,
                     places: Places::new(),
+                    released: false,
                 })
             }
         };
@@ -122,11 +135,13 @@ impl Guard {
     }
 
     pub fn armed(&self) -> bool {
-        self.record.is_some()
+        self.record.as_ref().is_some_and(|r| !r.released)
     }
 
     pub fn proven(&self) -> bool {
-        self.record.as_ref().is_some_and(|r| r.proven)
+        self.record
+            .as_ref()
+            .is_some_and(|r| r.proven && !r.released)
     }
 
     fn save(&self) -> Result<(), VpnError> {
@@ -155,7 +170,7 @@ impl Guard {
 
     /// Write the record, before any rule is loaded.
     pub fn arm(&mut self) -> Result<(), VpnError> {
-        if self.record.is_some() {
+        if self.armed() {
             return Ok(());
         }
         self.record = Some(GuardRecord {
@@ -165,6 +180,7 @@ impl Guard {
             proven: false,
             fake_range: 0,
             places: Places::new(),
+            released: false,
         });
         self.save().inspect_err(|_| self.record = None)
     }
@@ -285,17 +301,23 @@ impl Guard {
         Ok(())
     }
 
+    fn mark_released(&mut self, released: bool) {
+        if let Some(rec) = &mut self.record {
+            rec.released = released;
+            self.save_later();
+        }
+    }
+
     /// Flush the rules, release pf, then forget the record. On failure everything stays armed.
     pub async fn release(&mut self) -> Result<(), VpnError> {
         self.loaded = Loaded::Unknown;
-        self.pfctl_ok(&["-a", ANCHOR, "-F", "rules"])
-            .await
-            .map_err(|e| {
-                failed(format!(
-                    "Retrait du coupe-circuit Tor impossible : {e}. Réessayez, ou lancez : \
-                     sudo pfctl -a {ANCHOR} -F rules"
-                ))
-            })?;
+        self.mark_released(true);
+        if let Err(e) = self.pfctl_ok(&["-a", ANCHOR, "-F", "rules"]).await {
+            self.mark_released(false);
+            return Err(failed(format!(
+                "Retrait du coupe-circuit Tor impossible : {e}. Réessayez."
+            )));
+        }
         if let Some(token) = self.record.take().and_then(|r| r.token) {
             // An unknown token (restart, `pfctl -d`) is not an error.
             if let Err(e) = self.pfctl_ok(&["-X", &token]).await {
@@ -305,7 +327,7 @@ impl Guard {
         self.unsaved = false;
         let _ = fsutil::remove(&self.dir.join(RULES_FILE));
         if let Err(e) = fsutil::remove(&self.state_path()) {
-            // The next start releases it again, the configuration saying that the mode is off.
+            // Marked: the next start releases it again.
             tracing::error!(error = %e, "Tor guard record not erased");
         }
         Ok(())

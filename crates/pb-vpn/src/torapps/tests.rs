@@ -763,14 +763,57 @@ async fn startup_closes_again_first() {
     next.disable().await.unwrap();
     assert_eq!(s.mac.rules(), "");
 
-    // Nothing armed: nothing touched. Mode off in the configuration: rules removed.
+    // Nothing armed: nothing touched.
     let calls = s.mac.fake.count(PFCTL, &[]);
     recover(s.mac.clone(), &s.paths.vpn_dir(), true).await;
     assert_eq!(s.mac.fake.count(PFCTL, &[]), calls);
-    std::fs::write(s.record_path(), "{").unwrap();
-    *s.mac.rules.lock().unwrap() = render(None);
-    recover(s.mac.clone(), &s.paths.vpn_dir(), false).await;
+}
+
+/// The record decides, not the configuration.
+#[tokio::test(start_paused = true)]
+async fn only_a_release_opens_a_proven_mode() {
+    let s = Setup::on().await;
+    s.tor.shutdown().await;
+    let dir = s.paths.vpn_dir();
+    let proven = std::fs::read_to_string(s.record_path()).unwrap();
+    let start = |record: &str| {
+        std::fs::write(s.record_path(), record).unwrap();
+        *s.mac.rules.lock().unwrap() = render(None);
+    };
+    for record in [proven.as_str(), "{"] {
+        start(record);
+        s.mac.rules.lock().unwrap().clear();
+        recover(s.mac.clone(), &dir, false).await;
+        s.mac.assert_closed(false);
+        assert!(guard::armed_on_disk(&dir));
+    }
+    // An activation that never worked, the configuration taken back.
+    start(r#"{"since":1,"proven":false}"#);
+    recover(s.mac.clone(), &dir, false).await;
     assert!(s.mac.rules().is_empty() && !s.record_path().exists());
+    // Turned off, but the record could not be erased.
+    for enabled in [false, true] {
+        start(r#"{"since":1,"proven":true,"released":true}"#);
+        assert!(!guard::armed_on_disk(&dir));
+        recover(s.mac.clone(), &dir, enabled).await;
+        assert!(s.mac.rules().is_empty() && !s.record_path().exists());
+    }
+
+    // Refused by pf: closed at the next start too, until it works.
+    start(&proven);
+    s.mac.pf_broken.store(true, Ordering::SeqCst);
+    let tor = Setup::service(&s.paths, &s.mac, &s.hooks);
+    tor.disable().await.unwrap_err();
+    assert!(!s.record().unwrap().released && guard::armed_on_disk(&dir));
+    s.mac.pf_broken.store(false, Ordering::SeqCst);
+    tor.disable().await.unwrap();
+    assert!(s.mac.rules().is_empty() && !guard::armed_on_disk(&dir));
+
+    // A mark left behind does not weaken the next activation.
+    start(r#"{"since":1,"proven":true,"released":true}"#);
+    tor.enable(&s.apps).await.unwrap();
+    let record = s.record().unwrap();
+    assert!(record.proven && !record.released);
 }
 
 #[tokio::test(start_paused = true)]

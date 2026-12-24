@@ -29,6 +29,8 @@ pub mod audit;
 pub mod travel;
 // ----- Panic button -----
 pub mod panic;
+// ----- Tor mode -----
+pub mod tor;
 // ----- Mac identity traces -----
 pub mod identity;
 

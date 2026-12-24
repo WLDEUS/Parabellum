@@ -138,6 +138,22 @@ pub async fn start(ctx: &Arc<Ctx>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(svc.run(ctx.config_rx(), ctx.shutdown_rx()))
 }
 
+/// `vpn_connect`, and travel mode. Never next to the Tor mode.
+pub async fn connect(ctx: &Arc<Ctx>) -> Result<VpnStatus, IpcError> {
+    let _exclusion = ctx.tor.exclusion.lock().await;
+    crate::tor::refuse_vpn(ctx)?;
+    service(ctx)?.connect().await.map_err(err)
+}
+
+/// `vpn_key_use`: going back to the profile is always possible.
+pub async fn key_use(ctx: &Arc<Ctx>, id: Option<&str>) -> Result<VpnStatus, IpcError> {
+    let _exclusion = ctx.tor.exclusion.lock().await;
+    if id.is_some() {
+        crate::tor::refuse_vpn(ctx)?;
+    }
+    service(ctx)?.key_use(id).await.map_err(err)
+}
+
 /// `set_network_trust` and the alert action.
 pub async fn set_network_trust(
     ctx: &Arc<Ctx>,

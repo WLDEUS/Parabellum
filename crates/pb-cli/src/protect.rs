@@ -97,6 +97,13 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
         Command::Panic {
             action: PanicCmd::Restore,
         } => Request::PanicRestoreNetwork,
+        // ----- Tor mode -----
+        Command::Tor {
+            action: Some(TorCmd::Off),
+        } => Request::TorDisable,
+        Command::Tor {
+            action: Some(TorCmd::Remove { .. }),
+        } => Request::TorRemoveApp { path: s() },
         // ----- Mac identity traces -----
         Command::Identity {
             action: Some(IdentityCmd::Off),

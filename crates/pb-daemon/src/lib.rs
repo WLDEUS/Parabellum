@@ -13,6 +13,7 @@
 //! - [`vpn`] / [`privacy`]: glue to pb-vpn (VPN, kill switch, network guard) and pb-privacy (GDPR requests,
 //!   breaches, aliases),
 //! - [`panic`]: panic button (network cut),
+//! - [`tor`]: Tor mode for chosen applications,
 //! - [`system`], [`setup`]: platform helpers, directories, logging, config file.
 
 pub mod actions;
@@ -51,6 +52,8 @@ pub mod store;
 pub mod system;
 // ----- Travel mode -----
 pub mod travel;
+// ----- Tor mode -----
+pub mod tor;
 // ----- Mac identity traces -----
 pub mod identity;
 pub mod virustotal;

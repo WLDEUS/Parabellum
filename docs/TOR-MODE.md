@@ -67,14 +67,19 @@ noms (DNS) ───┴→ dnscrypt-proxy (listes de blocage) → sing-box : adr
 
 ```sh
 parabellum tor status
-parabellum tor add /Applications/Firefox.app
+sudo parabellum tor add /Applications/Firefox.app
 sudo parabellum tor remove /Applications/Firefox.app
-parabellum tor on
+sudo parabellum tor on
 sudo parabellum tor off
 ```
 
-Service en panne et Internet bloqué : redémarrer le Mac, ou
-`sudo pfctl -a com.apple/240.ParabellumTor -F rules`.
+La ligne de commande demande `sudo` parce que n'importe quel programme peut la lancer. Dans l'app, activer le mode et
+ajouter une app se font sans mot de passe ; désactiver et retirer une app le demandent. Sans `sudo`, `status` masque les
+noms des apps.
+
+Service en panne et Internet bloqué : `sudo parabellum tor off` fonctionne aussi sans lui. La commande arrête le service,
+retire le coupe-circuit, désactive le mode dans la configuration et relance le service. Redémarrer le Mac ou vider l'ancre
+pf à la main ne suffit pas : le service repose les règles à chaque démarrage, même si la configuration est perdue.
 
 ## Contrat technique
 

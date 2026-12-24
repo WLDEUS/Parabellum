@@ -18,7 +18,7 @@
 pub mod apps;
 pub mod client;
 pub mod config;
-mod guard;
+pub(crate) mod guard;
 #[cfg(test)]
 mod tests;
 mod webkit;
@@ -83,18 +83,20 @@ fn engine_dir(vpn_dir: &Path) -> PathBuf {
     vpn_dir.join("tor")
 }
 
-/// Startup, before anything else: `enabled` puts the rules of an armed mode back, otherwise they are removed. What
+/// Startup, before anything else: the rules of a mode that has worked are put back, `enabled` or not. Those of an
+/// activation interrupted before its end are only with `enabled`, otherwise they are removed, as after a release. What
 /// a previous daemon left running is stopped, but not a sing-box that would be all that is left to protect.
-pub(crate) async fn recover(sys: Arc<dyn System>, vpn_dir: &Path, enabled: bool) {
+pub async fn recover(sys: Arc<dyn System>, vpn_dir: &Path, enabled: bool) {
     if !sys.is_macos() {
         return;
     }
     let mut guard = Guard::new(sys.clone(), vpn_dir);
     let mut closed = true;
     if guard.load() {
-        closed = !enabled;
+        let keep = guard.proven() || (enabled && guard.armed());
+        closed = !keep;
         for _ in 0..3 {
-            let res = if enabled {
+            let res = if keep {
                 guard.apply(None).await
             } else {
                 guard.release().await
@@ -104,7 +106,7 @@ pub(crate) async fn recover(sys: Arc<dyn System>, vpn_dir: &Path, enabled: bool)
                     closed = true;
                     break;
                 }
-                Err(e) => tracing::error!(error = %e, enabled, "Tor guard recovery"),
+                Err(e) => tracing::error!(error = %e, keep, "Tor guard recovery"),
             }
         }
     }

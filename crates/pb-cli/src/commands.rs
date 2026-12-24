@@ -172,7 +172,7 @@ fn emit<T: Serialize>(
     Ok(())
 }
 
-fn absolute(p: &Path) -> Result<String, CliError> {
+pub(crate) fn absolute(p: &Path) -> Result<String, CliError> {
     let abs = if p.is_absolute() {
         p.to_path_buf()
     } else {
@@ -222,6 +222,10 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
     // Panic button: takes a failed connection too, to say how to get the network back.
     if let Command::Panic { action } = &cli.command {
         return crate::panic::run(cli, io, connect(cli), *action);
+    }
+    // Tor mode: same, it may have closed the network.
+    if let Command::Tor { action } = &cli.command {
+        return crate::tor::run(cli, io, connect(cli), action.as_ref());
     }
     let mut c = connect(cli)?;
     match &cli.command {
@@ -675,6 +679,8 @@ fn execute(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
         Command::Document(args) => return crate::document::command::run(cli, io, args),
         // Panic button (handled above, before connecting).
         Command::Panic { action } => return crate::panic::run(cli, io, Ok(c), *action),
+        // Tor mode (handled above, before connecting).
+        Command::Tor { action } => return crate::tor::run(cli, io, Ok(c), action.as_ref()),
     }
     Ok(EXIT_OK)
 }
