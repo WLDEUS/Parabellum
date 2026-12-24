@@ -108,6 +108,8 @@ jobs:
         timeout-minutes: 25
         run: |
           sudo systemctl mask tor.service tor@default.service
+          # The image's package list goes stale: the versions it names leave the mirrors.
+          sudo apt-get update
           sudo apt-get install -y --no-install-recommends tor
           scripts/test-transfer-tor.sh 2>&1 | tee ci-logs/private-tor.log
       - name: no embedded malware signatures in release artifacts

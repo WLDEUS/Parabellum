@@ -1,5 +1,6 @@
 //! Making a key: addresses, passphrase, `ssh-keygen`, files of the USB key.
 
+use super::guest::GUEST_PORT;
 use crate::sys::{System, SSH_KEYGEN};
 use crate::VpnError;
 use base64::Engine;
@@ -22,6 +23,22 @@ const MAX_KEY_FILE: u64 = 16 * 1024;
 const LAUNCHER_SH: &str = include_str!("demarrer.sh");
 const LAUNCHER_CMD: &str = include_str!("demarrer.cmd");
 const README: &str = include_str!("lisez-moi.txt");
+const GUEST_SH: &str = include_str!("invite.sh");
+const GUEST_CMD: &str = include_str!("invite.cmd");
+const GUEST_README: &str = include_str!("invite-lisez-moi.txt");
+/// Before [`README`], for a one-time key.
+const README_ONCE: &str = "\
+CLÉ À USAGE UNIQUE / ONE-TIME KEY
+=================================
+
+Cette clé ne sert qu'une fois : après la première connexion réussie, elle est refusée.
+La connexion en cours continue ; une fois terminée, demandez une autre clé.
+
+This key works only once: after the first successful connection, it is refused.
+The connection in progress goes on; once it is over, ask for another key.
+
+
+";
 
 // ---------------------------------------------------------------------------------------------
 // Addresses
@@ -380,32 +397,65 @@ pub fn usb_files(
     addresses: &[Address],
     socks_port: u16,
     account: &str,
+    once: bool,
 ) -> Vec<VpnKeyFile> {
+    let render = |template: &str| {
+        render(template, addresses, account)
+            .replace("@PORT_PROXY@", &socks_port.to_string())
+            .replace("@UNE_FOIS@", if once { "1" } else { "0" })
+    };
+    let readme = [if once { README_ONCE } else { "" }, README].concat();
+    files(
+        key,
+        host_public,
+        render(LAUNCHER_SH),
+        &render(LAUNCHER_CMD),
+        readme,
+    )
+}
+
+/// Same for a guest key: the launchers open a browser that goes through this Mac.
+pub fn guest_files(
+    key: &GeneratedKey,
+    host_public: &str,
+    addresses: &[Address],
+    account: &str,
+) -> Vec<VpnKeyFile> {
+    let render = |template: &str| {
+        render(template, addresses, account).replace("@PORT_INVITE@", &GUEST_PORT.to_string())
+    };
+    let (unix, windows) = (render(GUEST_SH), render(GUEST_CMD));
+    files(key, host_public, unix, &windows, GUEST_README.to_string())
+}
+
+fn render(template: &str, addresses: &[Address], account: &str) -> String {
     let targets: Vec<String> = addresses
         .iter()
         .map(|a| format!("{}@{}", a.host, a.port))
         .collect();
-    let render = |template: &str| {
-        template
-            .replace("@ADRESSES@", &targets.join(" "))
-            .replace("@PORT_PROXY@", &socks_port.to_string())
-            .replace("@COMPTE@", account)
-    };
+    template
+        .replace("@ADRESSES@", &targets.join(" "))
+        .replace("@COMPTE@", account)
+}
+
+fn files(
+    key: &GeneratedKey,
+    host_public: &str,
+    unix: String,
+    windows: &str,
+    readme: String,
+) -> Vec<VpnKeyFile> {
     let file = |name: &str, content: String, executable: bool| VpnKeyFile {
         path: format!("Cle-VPN/{name}"),
         content,
         executable,
     };
-    let unix = render(LAUNCHER_SH);
-    let windows = render(LAUNCHER_CMD)
-        .lines()
-        .flat_map(|l| [l, "\r\n"])
-        .collect();
+    let windows = windows.lines().flat_map(|l| [l, "\r\n"]).collect();
     vec![
         file("Demarrer-Mac.command", unix.clone(), true),
         file("demarrer-linux.sh", unix, true),
         file("Demarrer-Windows.cmd", windows, false),
-        file("LISEZ-MOI.txt", README.into(), false),
+        file("LISEZ-MOI.txt", readme, false),
         file("donnees/cle", key.private.clone(), false),
         file("donnees/cle.pub", format!("{}\n", key.public), false),
         file("donnees/hote", format!("parabellum {host_public}\n"), false),
@@ -487,7 +537,7 @@ mod tests {
     fn usb_files_are_rendered() {
         let addrs =
             parse_addresses(&["192.0.2.7".into(), "[2001:db8::1]:22".into()], 8822).unwrap();
-        let files = usb_files(&key(), FAKE_PUBLIC_KEY, &addrs, 17081, "_sshd");
+        let files = usb_files(&key(), FAKE_PUBLIC_KEY, &addrs, 17081, "_sshd", false);
         let get = |p: &str| {
             files
                 .iter()
@@ -507,7 +557,7 @@ mod tests {
         assert_eq!(cmd.matches('\n').count(), cmd.matches("\r\n").count());
         assert!(!cmd.contains("\r\r"));
         for f in &files {
-            for p in ["@ADRESSES@", "@PORT_PROXY@", "@COMPTE@"] {
+            for p in ["@ADRESSES@", "@PORT_PROXY@", "@COMPTE@", "@UNE_FOIS@"] {
                 assert!(!f.content.contains(p), "{}", f.path);
             }
         }
@@ -515,6 +565,38 @@ mod tests {
             get("donnees/hote").content,
             format!("parabellum {FAKE_PUBLIC_KEY}\n")
         );
+        assert!(sh.content.contains("once=0\n"));
+        assert!(cmd.contains("set \"ONCE=0\"\r\n"));
+
+        let once = usb_files(&key(), FAKE_PUBLIC_KEY, &addrs, 17081, "_sshd", true);
+        assert_eq!(once.len(), files.len());
+        assert!(once[0].content.contains("once=1\n"));
+        assert!(once[2].content.contains("set \"ONCE=1\"\r\n"));
+        assert_eq!(once[3].content, format!("{README_ONCE}{README}"));
+    }
+
+    #[test]
+    fn guest_files_are_rendered() {
+        let addrs = parse_addresses(&["192.0.2.7".into()], 8822).unwrap();
+        let files = guest_files(&key(), FAKE_PUBLIC_KEY, &addrs, "_sshd");
+        let paths = |f: &[VpnKeyFile]| f.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        let exit = usb_files(&key(), FAKE_PUBLIC_KEY, &addrs, 17081, "_sshd", true);
+        assert_eq!(paths(&files), paths(&exit));
+        let (sh, cmd) = (&files[0].content, &files[2].content);
+        assert!(sh.contains("-L \"127.0.0.1:$port:127.0.0.1:17090\" -p \"$2\" -l _sshd -- \"$1\""));
+        assert!(cmd.contains("-L 127.0.0.1:%PORT%:127.0.0.1:17090 -p %3 -l _sshd %2\r\n"));
+        for f in &files {
+            for p in ["@ADRESSES@", "@PORT_INVITE@", "@COMPTE@"] {
+                assert!(!f.content.contains(p), "{}", f.path);
+            }
+        }
+        for launcher in [sh, cmd] {
+            assert!(launcher.is_ascii());
+            assert!(launcher.contains("192.0.2.7@8822"));
+            // Never `ssh -R`, never the usual profile of the person.
+            assert!(!launcher.contains(" -R "));
+            assert!(launcher.contains("--user-data-dir=") && launcher.contains("-profile"));
+        }
     }
 
     #[tokio::test]

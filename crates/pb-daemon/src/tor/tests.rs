@@ -412,6 +412,8 @@ async fn vpn_and_tor_exclude_each_other() {
         label: "x".into(),
         addresses: vec![],
         expires_days: None,
+        kind: Default::default(),
+        once: false,
     };
     refused(call(&rig, key).await, "mode Tor");
     for mode in [VpnMode::Always, VpnMode::UntrustedNetworks] {

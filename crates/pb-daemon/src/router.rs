@@ -573,11 +573,21 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             label,
             addresses,
             expires_days,
+            kind,
+            once,
         } => {
             crate::tor::refuse_vpn(ctx)?;
             json(
                 &crate::vpn::service(ctx)?
-                    .key_create(&label, &addresses, expires_days)
+                    .key_create_with(
+                        &label,
+                        &addresses,
+                        pb_vpn::vpnkey::KeyOptions {
+                            days: expires_days,
+                            kind,
+                            once,
+                        },
+                    )
                     .await
                     .map_err(crate::vpn::err)?,
             )
@@ -1287,6 +1297,51 @@ mod tests {
         assert!(manual_snapshot_allowed(
             t0 + MANUAL_SNAPSHOT_INTERVAL + std::time::Duration::from_secs(1)
         ));
+    }
+
+    /// The refusal is pb-vpn's: it reaches the client as a bad request and nothing is chosen.
+    #[tokio::test]
+    async fn guest_key_is_not_an_exit() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        std::fs::create_dir_all(paths.vpn_dir()).unwrap();
+        let keys = serde_json::json!({ "listen_port": 8822, "keys": [{
+            "id": "0123abcd",
+            "label": "Invite",
+            "public_key":
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "fingerprint": format!("SHA256:{}", "a".repeat(43)),
+            "socks_port": 0,
+            "created_at": 0,
+            "expires_at": 4_000_000_000_i64,
+            "kind": "guest",
+            "once": true,
+        }]});
+        std::fs::write(paths.vpn_dir().join("keys.json"), keys.to_string()).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths.clone(),
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        let hooks = crate::vpn::DaemonVpnHooks::new(&ctx);
+        let _ = ctx.vpn.set(pb_vpn::VpnService::new(paths, hooks));
+        let admin = Peer {
+            uid: 0,
+            pid: None,
+            exe: None,
+            can_mutate: true,
+            admin: true,
+            cli: false,
+        };
+        let use_key = Request::VpnKeyUse {
+            key_id: Some("0123abcd".into()),
+        };
+        let e = handle(&ctx, &admin, use_key).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BadRequest, "{}", e.message);
+        assert!(e.message.contains("invité"), "{}", e.message);
     }
 
     #[test]

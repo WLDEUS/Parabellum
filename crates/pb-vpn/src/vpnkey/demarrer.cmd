@@ -46,16 +46,29 @@ mkdir "%WORK%" || exit /b 1
 copy /y "%DATA%\cle" "%WORK%\cle" >nul || goto stop
 copy /y "%DATA%\hote" "%WORK%\hote" >nul || goto stop
 cd /d "%WORK%"
+rem 1 : cle a usage unique, plus aucun essai apres une connexion reussie. / one-time key, no retry after it.
+set "ONCE=@UNE_FOIS@"
+set "LOG=-o LogLevel=ERROR"
+if "%ONCE%"=="1" set "LOG=-E ssh.log -o LogLevel=VERBOSE"
 echo   Le code de la cle est demande a chaque connexion. / The passphrase is asked at each connection.
 
 :loop
 for %%T in (@ADRESSES@) do for /f "tokens=1,2 delims=@" %%A in ("%%T") do (
-  if exist "%DATA%\cle" "%SSH%" -N -T -F none -i cle -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o UserKnownHostsFile=hote -o GlobalKnownHostsFile=hote -o HostKeyAlias=parabellum -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UpdateHostKeys=no -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o LogLevel=ERROR -R 127.0.0.1:@PORT_PROXY@ -p %%B -l @COMPTE@ %%A
+  if exist "%DATA%\cle" "%SSH%" -N -T -F none -i cle -o IdentitiesOnly=yes -o IdentityAgent=none -o PreferredAuthentications=publickey -o UserKnownHostsFile=hote -o GlobalKnownHostsFile=hote -o HostKeyAlias=parabellum -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UpdateHostKeys=no -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes %LOG% -R 127.0.0.1:@PORT_PROXY@ -p %%B -l @COMPTE@ %%A
+  if "%ONCE%"=="1" if exist ssh.log (
+    "%SystemRoot%\System32\findstr.exe" /b /c:"Authenticated to " ssh.log >nul && goto used
+    type ssh.log
+    del ssh.log
+  )
 )
 if not exist "%DATA%\cle" goto stop
 echo   Connexion terminee, nouvel essai dans 5 secondes. / Connection ended, trying again in 5 seconds.
 timeout /t 5 /nobreak >nul
 goto loop
+
+:used
+echo   Cle a usage unique : elle a servi. Demandez-en une autre pour recommencer.
+echo   One-time key: it has been used. Ask for another one to start again.
 
 :stop
 cd /d "%SystemRoot%"

@@ -184,10 +184,7 @@ impl ClamAv {
     fn command(&self, background: bool) -> Result<std::process::Command, &'static str> {
         let ids = spawn_ids(current_euid(), self.run_as)?;
         let mut cmd = proc::background_command(&self.binary, background);
-        if let Some((uid, gid)) = ids {
-            use std::os::unix::process::CommandExt;
-            cmd.uid(uid).gid(gid);
-        }
+        pb_identity::run_as_ids(&mut cmd, ids);
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("LC_ALL", "C");

@@ -728,10 +728,9 @@ pub async fn execute(ctx: &Arc<Ctx>, cancel: &AtomicBool) -> Result<RunOutput, S
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::from(child_stderr))
-        .kill_on_drop(true)
-        // std drops every supplementary group when switching from root (setgroups(0)).
-        .uid(user.uid)
-        .gid(gid);
+        .kill_on_drop(true);
+    // Only the user's own group: no supplementary group is kept.
+    pb_identity::run_as(cmd.as_std_mut(), user.uid, gid);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("lancement impossible : {e}"))?;

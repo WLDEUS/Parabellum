@@ -947,9 +947,8 @@ async fn write_as_user(path: &Path, content: &[u8], uid: u32, gid: u32) -> bool 
     .stdin(std::process::Stdio::piped())
     .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::null())
-    .kill_on_drop(true)
-    .uid(uid)
-    .gid(gid);
+    .kill_on_drop(true);
+    pb_identity::run_as(cmd.as_std_mut(), uid, gid);
     let Ok(mut child) = cmd.spawn() else {
         return false;
     };
@@ -975,12 +974,8 @@ async fn remove_canaries(ctx: &Arc<Ctx>) {
         if let Some(gid) = crate::system::user_gid(user.uid) {
             for c in &list {
                 let mut cmd = tokio::process::Command::new("/bin/rm");
-                cmd.arg("-f")
-                    .arg(&c.path)
-                    .env_clear()
-                    .uid(user.uid)
-                    .gid(gid)
-                    .kill_on_drop(true);
+                cmd.arg("-f").arg(&c.path).env_clear().kill_on_drop(true);
+                pb_identity::run_as(cmd.as_std_mut(), user.uid, gid);
                 let _ = tokio::time::timeout(Duration::from_secs(10), cmd.status()).await;
             }
         }

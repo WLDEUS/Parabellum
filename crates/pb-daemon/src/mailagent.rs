@@ -471,9 +471,7 @@ impl LazyOllama {
             .kill_on_drop(true)
             // Own process group: stop() and Drop kill the model runner with it.
             .process_group(0);
-        if let Some((uid, gid)) = ids {
-            cmd.uid(uid).gid(gid);
-        }
+        pb_identity::run_as_ids(cmd.as_std_mut(), ids);
         let child = cmd
             .spawn()
             .map_err(|e| format!("lancement d'Ollama : {e}"))?;
@@ -651,9 +649,8 @@ async fn write_notes() {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .uid(user.uid)
-        .gid(gid);
+        .kill_on_drop(true);
+    pb_identity::run_as(cmd.as_std_mut(), user.uid, gid);
     match tokio::time::timeout(Duration::from_secs(60), cmd.status()).await {
         Ok(Ok(s)) if s.success() => tracing::debug!("mail agent notes written"),
         Ok(Ok(s)) => tracing::warn!(code = ?s.code(), "mail agent notes failed"),

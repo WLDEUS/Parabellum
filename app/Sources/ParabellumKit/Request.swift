@@ -121,8 +121,10 @@ public enum Request: Sendable, Equatable {
     // VPN keys (the key is `key_id` on the wire: `id` is the envelope's request number)
     /// → `VpnKeyStatus`
     case vpnKeyStatus
-    /// Admin. → `VpnKeyBundle`
-    case vpnKeyCreate(label: String, addresses: [String], expiresDays: Int? = nil)
+    /// Admin. A guest key is always a one-time key. → `VpnKeyBundle`
+    case vpnKeyCreate(
+        label: String, addresses: [String], expiresDays: Int? = nil, kind: VpnKeyKind = .exit, once: Bool = false
+    )
     /// Admin. → `null`
     case vpnKeyRevoke(id: String)
     /// Exit through this key; nil = back to the imported VPN profile. Admin. → `VpnStatus`
@@ -501,10 +503,13 @@ public enum Request: Sendable, Equatable {
             o["profile"] = .string(profile)
         case .vpnKeyStatus:
             break
-        case let .vpnKeyCreate(label, addresses, expiresDays):
+        case let .vpnKeyCreate(label, addresses, expiresDays, kind, once):
             o["label"] = .string(label)
             o["addresses"] = .array(addresses.map { JSONValue.string($0) })
             if let expiresDays { o["expires_days"] = .int(Int64(expiresDays)) }
+            // Daemon defaults (exit, not one-time) are left out.
+            if kind != .exit { o["kind"] = .string(kind.rawValue) }
+            if once { o["once"] = .bool(true) }
         case let .vpnKeyRevoke(id):
             o["key_id"] = .string(id)
         case let .vpnKeyUse(id):

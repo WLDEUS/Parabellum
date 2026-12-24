@@ -611,7 +611,8 @@ pub enum VpnCmd {
         #[arg(value_enum)]
         state: OnOff,
     },
-    /// Clés VPN : une clé USB qui fait d'un autre ordinateur la sortie Internet du Mac (sudo).
+    /// Clés VPN : une clé USB qui fait d'un autre ordinateur la sortie Internet du Mac, ou le fait
+    /// naviguer à travers le Mac (sudo).
     Key {
         #[command(subcommand)]
         action: Option<VpnKeyCmd>,
@@ -623,6 +624,9 @@ pub enum VpnKeyCmd {
     /// Clés existantes et leur état (défaut, sudo).
     List,
     /// Créer une clé et l'écrire sur un support (sudo). Le code n'est affiché qu'une fois.
+    ///
+    /// Sans option : clé de sortie, l'ordinateur où on la branche devient la sortie Internet du Mac.
+    /// Avec --guest : clé invité, cet ordinateur navigue à travers le Mac et son trafic sort en votre nom.
     Create {
         /// Nom de la clé (reste sur ce Mac).
         #[arg(value_name = "NOM")]
@@ -633,11 +637,18 @@ pub enum VpnKeyCmd {
         /// Adresse où l'autre ordinateur joint ce Mac (répétable ; défaut : adresse du domicile).
         #[arg(long = "address", value_name = "HÔTE[:PORT]")]
         addresses: Vec<String>,
-        /// Durée de validité en jours (défaut 90, au plus 365).
+        /// Durée de validité en jours (défaut 1 à usage unique, 90 sinon ; au plus 365).
         #[arg(long, value_name = "N")]
         days: Option<u32>,
+        /// Clé invité, à usage unique : navigation à travers le Mac, sans accès au Mac ni au réseau local.
+        /// Le trafic de l'invité sort au nom du propriétaire du Mac.
+        #[arg(long)]
+        guest: bool,
+        /// Usage unique : la première connexion réussie consomme la clé.
+        #[arg(long)]
+        once: bool,
     },
-    /// Utiliser une clé comme sortie du VPN (sudo).
+    /// Utiliser une clé comme sortie du VPN (sudo ; pas une clé invité).
     Use {
         /// Identifiant de la clé (parabellum vpn key).
         id: String,
