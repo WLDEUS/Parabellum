@@ -228,6 +228,18 @@ public enum Request: Sendable, Equatable {
     /// Admin. → `PanicStatus`
     case panicRestoreNetwork
 
+    // Tor mode
+    /// → `TorStatus`
+    case torStatus
+    /// Turns DNS blocking on too. Answers once the tunnel is open or everything has been undone. → `TorStatus`
+    case torEnable
+    /// The applications connect directly again. Admin. → `TorStatus`
+    case torDisable
+    /// `path`: absolute path of the `.app`. → `TorStatus`
+    case torAddApp(path: String)
+    /// The application connects directly again. Admin. → `TorStatus`
+    case torRemoveApp(path: String)
+
     // Traces of this Mac
     /// Names of the Mac, Bonjour setting, kind of Wi-Fi address. → `IdentityStatus`
     case identityStatus
@@ -343,6 +355,12 @@ public enum Request: Sendable, Equatable {
         case .panicStatus: return "panic_status"
         case .panicCutNetwork: return "panic_cut_network"
         case .panicRestoreNetwork: return "panic_restore_network"
+        // Tor mode
+        case .torStatus: return "tor_status"
+        case .torEnable: return "tor_enable"
+        case .torDisable: return "tor_disable"
+        case .torAddApp: return "tor_add_app"
+        case .torRemoveApp: return "tor_remove_app"
         // Traces of this Mac
         case .identityStatus: return "identity_status"
         case .identityMask: return "identity_mask"
@@ -374,6 +392,9 @@ public enum Request: Sendable, Equatable {
         // Panic button
         case .panicStatus:
             return false
+        // Tor mode
+        case .torStatus:
+            return false
         case let .privacyGetProfile(reveal):
             return reveal
         default:
@@ -403,6 +424,9 @@ public enum Request: Sendable, Equatable {
             return true
         // Panic button
         case .panicRestoreNetwork:
+            return true
+        // Tor mode
+        case .torDisable, .torRemoveApp:
             return true
         // Traces of this Mac
         case .identityRestore:
@@ -463,6 +487,11 @@ public enum Request: Sendable, Equatable {
         // Panic button
         case .panicStatus, .panicCutNetwork, .panicRestoreNetwork:
             break
+        // Tor mode
+        case .torStatus, .torEnable, .torDisable:
+            break
+        case let .torAddApp(path), let .torRemoveApp(path):
+            o["path"] = .string(path)
         // Traces of this Mac
         case .identityStatus, .identityRestore:
             break

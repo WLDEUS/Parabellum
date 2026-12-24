@@ -301,6 +301,34 @@ fn travel_status() -> TravelStatus {
     }
 }
 
+// ----- Tor mode -----
+fn tor_status() -> TorStatus {
+    TorStatus {
+        enabled: true,
+        state: TorState::Reconnecting,
+        percent: 45,
+        apps: vec![
+            TorAppInfo {
+                path: "/Applications/Firefox.app".into(),
+                name: "Firefox".into(),
+                uses_webkit: false,
+                missing: false,
+            },
+            TorAppInfo {
+                path: "/Applications/Ancienne.app".into(),
+                name: "Ancienne".into(),
+                uses_webkit: true,
+                missing: true,
+            },
+        ],
+        uncovered: vec![TorUncovered {
+            app: "Firefox".into(),
+            path: "/usr/bin/git".into(),
+        }],
+        message: Some("Tor : réseau injoignable".into()),
+    }
+}
+
 // ----- Mac identity traces -----
 fn identity_status() -> IdentityStatus {
     IdentityStatus {
@@ -591,6 +619,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     w(
         "travel_status_default",
         serde_json::to_value(TravelStatus::default())?,
+    )?;
+    // ----- Tor mode -----
+    w("tor_status", serde_json::to_value(tor_status())?)?;
+    w(
+        "tor_status_default",
+        serde_json::to_value(TorStatus::default())?,
+    )?;
+    std::fs::write(
+        dir.join("tor_event.jsonl"),
+        serde_json::to_string(&DaemonEvent::Tor(tor_status()))? + "\n",
     )?;
     // ----- Mac identity traces -----
     w("identity_status", serde_json::to_value(identity_status())?)?;
