@@ -121,8 +121,10 @@ public enum Request: Sendable, Equatable {
     // VPN keys (the key is `key_id` on the wire: `id` is the envelope's request number)
     /// → `VpnKeyStatus`
     case vpnKeyStatus
-    /// Admin. → `VpnKeyBundle`
-    case vpnKeyCreate(label: String, addresses: [String], expiresDays: Int? = nil)
+    /// Admin. A guest key is always a one-time key. → `VpnKeyBundle`
+    case vpnKeyCreate(
+        label: String, addresses: [String], expiresDays: Int? = nil, kind: VpnKeyKind = .exit, once: Bool = false
+    )
     /// Admin. → `null`
     case vpnKeyRevoke(id: String)
     /// Exit through this key; nil = back to the imported VPN profile. Admin. → `VpnStatus`
@@ -231,6 +233,18 @@ public enum Request: Sendable, Equatable {
     case panicCutNetwork
     /// Admin. → `PanicStatus`
     case panicRestoreNetwork
+
+    // Tor mode
+    /// → `TorStatus`
+    case torStatus
+    /// Turns DNS blocking on too. Answers once the tunnel is open or everything has been undone. → `TorStatus`
+    case torEnable
+    /// The applications connect directly again. Admin. → `TorStatus`
+    case torDisable
+    /// `path`: absolute path of the `.app`. → `TorStatus`
+    case torAddApp(path: String)
+    /// The application connects directly again. Admin. → `TorStatus`
+    case torRemoveApp(path: String)
 
     // Traces of this Mac
     /// Names of the Mac, Bonjour setting, kind of Wi-Fi address. → `IdentityStatus`
@@ -349,6 +363,12 @@ public enum Request: Sendable, Equatable {
         case .panicStatus: return "panic_status"
         case .panicCutNetwork: return "panic_cut_network"
         case .panicRestoreNetwork: return "panic_restore_network"
+        // Tor mode
+        case .torStatus: return "tor_status"
+        case .torEnable: return "tor_enable"
+        case .torDisable: return "tor_disable"
+        case .torAddApp: return "tor_add_app"
+        case .torRemoveApp: return "tor_remove_app"
         // Traces of this Mac
         case .identityStatus: return "identity_status"
         case .identityMask: return "identity_mask"
@@ -380,6 +400,9 @@ public enum Request: Sendable, Equatable {
         // Panic button
         case .panicStatus:
             return false
+        // Tor mode
+        case .torStatus:
+            return false
         case let .privacyGetProfile(reveal):
             return reveal
         default:
@@ -409,6 +432,9 @@ public enum Request: Sendable, Equatable {
             return true
         // Panic button
         case .panicRestoreNetwork:
+            return true
+        // Tor mode
+        case .torDisable, .torRemoveApp:
             return true
         // Traces of this Mac
         case .identityRestore:
@@ -469,6 +495,11 @@ public enum Request: Sendable, Equatable {
         // Panic button
         case .panicStatus, .panicCutNetwork, .panicRestoreNetwork:
             break
+        // Tor mode
+        case .torStatus, .torEnable, .torDisable:
+            break
+        case let .torAddApp(path), let .torRemoveApp(path):
+            o["path"] = .string(path)
         // Traces of this Mac
         case .identityStatus, .identityRestore:
             break
@@ -478,10 +509,13 @@ public enum Request: Sendable, Equatable {
             o["profile"] = .string(profile)
         case .vpnKeyStatus:
             break
-        case let .vpnKeyCreate(label, addresses, expiresDays):
+        case let .vpnKeyCreate(label, addresses, expiresDays, kind, once):
             o["label"] = .string(label)
             o["addresses"] = .array(addresses.map { JSONValue.string($0) })
             if let expiresDays { o["expires_days"] = .int(Int64(expiresDays)) }
+            // Daemon defaults (exit, not one-time) are left out.
+            if kind != .exit { o["kind"] = .string(kind.rawValue) }
+            if once { o["once"] = .bool(true) }
         case let .vpnKeyRevoke(id):
             o["key_id"] = .string(id)
         case let .vpnKeyUse(id):

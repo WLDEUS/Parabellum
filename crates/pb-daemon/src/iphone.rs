@@ -774,12 +774,11 @@ impl Runner<'_> {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::from(child_stderr))
-            .kill_on_drop(true)
-            .uid(self.user.uid)
-            .gid(self.gid);
+            .kill_on_drop(true);
         if let Some(pw) = password {
             cmd.env(ENV_PASSWORD, pw);
         }
+        pb_identity::run_as(cmd.as_std_mut(), self.user.uid, self.gid);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("lancement de MVT impossible : {e}"))?;

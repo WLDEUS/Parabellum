@@ -3,6 +3,27 @@ import Foundation
 // Mirrors the VPN key types of `crates/pb-core/src/model.rs` (same conventions as Models.swift), and writes
 // the files of a new key on the chosen drive.
 
+/// What the computer a VPN key is started on does.
+public enum VpnKeyKind: String, TolerantEnum {
+    /// It becomes this Mac's Internet exit.
+    case exit
+    /// It browses the Internet through this Mac.
+    case guest
+    case unknown
+    public static let fallback: VpnKeyKind = .unknown
+    public init(from decoder: Decoder) throws { self = try Self.decodeTolerantly(from: decoder) }
+}
+
+/// What a key is doing, in the order the CLI tests it.
+public enum VpnKeyState: Sendable, Hashable {
+    case connected
+    /// One-time key already used: no new connection is accepted.
+    case used
+    /// One-time key still waiting for its only connection.
+    case waiting
+    case idle
+}
+
 /// A VPN key known by this Mac (the private key itself is never stored here).
 public struct VpnKeyInfo: Codable, Sendable, Hashable, Identifiable {
     /// 8 lowercase hex characters.
@@ -18,6 +39,11 @@ public struct VpnKeyInfo: Codable, Sendable, Hashable, Identifiable {
     public let socksPort: UInt16
     /// Chosen as the Internet exit.
     public let inUse: Bool
+    public let kind: VpnKeyKind
+    /// The first successful connection uses the key up.
+    public let once: Bool
+    /// When a one-time key was used; the connection in progress goes on.
+    public let usedAt: Int64?
 
     public var expiresDate: Date { Date(unixSeconds: expiresAt) }
     public var lastSeenDate: Date? { lastSeen.map(Date.init(unixSeconds:)) }
@@ -25,14 +51,39 @@ public struct VpnKeyInfo: Codable, Sendable, Hashable, Identifiable {
 
     public func isExpired(now: Date = Date()) -> Bool { expiresDate <= now }
 
+    public func state(now: Date = Date()) -> VpnKeyState {
+        if connected { return .connected }
+        if usedAt != nil { return .used }
+        if once && !isExpired(now: now) { return .waiting }
+        return .idle
+    }
+
     enum CodingKeys: String, CodingKey {
-        case id, label, connected
+        case id, label, connected, kind, once
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case peerIp = "peer_ip"
         case lastSeen = "last_seen"
         case socksPort = "socks_port"
         case inUse = "in_use"
+        case usedAt = "used_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decode(String.self, forKey: .label)
+        createdAt = try c.decode(Int64.self, forKey: .createdAt)
+        expiresAt = try c.decode(Int64.self, forKey: .expiresAt)
+        connected = try c.decode(Bool.self, forKey: .connected)
+        peerIp = try c.decodeIfPresent(String.self, forKey: .peerIp)
+        lastSeen = try c.decodeIfPresent(Int64.self, forKey: .lastSeen)
+        socksPort = try c.decode(UInt16.self, forKey: .socksPort)
+        inUse = try c.decode(Bool.self, forKey: .inUse)
+        // Absent from an older daemon: a lasting exit key.
+        kind = try c.decodeIfPresent(VpnKeyKind.self, forKey: .kind) ?? .exit
+        once = try c.decodeIfPresent(Bool.self, forKey: .once) ?? false
+        usedAt = try c.decodeIfPresent(Int64.self, forKey: .usedAt)
     }
 }
 
@@ -68,6 +119,11 @@ public struct VpnKeyBundle: Codable, Sendable, Hashable {
     public let passphrase: String
     public let addresses: [String]
     public let files: [VpnKeyFile]
+
+    /// An older daemon ignores `kind` and `once` and creates a lasting exit key: not the one asked for.
+    public func matches(kind: VpnKeyKind, once: Bool) -> Bool {
+        key.kind == kind && key.once == once
+    }
 }
 
 public enum VpnKeyWriteError: Error, Equatable, LocalizedError {

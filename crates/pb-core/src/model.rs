@@ -976,6 +976,63 @@ pub struct VpnStatus {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TorState {
+    #[default]
+    Off,
+    /// The chosen applications are blocked until Tor is ready.
+    Starting,
+    /// Tor has been joined. It says nothing of this very moment: the client does not notice a network that is down.
+    Connected,
+    /// Tor was connected and no longer is: the chosen applications are blocked meanwhile.
+    Reconnecting,
+    /// See `TorStatus::message`. While `enabled`, the network stays blocked and the daemon keeps retrying.
+    Error,
+}
+
+/// An application sent through Tor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TorAppInfo {
+    pub path: String,
+    pub name: String,
+    /// Shows pages with WebKit: Apple's shared network service goes through Tor too, Safari included.
+    pub uses_webkit: bool,
+    /// The application is no longer there.
+    pub missing: bool,
+}
+
+/// A program started by a chosen application, outside its bundle: it is NOT sent through Tor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TorUncovered {
+    /// Name of the chosen application.
+    pub app: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TorStatus {
+    pub enabled: bool,
+    pub state: TorState,
+    /// Progress of the connection to Tor, 0..=100.
+    pub percent: u8,
+    pub apps: Vec<TorAppInfo>,
+    pub uncovered: Vec<TorUncovered>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// What the computer a VPN key is started on does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VpnKeyKind {
+    /// It becomes this Mac's Internet exit.
+    #[default]
+    Exit,
+    /// It browses the Internet through this Mac.
+    Guest,
+}
+
 /// A VPN key: a USB key that turns the computer it is started on into this Mac's Internet exit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VpnKeyInfo {
@@ -995,6 +1052,14 @@ pub struct VpnKeyInfo {
     pub socks_port: u16,
     /// Chosen as the VPN exit.
     pub in_use: bool,
+    #[serde(default)]
+    pub kind: VpnKeyKind,
+    /// One-time key: the first successful connection uses it up.
+    #[serde(default)]
+    pub once: bool,
+    /// When a one-time key was used: no new connection is accepted, the one in progress goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -2648,7 +2713,16 @@ mod tests {
         assert!(!d.contains("abcd-efgh") && !d.contains("PRIVATE"));
         let v = serde_json::to_value(&b).unwrap();
         assert!(v["key"].get("peer_ip").is_none());
+        assert!(v["key"].get("used_at").is_none());
+        assert_eq!(v["key"]["kind"], "exit");
         assert_eq!(serde_json::from_value::<VpnKeyBundle>(v).unwrap(), b);
+    }
+
+    #[test]
+    fn vpn_key_info_of_an_older_daemon_is_read() {
+        let old = r#"{"id":"0000000a","label":"b","created_at":1,"expires_at":2,"connected":false,"socks_port":17080,"in_use":false}"#;
+        let k: VpnKeyInfo = serde_json::from_str(old).unwrap();
+        assert_eq!((k.kind, k.once, k.used_at), (VpnKeyKind::Exit, false, None));
     }
 
     #[test]

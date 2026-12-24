@@ -23,7 +23,7 @@ struct Banner: Identifiable, Equatable {
 /// Sidebar sections of the main window.
 enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case dashboard, scan, alerts, quarantine, behavior, intelligence
-    case network, vpn, lan
+    case network, vpn, tor, lan
     case persistence, devices, permissions, cleaning
     case privacy, identity, vault, transfer
     case components, report, settings
@@ -34,7 +34,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     var group: SidebarGroup {
         switch self {
         case .dashboard, .scan, .alerts, .quarantine, .behavior, .intelligence: return .protection
-        case .network, .vpn, .lan: return .network
+        case .network, .vpn, .tor, .lan: return .network
         case .persistence, .devices, .permissions, .cleaning: return .system
         case .privacy, .identity, .vault, .transfer: return .privacy
         case .components, .report, .settings: return .maintenance
@@ -51,6 +51,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .devices: return String(localized: "Périphériques")
         case .network: return String(localized: "Réseau & pubs")
         case .vpn: return String(localized: "VPN")
+        case .tor: return String(localized: "Mode Tor")
         case .behavior: return String(localized: "Vols & rançongiciels")
         case .privacy: return String(localized: "Vie privée")
         case .components: return String(localized: "Composants")
@@ -76,6 +77,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .devices: return "cable.connector"
         case .network: return "network.badge.shield.half.filled"
         case .vpn: return "lock.shield"
+        case .tor: return "point.3.connected.trianglepath.dotted"
         case .behavior: return "eye.trianglebadge.exclamationmark"
         case .privacy: return "hand.raised"
         case .components: return "puzzlepiece.extension"
@@ -244,6 +246,7 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var travel = TravelStore(model: self)
     @ObservationIgnored private(set) lazy var panic = PanicStore(model: self)
     @ObservationIgnored private(set) lazy var macTraces = IdentityStore(model: self)
+    @ObservationIgnored private(set) lazy var tor = TorStore(model: self)
     // Activity report (period picker, PDF export).
     @ObservationIgnored private(set) lazy var reports = ReportStore(model: self)
 
@@ -529,6 +532,8 @@ final class AppModel {
             upsert(entry, into: &quarantine)
         case .vpn(let newStatus):
             vpnStatus = newStatus
+        case .tor(let torStatus):
+            tor.apply(torStatus)
         case .lan(let lanStatus):
             lan.apply(lanStatus)
         case .dailyReport(let summary):

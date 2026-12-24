@@ -4,7 +4,7 @@ use pb_core::config::Config;
 use pb_core::paths::{Paths, ROOT_ENV};
 use pb_daemon::daemon::watchdog::{ForceStop, Limits, Watchdog};
 use pb_daemon::daemon::{self, DaemonOptions};
-use pb_daemon::{adapters, setup, system};
+use pb_daemon::{adapters, setup, system, tor};
 use std::process::ExitCode;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -117,7 +117,11 @@ fn main() -> ExitCode {
                 .enable_all()
                 .build()
             {
-                rt.block_on(restore_dns_fail_open(&paths));
+                rt.block_on(async {
+                    // The Tor mode, on the contrary, stays closed.
+                    pb_vpn::recover_tor_guard(&paths, tor::wanted_at_start(&paths)).await;
+                    restore_dns_fail_open(&paths).await;
+                });
             }
         }
         return ExitCode::FAILURE;
@@ -162,7 +166,10 @@ fn main() -> ExitCode {
         let watchdog = Watchdog::spawn(Limits::default(), Some(force_stop(&paths, dev_mode)));
         let stop = watch_signals(&paths, &watchdog);
         if !dev_mode {
-            // First step once the instance lock is held: a kill switch left by a crash must not keep the
+            // First step once the instance lock is held: a Tor mode that was on is closed again before anything
+            // goes out. A stop or a failure of this start leaves it closed.
+            pb_vpn::recover_tor_guard(&paths, tor::wanted_at_start(&paths)).await;
+            // Then the opposite: a kill switch left by a crash must not keep the
             // Mac offline while (or if) the rest of the startup runs.
             pb_vpn::recover_kill_switch(&paths).await;
             // The panic button's cut, on the contrary, outlives the daemon until the Mac restarts.

@@ -42,6 +42,8 @@ public struct Config: Codable, Sendable, Hashable {
     public var travel = TravelConfig()
     /// Morning report (dashboard, notification, local AI summary).
     public var dailyReport = DailyReportConfig()
+    /// Read-only here: the daemon ignores it in `set_config`, only the `tor_*` commands change it.
+    public var tor = TorConfig()
 
     public init() {}
 
@@ -61,6 +63,7 @@ public struct Config: Codable, Sendable, Hashable {
         // Travel mode
         case travel
         case dailyReport = "daily_report"
+        case tor
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,6 +95,7 @@ public struct Config: Codable, Sendable, Hashable {
         permissionsAudit = try c.decodeOr(.permissionsAudit, permissionsAudit)
         // Travel mode
         travel = try c.decodeOr(.travel, travel)
+        tor = try c.decodeOr(.tor, tor)
     }
 
     /// Same rules as `Config::validate` in Rust (messages in French). Empty = valid.
@@ -219,6 +223,25 @@ public struct ScanConfig: Codable, Sendable, Hashable {
         clamdIdleMinutes = try c.decodeOr(.clamdIdleMinutes, clamdIdleMinutes)
         isolation = try c.decodeOr(.isolation, isolation)
         watchSkipDirs = try c.decodeOr(.watchSkipDirs, watchSkipDirs)
+    }
+}
+
+/// Tor mode for chosen applications (`[tor]`). `get_config` hides the paths: the real list is in `TorStatus`.
+public struct TorConfig: Codable, Sendable, Hashable {
+    public var enabled: Bool = false
+    public var apps: [String] = []
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, apps
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeOr(.enabled, enabled)
+        apps = try c.decodeOr(.apps, apps)
     }
 }
 

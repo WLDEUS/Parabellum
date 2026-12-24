@@ -291,9 +291,8 @@ async fn run_resolver(ctx: &Arc<Ctx>, clients: &[String]) -> Result<Vec<AppIdent
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .uid(user.uid)
-        .gid(gid);
+        .kill_on_drop(true);
+    pb_identity::run_as(cmd.as_std_mut(), user.uid, gid);
     let out = tokio::time::timeout(RESOLVE_TIMEOUT, cmd.output())
         .await
         .map_err(|_| "délai dépassé".to_string())?

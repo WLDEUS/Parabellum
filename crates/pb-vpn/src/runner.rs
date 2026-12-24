@@ -4,7 +4,7 @@
 
 use crate::fsutil;
 use crate::netprobe::utun_interfaces;
-use crate::sys::{ProcessHandle, System};
+use crate::sys::{ProcessHandle, System, CMD_TIMEOUT, IFCONFIG};
 use crate::VpnError;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -46,6 +46,70 @@ pub struct SingBoxRunner {
     before: Vec<String>,
     interface: Option<String>,
     started: Option<Instant>,
+    /// Address the new interface must carry (`None`: any new `utun*` is taken for ours).
+    tun_address: Option<&'static str>,
+}
+
+/// `utun*` interfaces carrying the IPv4 address `ip` (`ifconfig -a`).
+fn utuns_with_address(out: &str, ip: &str) -> Vec<String> {
+    let mut current = None;
+    let mut found = Vec::new();
+    for line in out.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            current = line.split_once(':').map(|(name, _)| name);
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        if let (Some("inet"), Some(addr), Some(name)) = (words.next(), words.next(), current) {
+            if addr == ip && name.starts_with("utun") {
+                found.push(name.to_string());
+            }
+        }
+    }
+    found
+}
+
+/// Remember a child process so that [`stop_stale`] finds it after a crash.
+pub(crate) fn record_pid(path: &Path, pid: u32, binary: &Path) {
+    let rec = PidRecord {
+        pid: pid as i32,
+        binary: binary.to_path_buf(),
+    };
+    if let Err(e) = fsutil::write_json(path, &rec) {
+        tracing::warn!(error = %e, file = %path.display(), "cannot write pid file");
+    }
+}
+
+/// Is the process recorded in `path` running?
+pub(crate) fn is_recorded_running(sys: &dyn System, path: &Path) -> bool {
+    let rec: Option<PidRecord> = fsutil::read_json(path).ok().flatten();
+    rec.is_some_and(|r| sys.process_runs(r.pid, &r.binary))
+}
+
+/// Terminate the process left by a previous daemon run (pid file `path`).
+pub(crate) async fn stop_stale(sys: &dyn System, path: &Path) {
+    let rec: Option<PidRecord> = fsutil::read_json(path).ok().flatten();
+    let Some(rec) = rec else {
+        return;
+    };
+    if sys.process_runs(rec.pid, &rec.binary) {
+        tracing::warn!(
+            pid = rec.pid,
+            binary = %rec.binary.display(),
+            "stale process from a previous run: stopping it"
+        );
+        sys.signal(rec.pid, libc::SIGTERM);
+        for _ in 0..50 {
+            if !sys.process_runs(rec.pid, &rec.binary) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if sys.process_runs(rec.pid, &rec.binary) {
+            sys.signal(rec.pid, libc::SIGKILL);
+        }
+    }
+    let _ = fsutil::remove(path);
 }
 
 /// Last meaningful lines of the log (ANSI codes stripped).
@@ -75,6 +139,23 @@ impl SingBoxRunner {
             before: vec![],
             interface: None,
             started: None,
+            tun_address: None,
+        }
+    }
+
+    /// Only recognise an interface carrying this IPv4 address.
+    pub(crate) fn with_tun_address(mut self, ip: &'static str) -> Self {
+        self.tun_address = Some(ip);
+        self
+    }
+
+    async fn candidates(&self) -> Vec<String> {
+        let Some(ip) = self.tun_address else {
+            return utun_interfaces(self.sys.as_ref()).await;
+        };
+        match self.sys.run(IFCONFIG, &["-a"], CMD_TIMEOUT).await {
+            Ok(o) => utuns_with_address(&o.stdout, ip),
+            Err(_) => vec![],
         }
     }
 
@@ -122,13 +203,7 @@ impl SingBoxRunner {
             .await
             .map_err(VpnError::Failed)?;
         if let Some(pid) = proc.pid() {
-            let rec = PidRecord {
-                pid: pid as i32,
-                binary: binary.to_path_buf(),
-            };
-            if let Err(e) = fsutil::write_json(&self.dir.join(PID_FILE), &rec) {
-                tracing::warn!(error = %e, "cannot write sing-box pid file");
-            }
+            record_pid(&self.dir.join(PID_FILE), pid, binary);
         }
         self.proc = Some(proc);
         self.interface = None;
@@ -158,7 +233,7 @@ impl SingBoxRunner {
                 interface: i.clone(),
             };
         }
-        let now = utun_interfaces(self.sys.as_ref()).await;
+        let now = self.candidates().await;
         if let Some(new) = now.iter().find(|i| !self.before.contains(i)) {
             self.interface = Some(new.clone());
             return RunnerState::Running {
@@ -214,28 +289,7 @@ impl SingBoxRunner {
 
     /// A sing-box left by a previous daemon run (pid file) is terminated.
     pub async fn recover_stale(&self) {
-        let path = self.dir.join(PID_FILE);
-        let rec: Option<PidRecord> = fsutil::read_json(&path).ok().flatten();
-        let Some(rec) = rec else {
-            return;
-        };
-        if self.sys.process_runs(rec.pid, &rec.binary) {
-            tracing::warn!(
-                pid = rec.pid,
-                "stale sing-box from a previous run: stopping it"
-            );
-            self.sys.signal(rec.pid, libc::SIGTERM);
-            for _ in 0..50 {
-                if !self.sys.process_runs(rec.pid, &rec.binary) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            if self.sys.process_runs(rec.pid, &rec.binary) {
-                self.sys.signal(rec.pid, libc::SIGKILL);
-            }
-        }
-        let _ = fsutil::remove(&path);
+        stop_stale(self.sys.as_ref(), &self.dir.join(PID_FILE)).await;
     }
 }
 
@@ -274,6 +328,14 @@ mod tests {
         assert!(p.terminated.load(Ordering::SeqCst));
         assert!(!d.path().join(PID_FILE).exists());
         assert_eq!(r.poll().await, RunnerState::NotRunning);
+    }
+
+    #[test]
+    fn interface_is_recognised_by_its_address() {
+        let out = "en0: flags=8863<UP> mtu 1500\n\tinet 198.18.0.1 netmask 0xffffff00\n\
+                   utun3: flags=8051<UP> mtu 1380\n\tinet6 fe80::1%utun3 prefixlen 64\n\tinet 10.8.0.2 --> 10.8.0.1\n\
+                   utun5: flags=8051<UP> mtu 9000\n\tinet 198.18.0.1 --> 198.18.0.1 netmask 0xfffffffc\n";
+        assert_eq!(utuns_with_address(out, "198.18.0.1"), ["utun5"]);
     }
 
     #[tokio::test]

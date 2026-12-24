@@ -5,7 +5,8 @@
 //!   macOS system DNS to the local proxy (originals saved first in `dns/saved-dns.json`) and restores it.
 //! - [`DnsSupervisor`]: runs and health-checks dnscrypt-proxy, **fails open** (restores the original DNS)
 //!   when it stops answering, re-applies when healthy, follows network-service changes. With
-//!   `dns.private_relay` it runs the proxy through relays and falls back to direct encrypted DNS.
+//!   `dns.private_relay` it runs the proxy through relays and falls back to direct encrypted DNS. With
+//!   `tor.enabled` the proxy only filters, and hands every other query to the sing-box of the Tor mode.
 //!
 //! Daemon integration:
 //! ```text
@@ -46,6 +47,8 @@ pub const BLOCKED_NAMES_FILE: &str = "blocked-names.txt";
 pub const ALLOWED_NAMES_FILE: &str = "allowed-names.txt";
 /// `dns/dnscrypt-proxy.toml`
 pub const PROXY_CONFIG_FILE: &str = "dnscrypt-proxy.toml";
+/// `dns/forwarding-rules.txt`: where the proxy sends every query in Tor mode.
+pub const FORWARDING_RULES_FILE: &str = "forwarding-rules.txt";
 /// `dns/saved-dns.json` (original DNS servers; read by the uninstall script too).
 pub const SAVED_DNS_FILE: &str = "saved-dns.json";
 /// `dns/lists-state.json`

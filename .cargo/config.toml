@@ -1,0 +1,5 @@
+# liblzma (pulled in by Arti) built from its bundled source. Otherwise its build script takes the one Homebrew has on
+# the build machine, and the CLI then needs /opt/homebrew/opt/xz: it does not start on a Mac without it, and where it
+# is there, a folder the user can write to provides code to a program run as root.
+[env]
+LZMA_API_STATIC = "1"

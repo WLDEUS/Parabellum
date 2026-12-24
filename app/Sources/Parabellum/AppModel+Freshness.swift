@@ -172,7 +172,7 @@ extension AppModel {
         case .transfer:
             // Nothing to load: its state lives in the store.
             break
-        case .intelligence, .lan, .permissions, .cleaning, .vault, .identity:
+        case .intelligence, .lan, .permissions, .cleaning, .vault, .identity, .tor:
             if force { freshness.invalidate(prefix: section.rawValue) }
             switch section {
             case .intelligence: await intelligence.load()
@@ -180,6 +180,7 @@ extension AppModel {
             case .permissions: await permissionsAudit.load()
             case .cleaning: await cleaning.load()
             case .identity: await macTraces.load()
+            case .tor: await tor.load()
             default: await vault.load()
             }
         }
@@ -196,7 +197,7 @@ extension AppModel {
     static let prefetchBatches: [[SidebarSection]] = [
         [.dashboard, .quarantine, .persistence],
         [.devices, .network, .behavior],
-        [.vpn, .privacy, .report],
+        [.vpn, .tor, .privacy, .report],
         [.settings, .scan, .alerts, .components],
         [.intelligence, .lan, .permissions, .cleaning, .vault, .identity],
     ]

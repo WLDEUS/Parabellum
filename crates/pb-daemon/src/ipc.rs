@@ -589,6 +589,7 @@ pub fn event_is_sensitive(ev: &DaemonEvent) -> bool {
 fn redact_event(ev: DaemonEvent) -> DaemonEvent {
     match ev {
         DaemonEvent::Vpn(s) => DaemonEvent::Vpn(pb_core::ipc::hide_vpn_status(s)),
+        DaemonEvent::Tor(s) => DaemonEvent::Tor(pb_core::ipc::hide_tor_status(s)),
         other => other,
     }
 }

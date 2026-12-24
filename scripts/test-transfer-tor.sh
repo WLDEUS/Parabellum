@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test a whole file transfer (crates/pb-transfer) over a private Tor network on this machine: 3 directory
-# authorities and 6 relays, all on 127.0.0.1. Nothing leaves the machine. About one minute, build excluded.
+# Test a whole file transfer and the SOCKS proxy of the Tor mode (crates/pb-transfer) over a private Tor network on this machine: 3 directory
+# authorities and 6 relays, all on 127.0.0.1. Nothing leaves the machine. About two minutes, build excluded.
 # Usage: scripts/test-transfer-tor.sh
 #   PB_TEST_TOR_PORT=25000   first of the 110 or so ports used
 # Needs `tor` and `tor-gencert` (Debian/Ubuntu: apt install tor; macOS: brew install tor).
@@ -9,7 +9,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 readonly AUTHORITIES=3 RELAYS=6
-readonly TEST=transfer_over_a_private_tor_network
+readonly TESTS=(transfer_over_a_private_tor_network proxy_over_a_private_tor_network)
 base=${PB_TEST_TOR_PORT:-25000}
 
 for tool in tor tor-gencert cargo; do
@@ -22,7 +22,7 @@ if ! [[ "$base" =~ ^[1-9][0-9]{3,4}$ ]] || ((base < 1024 || base > 65000)); then
 fi
 
 cd "$PB_REPO_ROOT"
-echo "==> compilation du test"
+echo "==> compilation des tests"
 cargo test --locked -p pb-transfer --features test-network --test private_tor --no-run
 
 net=$(mktemp -d "${TMPDIR:-/tmp}/pb-tor.XXXXXX")
@@ -121,6 +121,8 @@ for node in "$net"/a?; do
     done
 done
 
-echo "==> transfert"
-PB_TEST_TOR_NET="$net" cargo test --locked -p pb-transfer --features test-network --test private_tor -- \
-    --ignored --nocapture --exact "$TEST"
+for test in "${TESTS[@]}"; do
+    echo "==> $test"
+    PB_TEST_TOR_NET="$net" cargo test --locked -p pb-transfer --features test-network --test private_tor -- \
+        --ignored --nocapture --exact "$test"
+done

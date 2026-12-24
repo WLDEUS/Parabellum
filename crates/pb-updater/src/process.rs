@@ -141,8 +141,9 @@ where
         .kill_on_drop(true);
     #[cfg(unix)]
     if let Some((uid, gid)) = as_user {
-        // std drops supplementary groups (setgroups(0)) before setgid/setuid when started as root.
-        cmd.gid(gid).uid(uid).current_dir("/");
+        // Only the owner's own group: no supplementary group is kept.
+        cmd.current_dir("/");
+        pb_identity::run_as(cmd.as_std_mut(), uid, gid);
     }
     let mut child = cmd
         .spawn()

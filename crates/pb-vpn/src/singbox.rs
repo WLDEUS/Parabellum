@@ -12,6 +12,7 @@
 //! - VPN key ([`build_key_config`]): the exit is the local SOCKS5 proxy opened by the key's SSH session. TCP only
 //!   (UDP is refused), and the remote computer's address stays outside the TUN: the SSH replies would
 //!   otherwise loop into the tunnel they carry.
+//! - Guest key ([`build_guest_config`]): a separate, unprivileged instance, without TUN.
 //! - LAN (`vpn.allow_lan`): private ranges are excluded from the TUN routes and sent direct.
 
 use crate::profile::{Protocol, Tls, Transport, VpnProfile};
@@ -38,6 +39,60 @@ pub const LAN_RANGES_V4: &[&str] = &[
 pub const LAN_RANGES_V6: &[&str] = &["fe80::/10", "fc00::/7", "ff00::/8"];
 /// Public resolver used through the tunnel when Parabellum's DNS blocking is off.
 pub const REMOTE_DOH: &str = "1.1.1.1";
+
+/// What a guest never reaches, besides IPv6 as a whole: this Mac, its network, and everything that is not a public
+/// unicast address (198.18.0.0/15 holds our own TUN).
+pub const GUEST_REFUSED: &[&str] = &[
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+];
+
+/// Proxy of the guest keys: SOCKS5 / HTTP on 127.0.0.1:`port`, TCP only, straight to the system's route (hence the
+/// VPN when it is connected). `refused`: further IPv4 ranges (public addresses of this Mac).
+///
+/// Names are resolved here once; the rules after `resolve` see the addresses that are then dialled (one refused
+/// address refuses them all), so a name cannot change in between. IPv6 is refused as a whole: this Mac and the
+/// devices around it usually have public IPv6 addresses. Nothing is logged: errors would name the sites.
+pub fn build_guest_config(port: u16, refused: &[String]) -> Value {
+    let ranges: Vec<&str> = (GUEST_REFUSED.iter().copied())
+        .chain(refused.iter().map(String::as_str))
+        .collect();
+    json!({
+        "log": {"disabled": true},
+        "dns": {
+            "servers": [{"type": "local", "tag": "dns-system"}],
+            "strategy": "ipv4_only",
+        },
+        "inbounds": [{
+            "type": "mixed", "tag": "guest-in", "listen": "127.0.0.1", "listen_port": port,
+        }],
+        "outbounds": [{"type": "direct", "tag": "direct"}],
+        "route": {
+            "rules": [
+                {"network": "udp", "action": "reject"},
+                {"action": "resolve", "strategy": "ipv4_only"},
+                {"ip_version": 6, "action": "reject"},
+                {"ip_is_private": true, "action": "reject"},
+                {"ip_cidr": ranges, "action": "reject"},
+            ],
+            "final": "direct",
+            "default_domain_resolver": "dns-system",
+        },
+    })
+}
 
 /// Inputs besides the profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -551,6 +606,26 @@ mod tests {
         );
         assert_eq!(c["dns"]["final"], "dns-remote");
         assert_eq!(c["dns"]["servers"][0]["detour"], PROXY_TAG);
+    }
+
+    #[test]
+    fn guest_config() {
+        let c = build_guest_config(17090, &["198.51.99.7/32".into()]);
+        assert_eq!(
+            c["inbounds"],
+            json!([{"type": "mixed", "tag": "guest-in", "listen": "127.0.0.1", "listen_port": 17090}])
+        );
+        assert_eq!(c["outbounds"], json!([{"type": "direct", "tag": "direct"}]));
+        let rules = c["route"]["rules"].as_array().unwrap();
+        // The addresses are only known after `resolve`: every address rule comes later.
+        assert_eq!(rules[0], json!({"network": "udp", "action": "reject"}));
+        assert_eq!(rules[1]["action"], "resolve");
+        assert!(rules[2..].iter().all(|r| r["action"] == "reject"));
+        assert_eq!(rules[2]["ip_version"], 6);
+        let ranges = rules[4]["ip_cidr"].as_array().unwrap();
+        assert_eq!(ranges.len(), GUEST_REFUSED.len() + 1);
+        assert_eq!(ranges.last().unwrap(), "198.51.99.7/32");
+        assert_eq!(c["log"], json!({"disabled": true}));
     }
 
     #[test]
