@@ -45,8 +45,8 @@ final class VisibilityTests: XCTestCase {
     }
 
     func testSettledBreach() throws {
-        let l = try Fixtures.decode([BreachFinding].self, from: "breaches.json")
-        XCTAssertEqual(l.map(\.isHandled), [false, true])
+        XCTAssertEqual(try Fixtures.decode([BreachFinding].self, from: "breaches.json").map(\.isHandled), [false])
+        XCTAssertEqual(try Fixtures.decode([BreachFinding].self, from: "breaches_handled.json").map(\.isHandled), [true])
     }
 
     func testPersonalDataStaysBetweenTheAppAndTheDaemon() {

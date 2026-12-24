@@ -997,26 +997,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     w(
         "breaches",
-        serde_json::to_value(vec![
-            BreachFinding {
-                email: "c.m@example.com".into(),
-                breach: "ExampleShop".into(),
-                breach_date: Some("2024-05-01".into()),
-                data_classes: vec!["Email addresses".into(), "Passwords".into()],
-                first_seen: 1_793_000_000,
-                new: true,
-                handled_at: None,
-            },
-            BreachFinding {
-                email: "c.m@example.com".into(),
-                breach: "OldForum".into(),
-                breach_date: Some("2016".into()),
-                data_classes: vec!["Usernames".into()],
-                first_seen: 1_792_000_000,
-                new: false,
-                handled_at: Some(1_793_500_000),
-            },
-        ])?,
+        serde_json::to_value(vec![BreachFinding {
+            email: "c.m@example.com".into(),
+            breach: "ExampleShop".into(),
+            breach_date: Some("2024-05-01".into()),
+            data_classes: vec!["Email addresses".into(), "Passwords".into()],
+            first_seen: 1_793_000_000,
+            new: true,
+            handled_at: None,
+        }])?,
+    )?;
+    w(
+        "breaches_handled",
+        serde_json::to_value(vec![BreachFinding {
+            email: "c.m@example.com".into(),
+            breach: "OldForum".into(),
+            breach_date: Some("2016".into()),
+            data_classes: vec!["Usernames".into()],
+            first_seen: 1_792_000_000,
+            new: false,
+            handled_at: Some(1_793_500_000),
+        }])?,
     )?;
     w(
         "visibility_report",

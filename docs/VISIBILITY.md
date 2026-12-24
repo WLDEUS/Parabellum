@@ -50,7 +50,8 @@ attend.
 sites, les noms sont comparés en minuscules, lettres et chiffres seulement.
 
 **Contenu inconnu** : le service ne dit pas ce qui a fuité, ou cite une donnée que Parabellum ne sait pas classer.
-Une réponse inattendue du service est une erreur, jamais « aucune fuite », et une fuite annoncée sans nom est gardée.
+Une réponse inattendue du service est une erreur, jamais « aucune fuite », et une fuite annoncée sans nom est gardée
+(plusieurs fuites sans nom pour une même adresse comptent pour une seule).
 
 ## À faire, dans cet ordre
 
