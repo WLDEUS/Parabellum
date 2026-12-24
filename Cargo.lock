@@ -3973,6 +3973,7 @@ dependencies = [
  "pb-core",
  "pb-dns",
  "pb-engine",
+ "pb-identity",
  "pb-intel",
  "pb-monitor",
  "pb-privacy",
@@ -4018,6 +4019,7 @@ dependencies = [
  "libc",
  "memmap2",
  "pb-core",
+ "pb-identity",
  "pb-ml",
  "plist",
  "serde",
@@ -4031,6 +4033,14 @@ dependencies = [
  "walkdir",
  "yara-x",
  "zip",
+]
+
+[[package]]
+name = "pb-identity"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -4161,6 +4171,7 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "pb-core",
+ "pb-identity",
  "plist",
  "regex",
  "reqwest",
@@ -4186,6 +4197,7 @@ dependencies = [
  "libc",
  "once_cell",
  "pb-core",
+ "pb-identity",
  "percent-encoding",
  "regex",
  "reqwest",

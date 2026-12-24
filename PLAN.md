@@ -352,6 +352,13 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: non
 
+- [x] **T19 · Programmes auxiliaires : un seul utilitaire pour changer d'identité**
+  - Goal: Tous les programmes que le service lance sous un autre compte passent par un même utilitaire (crate `pb-identity`) qui fixe la liste des groupes au seul groupe du compte, change de groupe puis de compte et vérifie le résultat avant de lancer le programme.
+  - Files: `Cargo.toml`, `Cargo.lock`, `crates/pb-identity/Cargo.toml`, `crates/pb-identity/src/lib.rs`, `crates/pb-engine/Cargo.toml`, `crates/pb-daemon/Cargo.toml`, `crates/pb-updater/Cargo.toml`, `crates/pb-engine/src/proc.rs`, `crates/pb-engine/src/clamav.rs`, `crates/pb-engine/src/quarantine.rs`, `crates/pb-updater/src/process.rs`, `crates/pb-updater/src/adblock.rs`, `crates/pb-daemon/src/clamd.rs`, `crates/pb-daemon/src/mailagent.rs`, `crates/pb-daemon/src/permissions/mod.rs`, `crates/pb-daemon/src/guard/mod.rs`, `crates/pb-daemon/src/guard/snapshots.rs`, `crates/pb-daemon/src/iphone.rs`, `crates/pb-daemon/src/spyware.rs`, `crates/pb-daemon/src/system.rs`, `crates/pb-monitor/src/user.rs`, `crates/pb-cli/src/protect.rs`, `crates/pb-vpn/Cargo.toml`, `crates/pb-vpn/src/sys.rs`, `fuzz/Cargo.lock`
+  - Done test: `cargo test -p pb-identity --lib tests::child_gets_only_its_own_group -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
 ## Ouverture sûre de documents (docs/SAFE-DOCUMENTS.md)
 
 - [x] **T62 · Convertir un PDF suspect en images dans un processus isolé**
