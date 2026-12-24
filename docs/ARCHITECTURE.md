@@ -74,6 +74,9 @@
 - **Transfert de fichiers par lien** (`crates/pb-transfer`, `docs/TRANSFER.md`) : tout se passe dans la CLI, en tant
   qu'utilisateur, sans passer par le daemon (il analyse seulement le dossier reçu). L'app lance la CLI et lit ses
   événements JSON ; le lien et le mot de passe passent par l'entrée standard, jamais par les arguments.
+- **Mode Tor par application** (`crates/pb-vpn/src/torapps`, `crates/pb-cli/src/tor_proxy.rs`, `docs/TOR-MODE.md`) : sing-box (root)
+  trie les connexions selon l'app et envoie les apps choisies au client Tor (Arti, compte `nobody`, Seatbelt). Une ancre pf
+  coupe tout si sing-box s'arrête ; seule la désactivation la retire.
 - **Suppression définitive** : `vault shred` (réécriture, renommage, suppression via descripteurs `O_NOFOLLOW`), puis
   en option `purge_snapshots` (daemon, admin) : `tmutil deletelocalsnapshots` pour les instantanés pris depuis la
   création la plus ancienne des éléments supprimés. Sur un Mac Apple silicon, le volume de données est chiffré par une

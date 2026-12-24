@@ -1095,3 +1095,70 @@ async fn unlogged_guest_is_cut_at_expiry_while_another_one_browses() {
     assert_eq!(running(&f.sshds()), 0, "both sessions are cut");
     assert!(f.keys.lock().await.open.is_empty());
 }
+
+/// A restart, an update or a revocation that was not saved may leave a valid key next to the Tor mode.
+#[tokio::test(start_paused = true)]
+async fn keys_are_paused_by_the_tor_mode() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![key("0000000a", 17080, now + 9999)], None);
+    let guard = f.root.path().join("vpn/tor-guard.json");
+    std::fs::write(&guard, r#"{"since":1,"proven":true}"#).unwrap();
+    f.keys.recover().await;
+    f.keys.tick().await;
+    assert!(f.listeners().is_empty(), "nothing starts");
+    let s = f.keys.status().await;
+    assert!(!s.listening && s.message.unwrap().contains("en pause"));
+    assert_eq!(f.keys.period().await, ACTIVE_PERIOD);
+
+    std::fs::remove_file(&guard).unwrap();
+    f.keys.tick().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 0));
+    assert!(f.keys.status().await.listening);
+
+    // The rules come while a key is in service.
+    std::fs::write(&guard, "unreadable").unwrap();
+    f.keys.tick().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 1));
+    assert_eq!(f.file("k/authorized_keys"), "");
+    f.keys.tick().await;
+    assert_eq!(f.listeners().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_used_key_is_paused_with_its_session() {
+    let now = now_ts();
+    let once = StoredKey {
+        once: true,
+        ..key("0000000a", 17080, now + 9999)
+    };
+    let f = Fixture::with_store(vec![once], None);
+    f.keys.tick().await;
+    f.sys.listeners.lock().unwrap().insert(17080, FAKE_SSH_UID);
+    f.log(&accepted());
+    f.keys.tick().await;
+    assert!(f.stored("0000000a").await.used_at.is_some());
+    assert!(f.keys.in_service().await && f.cuts() == 0);
+    let guard = f.root.path().join("vpn/tor-guard.json");
+    std::fs::write(&guard, r#"{"since":1,"proven":true}"#).unwrap();
+    f.keys.tick().await;
+    assert_eq!((f.listeners().len(), f.cuts()), (1, 1));
+    assert!(!f.keys.in_service().await);
+}
+
+/// A session that nothing kills outlives its key.
+#[tokio::test(start_paused = true)]
+async fn a_surviving_session_is_still_in_service() {
+    let now = now_ts();
+    let f = Fixture::with_store(vec![key("0000000a", 17080, now + 999)], None);
+    f.sys.dedicated.store(true, Ordering::SeqCst);
+    f.keys.tick().await;
+    let ps = format!(" 77 1 {FAKE_SSH_UID} sshd: _sshd@notty\n");
+    f.sys.respond(PS, &["-U"], 0, &ps, "");
+    f.keys.revoke("0000000a").await.unwrap_err();
+    assert!(f.keys.in_service().await);
+    f.sys.respond(PS, &["-U"], 0, "", "");
+    f.keys.tick_at(now + 1).await;
+    tokio::time::sleep(BACKOFF_MAX).await;
+    f.keys.tick_at(now + 2).await;
+    assert!(!f.keys.in_service().await);
+}

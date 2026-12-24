@@ -294,6 +294,13 @@ pub enum Command {
         #[arg(value_enum, default_value_t = PanicCmd::Status)]
         action: PanicCmd,
     },
+    // ----- Tor mode -----
+    /// Mode Tor : faire passer les apps choisies par Tor, sans repli en direct ; « off » et « remove »
+    /// demandent sudo.
+    Tor {
+        #[command(subcommand)]
+        action: Option<TorCmd>,
+    },
     // ----- Mac identity traces -----
     /// Traces du Mac sur le réseau local : nom neutre « Mac » (sudo), annonces Bonjour, type d'adresse Wi-Fi ;
     /// « off » rétablit les noms d'avant (sudo).
@@ -309,6 +316,10 @@ pub enum Command {
     /// Envoyer et recevoir des fichiers chiffrés par un lien, à travers Tor. Sans sudo ; le lien et les mots
     /// de passe sont lus sur l'entrée standard (ou demandés sans écho), jamais en argument.
     Transfer(crate::transfer::TransferArgs),
+    // --- Mode Tor par application (started by the daemon) ---
+    /// (Interne) Client Tor des apps choisies, lancé par le daemon.
+    #[command(hide = true)]
+    TorProxy(crate::tor_proxy::TorProxyArgs),
     // --- Ouverture sûre de documents (local, as the user) ---
     /// Documents suspects : en faire une copie composée seulement d'images, sans ouvrir l'original.
     /// Sans sudo.
@@ -319,6 +330,29 @@ pub enum Command {
 pub enum PanicCmd {
     Status,
     Restore,
+}
+
+// ----- Tor mode -----
+#[derive(Debug, Subcommand)]
+pub enum TorCmd {
+    /// État, apps choisies, programmes non couverts.
+    Status,
+    /// Activer (et le blocage DNS, nécessaire). Internet est coupé pendant l'activation.
+    On,
+    /// Désactiver : les apps choisies se connectent de nouveau en direct (sudo).
+    Off,
+    /// Ajouter une app.
+    Add {
+        /// L'app, par exemple /Applications/Firefox.app.
+        #[arg(value_name = "APP")]
+        app: PathBuf,
+    },
+    /// Retirer une app (sudo).
+    Remove {
+        /// L'app, par exemple /Applications/Firefox.app.
+        #[arg(value_name = "APP")]
+        app: PathBuf,
+    },
 }
 
 // ----- Mac identity traces -----

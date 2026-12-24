@@ -223,6 +223,30 @@ extension VpnState {
     }
 }
 
+extension TorSituation {
+    var color: Color {
+        switch self {
+        case .connected: return .green
+        case .starting: return .blue
+        case .notStarted, .reconnecting: return .orange
+        case .failed: return .red
+        case .off, .unknown: return .gray
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .connected: return "lock.shield.fill"
+        case .starting: return "arrow.triangle.2.circlepath"
+        case .reconnecting: return "hand.raised.fill"
+        case .failed: return "exclamationmark.shield.fill"
+        case .notStarted: return "exclamationmark.triangle.fill"
+        case .off: return "shield.slash"
+        case .unknown: return "questionmark.circle"
+        }
+    }
+}
+
 extension KillSwitchState {
     var color: Color {
         switch self {

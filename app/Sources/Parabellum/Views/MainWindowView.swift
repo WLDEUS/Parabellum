@@ -109,6 +109,7 @@ struct MainWindowView: View {
         case .devices: DevicesView()
         case .network: NetworkView()
         case .vpn: VpnView()
+        case .tor: TorView(store: model.tor)
         case .behavior: GuardView()
         case .privacy: PrivacyView()
         case .components: ComponentsView()
@@ -232,7 +233,7 @@ private extension SidebarSection {
         case .behavior: return .pink
         case .intelligence: return .purple
         case .network, .lan: return .teal
-        case .privacy, .vault, .identity, .transfer: return .indigo
+        case .privacy, .vault, .identity, .transfer, .tor: return .indigo
         case .cleaning, .report: return .green
         case .persistence, .devices, .components, .settings: return .gray
         }

@@ -830,6 +830,7 @@ pub fn event(ev: &DaemonEvent) -> String {
                 .map(|n| format!(" — réseau {}", n.name))
                 .unwrap_or_default()
         ),
+        DaemonEvent::Tor(t) => format!("[{now}] mode Tor : {} ({} %)", wire(&t.state), t.percent),
         DaemonEvent::Lan(l) => match (&l.network, l.scanning) {
             (Some(n), true) => format!(
                 "[{now}] réseau local {} : analyse {:.0} %",

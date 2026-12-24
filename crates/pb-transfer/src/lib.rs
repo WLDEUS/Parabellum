@@ -7,15 +7,17 @@
 //! - [`TransferLink`]: the `parabellum://receive#…` link that carries the key.
 //! - [`serve()`]: hands the encrypted file over from a throwaway onion service on the sender's Mac.
 //! - [`fetch()`]: downloads it, from that service or from an https address.
+//! - [`proxy`]: the local SOCKS proxy of the Tor mode for chosen apps (design: `docs/TOR-MODE.md`).
 //!
-//! Everything runs with the user's rights. The first three are synchronous and never touch the network; the last
-//! two are async (tokio) and only ever talk through Tor ([`tor`]): there is no direct connection to fall back to.
+//! Everything runs without privileges. The first three are synchronous and never touch the network; the others
+//! are async (tokio) and only ever talk through Tor ([`tor`]): there is no direct connection to fall back to.
 #![deny(unsafe_code)]
 
 pub mod archive;
 pub mod fetch;
 mod http;
 pub mod link;
+pub mod proxy;
 pub mod seal;
 pub mod serve;
 pub mod tor;
@@ -27,6 +29,7 @@ pub use age::secrecy::{ExposeSecret, SecretString};
 pub use archive::{pack, padme, unpack, Filter, Limits, Manifest, Received};
 pub use fetch::{fetch, FetchEvent, Fetched};
 pub use link::{Source, TransferKey, TransferLink};
+pub use proxy::ProxyStatus;
 pub use seal::{open, seal, seal_filtered};
 pub use serve::{serve, Outcome, ServeEvent, ServeOptions};
 pub use tokio_util::sync::CancellationToken;

@@ -1,0 +1,26 @@
+{
+  "apps": [
+    {
+      "missing": false,
+      "name": "Firefox",
+      "path": "/Applications/Firefox.app",
+      "uses_webkit": false
+    },
+    {
+      "missing": true,
+      "name": "Ancienne",
+      "path": "/Applications/Ancienne.app",
+      "uses_webkit": true
+    }
+  ],
+  "enabled": true,
+  "message": "Tor : réseau injoignable",
+  "percent": 45,
+  "state": "reconnecting",
+  "uncovered": [
+    {
+      "app": "Firefox",
+      "path": "/usr/bin/git"
+    }
+  ]
+}

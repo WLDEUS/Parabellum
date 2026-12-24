@@ -102,6 +102,16 @@ jobs:
         run: cargo clippy --locked -p pb-transfer --all-targets --features test-network -- -D warnings 2>&1 | tee ci-logs/cargo-clippy-transfer.log
       - name: cargo test
         run: cargo test --locked --workspace 2>&1 | tee ci-logs/cargo-test.log
+      # A file transfer and the SOCKS proxy of the Tor mode over a private Tor network. The packaged service, which
+      # would join the public one, never starts.
+      - name: Private Tor network (transfer and SOCKS proxy)
+        timeout-minutes: 25
+        run: |
+          sudo systemctl mask tor.service tor@default.service
+          # The image's package list goes stale: the versions it names leave the mirrors.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tor
+          scripts/test-transfer-tor.sh 2>&1 | tee ci-logs/private-tor.log
       - name: no embedded malware signatures in release artifacts
         run: scripts/check-no-embedded-signatures.sh 2>&1 | tee ci-logs/check-no-embedded-signatures.log
       - name: Annotate errors
@@ -184,6 +194,45 @@ jobs:
           cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test vpn_key -- --nocapture 2>&1 | tee ci-logs/vpn-key.log
           CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" \
             cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test vpn_key -- --nocapture 2>&1 | tee ci-logs/vpn-key-root.log
+      # Tor mode (docs/TOR-MODE.md) for real, as root: pf, sing-box, applications as another account, a local
+      # stand-in for Tor (never reached), then the real Tor client in its Seatbelt profile with no network.
+      # The digest is the one GitHub's build attestation covers: change it with the version, after
+      # `gh attestation verify <archive> --repo SagerNet/sing-box`.
+      - name: Tor mode for apps (real pf and sing-box)
+        timeout-minutes: 25
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+          SINGBOX_VERSION: "1.14.11"
+          SINGBOX_SHA256: d0a70b99f597a6c8fdda1e74f3d378f534dea04c2ca43517f25717545b33f01a
+        run: |
+          name="sing-box-$SINGBOX_VERSION-darwin-arm64"
+          dir="$RUNNER_TEMP/sing-box"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/$name.tar.gz" \
+            "https://github.com/SagerNet/sing-box/releases/download/v$SINGBOX_VERSION/$name.tar.gz"
+          echo "$SINGBOX_SHA256  $dir/$name.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$dir/$name.tar.gz" -C "$dir" "$name/sing-box"
+          # Built as the runner's user, run as root.
+          PB_REAL_TOR_TEST=1 PB_TOR_SINGBOX="$dir/$name/sing-box" \
+            PB_TOR_CLIENT="$PWD/target/aarch64-apple-darwin/release/parabellum" \
+            CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" \
+            cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test tor_apps 2>&1 | tee ci-logs/tor-apps.log
+          # Without its variable the test passes without doing anything.
+          grep -q 'test result: 2 passed; 0 failed' ci-logs/tor-apps.log
+      # The test gives the network back itself; this is for the case where it was killed.
+      - name: Tor mode test, network given back
+        if: always()
+        run: |
+          sudo pkill -9 -f '/tor_apps-' || true
+          sudo pkill -9 -f '^/private/var/db/pb tor ' || true
+          for anchor in com.apple/240.ParabellumTor com.apple/230.ParabellumTorTest; do
+            sudo pfctl -a "$anchor" -F rules || true
+          done
+          networksetup -listallnetworkservices | tail -n +2 | while read -r service; do
+            if [[ "$(networksetup -getdnsservers "$service")" == 127.0.0.1 ]]; then
+              sudo networksetup -setdnsservers "$service" empty
+            fi
+          done
       # `parabellum document convert` for real on macOS: PDF rendered by CoreGraphics inside the document
       # worker's Seatbelt profile, and the profile really refuses files, network and processes.
       - name: Document worker in its Seatbelt profile

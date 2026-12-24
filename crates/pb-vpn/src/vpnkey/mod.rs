@@ -100,6 +100,9 @@ struct State {
     reused: HashSet<String>,
     /// `sshd` processes may be running.
     dirty: bool,
+    /// The rules of the Tor mode are in force: no key is accepted and no session goes on, because their local proxies
+    /// would be a way around Tor. Read again at every operation.
+    paused: bool,
     /// The daemon is stopping: nothing starts any more.
     closed: bool,
     backoff: Duration,
@@ -161,8 +164,8 @@ impl State {
 
     /// Keys that may log in: a guest key only while its proxy is ready.
     fn active(&self, now: i64) -> impl Iterator<Item = &StoredKey> {
-        let guests = self.guest.ready;
-        (self.store.active(now)).filter(move |k| guests || !k.is_guest())
+        let (paused, guests) = (self.paused, self.guest.ready);
+        (self.store.active(now)).filter(move |k| !paused && (guests || !k.is_guest()))
     }
 
     fn accepted(&self, now: i64) -> BTreeSet<String> {
@@ -175,7 +178,7 @@ impl State {
 
     /// A guest key waits for its login, whether its proxy is ready or not.
     fn guest_waiting(&self, now: i64) -> bool {
-        self.store.active(now).any(StoredKey::is_guest)
+        !self.paused && self.store.active(now).any(StoredKey::is_guest)
     }
 
     /// Guests that may still be connected.
@@ -201,9 +204,10 @@ impl State {
         self.store.keys.iter().any(|k| k.waiting(now))
     }
 
-    /// A key that expired or was revoked may still have a session.
+    /// A key that expired, was revoked or is paused may still have a session.
     fn must_cut(&self, now: i64) -> bool {
-        let valid = |id: &String| self.store.get(id).is_some_and(|k| !k.expired(now));
+        let valid =
+            |id: &String| !self.paused && self.store.get(id).is_some_and(|k| !k.expired(now));
         !self.applied.iter().flatten().all(valid) || !self.open.keys().all(valid)
     }
 
@@ -280,6 +284,7 @@ impl KeyService {
                 open: HashMap::new(),
                 reused: HashSet::new(),
                 dirty: false,
+                paused: false,
                 closed: false,
                 backoff: BACKOFF_MIN,
                 next_attempt: None,
@@ -303,6 +308,7 @@ impl KeyService {
 
     async fn lock(&self) -> tokio::sync::MutexGuard<'_, State> {
         let mut st = self.state.lock().await;
+        st.paused = crate::torapps::guard::armed_on_disk(&self.vpn_dir);
         if !st.loaded {
             st.loaded = true;
             st.store = KeyStore::load(&self.vpn_dir);
@@ -430,7 +436,7 @@ impl KeyService {
 
     async fn reconcile(&self, st: &mut State, now: i64) {
         let accepted = st.accepted(now);
-        let needed = !accepted.is_empty() || !st.open.is_empty();
+        let needed = !accepted.is_empty() || (!st.open.is_empty() && !st.paused);
         let settled =
             st.applied.as_ref() == Some(&accepted) && !st.must_cut(now) && (needed || !st.dirty);
         if !settled {
@@ -781,7 +787,7 @@ impl KeyService {
         }
         let waiting = st.guest_waiting(now);
         let was_ready = st.guest.ready;
-        if !waiting && st.open_guests().next().is_none() {
+        if !waiting && (st.paused || st.open_guests().next().is_none()) {
             st.guest.ready = false;
             if was_ready {
                 self.refresh_access(st, now).await;
@@ -871,6 +877,15 @@ impl KeyService {
         }
         self.save_use(st, ids);
         self.refresh_access(st, now).await;
+    }
+
+    /// A key may connect or is connected, or may be after a restart, or something of them still runs: each opens a
+    /// local proxy without a password, a way out for any program.
+    pub async fn in_service(&self) -> bool {
+        let st = self.lock().await;
+        let waiting = st.store.active(pb_core::now_ts()).next().is_some();
+        let running = st.dirty || !st.open.is_empty() || st.guest.is_running();
+        waiting || running || st.unsaved_revocation
     }
 
     /// `None` when no guest key may connect or is connected.
@@ -1133,6 +1148,9 @@ impl KeyService {
         }
         let listening = st.listener.is_some();
         let mut messages: Vec<String> = st.message.iter().cloned().collect();
+        if st.paused && st.store.active(now).next().is_some() {
+            messages.push("les clés VPN sont en pause pendant le mode Tor".into());
+        }
         if let Some(e) = &st.unsaved {
             let what = if st.unsaved_revocation {
                 "une clé VPN révoquée serait de nouveau acceptée après un redémarrage"

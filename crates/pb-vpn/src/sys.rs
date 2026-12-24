@@ -131,6 +131,32 @@ pub trait System: Send + Sync + 'static {
         let _ = (program, args, log, account);
         Err("non disponible".into())
     }
+    /// Same as [`System::spawn_as`], with `socket` as standard input.
+    async fn spawn_on_socket(
+        &self,
+        program: &Path,
+        args: &[String],
+        log: &Path,
+        account: &SshAccount,
+        socket: std::net::TcpListener,
+    ) -> Result<Box<dyn ProcessHandle>, String> {
+        let _ = (program, args, log, account, socket);
+        Err("non disponible".into())
+    }
+    /// Account `nobody` (the current user when the daemon is not root).
+    fn nobody_account(&self) -> Result<SshAccount, String> {
+        Err("non disponible".into())
+    }
+    /// Can 127.0.0.1:`port` be opened, TCP and UDP?
+    fn port_is_free(&self, port: u16) -> bool {
+        let _ = port;
+        true
+    }
+    /// Real executable of a process, `None` when unknown.
+    fn process_path(&self, pid: i32) -> Option<PathBuf> {
+        let _ = pid;
+        None
+    }
     /// Unprivileged account of the VPN-key `sshd`.
     fn ssh_account(&self) -> Result<SshAccount, String> {
         Err("non disponible".into())
@@ -341,7 +367,7 @@ impl System for RealSystem {
         args: &[String],
         log: &Path,
     ) -> Result<Box<dyn ProcessHandle>, String> {
-        spawn_process(program, args, log, None)
+        spawn_process(program, args, log, None, std::process::Stdio::null())
     }
 
     async fn spawn_as(
@@ -351,33 +377,42 @@ impl System for RealSystem {
         log: &Path,
         account: &SshAccount,
     ) -> Result<Box<dyn ProcessHandle>, String> {
-        if account.dedicated && (account.uid == 0 || account.gid == 0) {
-            return Err("compte sans privilèges attendu".into());
-        }
-        let ids = account.dedicated.then_some((account.uid, account.gid));
-        spawn_process(program, args, log, ids)
+        let ids = account_ids(account)?;
+        spawn_process(program, args, log, ids, std::process::Stdio::null())
+    }
+
+    async fn spawn_on_socket(
+        &self,
+        program: &Path,
+        args: &[String],
+        log: &Path,
+        account: &SshAccount,
+        socket: std::net::TcpListener,
+    ) -> Result<Box<dyn ProcessHandle>, String> {
+        let stdin = std::process::Stdio::from(std::os::fd::OwnedFd::from(socket));
+        spawn_process(program, args, log, account_ids(account)?, stdin)
+    }
+
+    fn nobody_account(&self) -> Result<SshAccount, String> {
+        unprivileged_account(c"nobody")
+    }
+
+    fn port_is_free(&self, port: u16) -> bool {
+        let addr = ("127.0.0.1", port);
+        std::net::TcpListener::bind(addr).is_ok() && std::net::UdpSocket::bind(addr).is_ok()
+    }
+
+    fn process_path(&self, pid: i32) -> Option<PathBuf> {
+        pid_executable(pid)
     }
 
     fn ssh_account(&self) -> Result<SshAccount, String> {
-        // SAFETY: geteuid(2) has no precondition and cannot fail.
-        let euid = unsafe { libc::geteuid() };
-        if euid != 0 {
-            let (name, gid) = account_of(AccountQuery::Uid(euid))
-                .map(|(name, _, gid)| (name, gid))
-                .ok_or("compte courant introuvable")?;
-            return Ok(SshAccount {
-                name,
-                uid: euid,
-                gid,
-                dedicated: false,
-            });
-        }
         let name = if cfg!(target_os = "macos") {
             c"_sshd"
         } else {
             c"sshd"
         };
-        dedicated_account(name)
+        unprivileged_account(name)
     }
 
     fn guest_account(&self) -> Result<SshAccount, String> {
@@ -505,12 +540,39 @@ impl System for RealSystem {
     }
 }
 
+/// System account `name`; the current user when the daemon is not root.
+fn unprivileged_account(name: &std::ffi::CStr) -> Result<SshAccount, String> {
+    // SAFETY: geteuid(2) has no precondition and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    if euid != 0 {
+        let (name, gid) = account_of(AccountQuery::Uid(euid))
+            .map(|(name, _, gid)| (name, gid))
+            .ok_or("compte courant introuvable")?;
+        return Ok(SshAccount {
+            name,
+            uid: euid,
+            gid,
+            dedicated: false,
+        });
+    }
+    dedicated_account(name)
+}
+
+/// uid and gid to switch to, `None` when the current user is kept.
+fn account_ids(account: &SshAccount) -> Result<Option<(u32, u32)>, String> {
+    if account.dedicated && (account.uid == 0 || account.gid == 0) {
+        return Err("compte sans privilèges attendu".into());
+    }
+    Ok(account.dedicated.then_some((account.uid, account.gid)))
+}
+
 /// Start a long-running process; `ids`: uid and gid to switch to (needs root).
 fn spawn_process(
     program: &Path,
     args: &[String],
     log: &Path,
     ids: Option<(u32, u32)>,
+    stdin: std::process::Stdio,
 ) -> Result<Box<dyn ProcessHandle>, String> {
     let log_file = std::fs::OpenOptions::new()
         .create(true)
@@ -524,7 +586,7 @@ fn spawn_process(
     cmd.args(args)
         .env_clear()
         .env("PATH", TOOL_PATH_ENV)
-        .stdin(std::process::Stdio::null())
+        .stdin(stdin)
         .stdout(std::process::Stdio::from(log_file))
         .stderr(std::process::Stdio::from(err_file))
         .kill_on_drop(true);
@@ -893,6 +955,29 @@ mod tests {
             peer(&format!("{one}f5\nn192.168.1.2:8822->192.0.2.10:5\n")),
             None
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn socket_is_the_standard_input_of_an_unprivileged_process() {
+        let sys = RealSystem::new();
+        let account = sys.nobody_account().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("log");
+        let args = ["-c".into(), "readlink /proc/self/fd/0; id -u".into()];
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let sh = Path::new("/bin/sh");
+        let p = sys
+            .spawn_on_socket(sh, &args, &log, &account, socket)
+            .await
+            .unwrap();
+        while p.exited().await.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let out = std::fs::read_to_string(&log).unwrap();
+        assert!(out.starts_with("socket:["), "{out}");
+        assert_eq!(out.lines().nth(1), Some(account.uid.to_string().as_str()));
+        assert_ne!(account.uid, 0);
     }
 
     #[test]

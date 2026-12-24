@@ -454,6 +454,20 @@ pub enum Request {
     /// Give the network back: admin. -> [`PanicStatus`]
     PanicRestoreNetwork,
 
+    // ----- Tor mode -----
+    /// Applications sent through Tor (docs/TOR-MODE.md). -> [`TorStatus`]
+    TorStatus,
+    /// Turn the mode on with the applications of the list, and DNS blocking if needed. Answers once the tunnel is
+    /// open or everything has been undone: up to a minute, more if sing-box must be installed. -> [`TorStatus`]
+    TorEnable,
+    /// Turn the mode off: the applications connect directly again. Admin. -> [`TorStatus`]
+    TorDisable,
+    /// Add an application (absolute path of its bundle). While the mode is on, the network is cut for a few
+    /// seconds. -> [`TorStatus`]
+    TorAddApp { path: String },
+    /// Remove an application, which connects directly again: admin. -> [`TorStatus`]
+    TorRemoveApp { path: String },
+
     // ----- Mac identity traces -----
     /// Names the Mac gives on the network, Bonjour announcements, kind of Wi-Fi address (docs/IDENTITY.md).
     /// Reveals the names: only for the installed app / CLI (mutating class). -> [`IdentityStatus`]
@@ -534,6 +548,8 @@ impl Request {
             // ----- Travel mode -----
             Request::TravelDisable => true,
             Request::PanicRestoreNetwork => true,
+            // ----- Tor mode -----
+            Request::TorDisable | Request::TorRemoveApp { .. } => true,
             // ----- Mac identity traces -----
             Request::IdentityRestore => true,
             Request::PrivacyGetProfile { reveal } => *reveal,
@@ -564,7 +580,7 @@ impl Request {
     /// may do it directly. Any program of the user (malware included) can start the CLI, so the CLI alone
     /// must not hide alerts, stop scans, read personal data the daemon gathered with root rights
     /// (TCC database, mail-agent summaries, LAN and browsing history, findings paths), make the daemon
-    /// install / run third-party software (audit IPC-1), or cut the network.
+    /// install / run third-party software (audit IPC-1), or cut the network (the Tor mode does, for a while).
     pub fn cli_needs_admin(&self) -> bool {
         matches!(
             self,
@@ -591,6 +607,8 @@ impl Request {
                 | Request::InstallComponent { .. }
                 | Request::VpnKeyStatus
                 | Request::PanicCutNetwork
+                | Request::TorEnable
+                | Request::TorAddApp { .. }
                 // ----- Mac identity traces -----
                 | Request::IdentityMask { .. }
         )
@@ -630,6 +648,7 @@ impl Request {
                 // ----- Travel mode -----
                 | Request::TravelStatus
                 | Request::PanicStatus
+                | Request::TorStatus
         )
     }
 }
@@ -737,6 +756,47 @@ pub fn hide_vpn_status(s: VpnStatus) -> VpnStatus {
     // Always: the result outlives the exit it was measured through.
     s.last_leak_test = s.last_leak_test.map(hide_leak_test);
     s
+}
+
+/// Tor mode as shown to an untrusted peer: neither the applications nor the programs they start.
+pub fn hide_tor_status(s: TorStatus) -> TorStatus {
+    let TorStatus {
+        enabled,
+        state,
+        percent,
+        apps,
+        uncovered,
+        message,
+    } = s;
+    let apps = apps.into_iter().map(|a| {
+        let TorAppInfo {
+            path: _,
+            name: _,
+            uses_webkit: _,
+            missing: _,
+        } = a;
+        TorAppInfo {
+            path: HIDDEN.into(),
+            name: HIDDEN.into(),
+            ..Default::default()
+        }
+    });
+    let uncovered = uncovered.into_iter().map(|u| {
+        let TorUncovered { app: _, path: _ } = u;
+        TorUncovered {
+            app: HIDDEN.into(),
+            path: HIDDEN.into(),
+        }
+    });
+    TorStatus {
+        enabled,
+        state,
+        percent,
+        apps: apps.collect(),
+        uncovered: uncovered.collect(),
+        // May quote an application or a VPN.
+        message: message.map(|_| HIDDEN.into()),
+    }
 }
 
 /// Leak test as shown to an untrusted peer: no public address, neither that of the exit nor that of
@@ -932,6 +992,8 @@ pub enum DaemonEvent {
     Quarantined(QuarantineEntry),
     /// VPN state, kill switch, current network or leak test changed.
     Vpn(VpnStatus),
+    /// Tor mode: state, progress, applications or uncovered programs changed.
+    Tor(TorStatus),
     /// LAN scan progress / result.
     Lan(LanStatus),
     /// A daily report was built (the app notifies with the key points).
@@ -1459,6 +1521,47 @@ mod tests {
             serde_json::from_str::<PanicStatus>("{}").unwrap(),
             PanicStatus::default()
         );
+    }
+
+    #[test]
+    fn tor_requests() {
+        let parse = |s: &str| serde_json::from_str::<RequestEnvelope>(s).unwrap().request;
+        let class = |r: &Request| (r.is_mutating(), r.requires_admin(), r.cli_needs_admin());
+        let path = || "/Applications/Firefox.app".to_string();
+        for (line, request, expected) in [
+            (
+                r#"{"id":1,"cmd":"tor_status"}"#,
+                Request::TorStatus,
+                (false, false, false),
+            ),
+            (
+                r#"{"id":1,"cmd":"tor_enable"}"#,
+                Request::TorEnable,
+                (true, false, true),
+            ),
+            // What weakens the protection needs an administrator.
+            (
+                r#"{"id":1,"cmd":"tor_disable"}"#,
+                Request::TorDisable,
+                (true, true, false),
+            ),
+            (
+                r#"{"id":1,"cmd":"tor_add_app","path":"/Applications/Firefox.app"}"#,
+                Request::TorAddApp { path: path() },
+                (true, false, true),
+            ),
+            (
+                r#"{"id":1,"cmd":"tor_remove_app","path":"/Applications/Firefox.app"}"#,
+                Request::TorRemoveApp { path: path() },
+                (true, true, false),
+            ),
+        ] {
+            assert_eq!(parse(line), request);
+            assert_eq!(class(&request), expected, "{line}");
+        }
+        let event = serde_json::to_value(DaemonEvent::Tor(TorStatus::default())).unwrap();
+        assert_eq!(event["event"], "tor");
+        assert_eq!(event["data"]["state"], "off");
     }
 
     #[test]

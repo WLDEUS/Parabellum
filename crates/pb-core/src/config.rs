@@ -50,6 +50,8 @@ pub struct Config {
     pub travel: TravelConfig,
     /// Morning report on the Mac's situation (dashboard card, notification, optional local AI summary).
     pub daily_report: DailyReportConfig,
+    /// Applications sent through Tor (docs/TOR-MODE.md).
+    pub tor: TorConfig,
 }
 
 impl Config {
@@ -206,6 +208,7 @@ impl Config {
                 )));
             }
         }
+        self.validate_tor()?;
         if !(15..=24 * 60).contains(&self.guard.snapshot_interval_minutes) {
             return invalid("guard.snapshot_interval_minutes must be 15..1440");
         }
@@ -303,6 +306,51 @@ impl Config {
         }
         Ok(())
     }
+}
+
+impl Config {
+    fn validate_tor(&self) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        let t = &self.tor;
+        if t.apps.len() > TOR_MAX_APPS {
+            return invalid(format!("tor.apps: at most {TOR_MAX_APPS} applications"));
+        }
+        for (i, a) in t.apps.iter().enumerate() {
+            if !is_app_path(a) {
+                return invalid(format!(
+                    "tor.apps: not an absolute application path: {}",
+                    a.escape_debug()
+                ));
+            }
+            if t.apps[..i].contains(a) {
+                return invalid(format!("tor.apps: listed twice: {a}"));
+            }
+        }
+        if t.enabled {
+            if t.apps.is_empty() {
+                return invalid("tor.enabled needs at least one application in tor.apps".into());
+            }
+            if !self.dns.enabled {
+                return invalid("tor.enabled needs dns.enabled".into());
+            }
+            if self.vpn.mode != VpnMode::Off {
+                return invalid("tor.enabled needs vpn.mode = \"off\"".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Absolute path of a `.app` folder, already normalised (no `.`, `..`, `//` nor trailing `/`).
+pub fn is_app_path(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix('/') else {
+        return false;
+    };
+    s.len() <= 1024
+        && !s.chars().any(char::is_control)
+        && rest.split('/').all(|c| !matches!(c, "" | "." | ".."))
+        && s.rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("app"))
 }
 
 /// `host`, `host.domain`, IPv4 or IPv6 literal (no scheme, port or path).
@@ -836,6 +884,18 @@ impl Default for VpnConfig {
             leak_test_interval_minutes: 60,
         }
     }
+}
+
+/// Upper bound of `tor.apps`.
+pub const TOR_MAX_APPS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TorConfig {
+    /// Needs `dns.enabled`, `vpn.mode = "off"` and at least one application.
+    pub enabled: bool,
+    /// Absolute paths of the `.app` folders sent through Tor.
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1378,6 +1438,50 @@ mod tests {
         .is_ok());
         assert!(Config::from_toml("[breach]\nemails = [\"not an email\"]\n").is_err());
         assert!(Config::from_toml("[aliases]\nbase_url = \"http://addy.local\"\n").is_err());
+    }
+
+    #[test]
+    fn tor_section_validates() {
+        assert_eq!(Config::from_toml("").unwrap().tor, TorConfig::default());
+        let app = "/Applications/Firefox.app".to_string();
+        let mut c = Config::default();
+        c.dns.enabled = true;
+        c.tor = TorConfig {
+            enabled: true,
+            apps: vec![app.clone()],
+        };
+        c.validate().unwrap();
+        assert_eq!(Config::from_toml(&c.to_toml().unwrap()).unwrap(), c);
+
+        let refused = |f: &dyn Fn(&mut Config)| {
+            let mut bad = c.clone();
+            f(&mut bad);
+            assert!(bad.validate().is_err());
+            bad
+        };
+        for f in [
+            &(|c: &mut Config| c.dns.enabled = false) as &dyn Fn(&mut Config),
+            &|c| c.vpn.mode = VpnMode::Always,
+            &|c| c.vpn.mode = VpnMode::UntrustedNetworks,
+            &|c| c.tor.apps.clear(),
+        ] {
+            // Only a problem while the mode is on.
+            let mut off = refused(f);
+            off.tor.enabled = false;
+            off.validate().unwrap();
+        }
+        refused(&|c| c.tor.apps.push(app.clone()));
+        refused(&|c| c.tor.apps = (0..33).map(|i| format!("/A/{i}.app")).collect());
+        for path in [
+            "Firefox.app",
+            "/Applications/Firefox",
+            "/Applications/../x.app",
+            "/Applications//x.app",
+            "/Applications/x.app/",
+            "/Applications/x\n.app",
+        ] {
+            refused(&|c| c.tor.apps = vec![path.into()]);
+        }
     }
 
     #[test]

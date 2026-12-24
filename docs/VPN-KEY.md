@@ -155,7 +155,8 @@ Clés invité :
 - Seule la fenêtre ouverte par le lanceur est couverte ; les autres programmes gardent leur connexion habituelle. Un
   navigateur géré par une entreprise peut imposer son propre mandataire et ignorer celui de la clé.
 - Tant que la session dure, tout programme de l'ordinateur de l'invité peut utiliser le port local du lanceur, et tout
-  programme du Mac le port 17090 (sans rien y gagner).
+  programme du Mac le port 17090 (sans rien y gagner ; avec le mode Tor il y gagnerait, donc les deux s'excluent : voir
+  `TOR-MODE.md`).
 - Les sites accessibles seulement en IPv6 ne s'ouvrent pas ; sur un réseau sans IPv4, rien ne s'ouvre.
 - Course : une copie de la clé, avec son code, peut se connecter dans la seconde qui sépare la première connexion du
   retrait. Tout est alors coupé.

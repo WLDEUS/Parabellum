@@ -2,14 +2,16 @@
 
 use crate::lists::{render_name_file, ListBuilder};
 use crate::packet::probe;
-use crate::proxy_config::{parse_listen, render, render_relay_check, ProxyConfigParams, Upstream};
+use crate::proxy_config::{
+    parse_listen, render, render_relay_check, tor_forwarding_rules, ProxyConfigParams, Upstream,
+};
 use crate::system::{
     is_ours, is_unknown_service_error, load_saved, write_saved, Backend, SavedDns, SavedState,
 };
 use crate::{querylog, DnsError};
 use crate::{
-    ALLOWED_NAMES_FILE, BLOCKED_LOG_FILE, BLOCKED_NAMES_FILE, LISTS_STATE_FILE, PROXY_CONFIG_FILE,
-    RUNTIME_DIR, SAVED_DNS_FILE,
+    ALLOWED_NAMES_FILE, BLOCKED_LOG_FILE, BLOCKED_NAMES_FILE, FORWARDING_RULES_FILE,
+    LISTS_STATE_FILE, PROXY_CONFIG_FILE, RUNTIME_DIR, SAVED_DNS_FILE,
 };
 use pb_core::cache::TtlCell;
 use pb_core::config::DnsConfig;
@@ -42,6 +44,8 @@ pub(crate) enum Mode {
     Direct,
     /// Through relays only (`dns.private_relay`).
     Relay,
+    /// No resolver: everything goes to the sing-box of the Tor mode (`tor.enabled`).
+    Tor,
 }
 
 /// Live information shared with the supervisor.
@@ -343,9 +347,10 @@ impl DnsManager {
     fn render_proxy_config(&self, cfg: &DnsConfig, mode: Mode) -> Result<String, DnsError> {
         std::fs::create_dir_all(self.dns_dir())?;
         self.ensure_runtime_dir()?;
-        let (b, a, rt) = (
+        let (b, a, fwd, rt) = (
             self.dns_dir().join(BLOCKED_NAMES_FILE),
             self.dns_dir().join(ALLOWED_NAMES_FILE),
+            self.dns_dir().join(FORWARDING_RULES_FILE),
             self.runtime_dir(),
         );
         render(&ProxyConfigParams {
@@ -353,6 +358,7 @@ impl DnsManager {
             upstream: match mode {
                 Mode::Direct => Upstream::Direct(&cfg.upstream_servers),
                 Mode::Relay => Upstream::Relay,
+                Mode::Tor => Upstream::Tor(&fwd),
             },
             blocked_names_file: &b,
             allowed_names_file: &a,
@@ -370,6 +376,13 @@ impl DnsManager {
         mode: Mode,
     ) -> Result<PathBuf, DnsError> {
         let text = self.render_proxy_config(cfg, mode)?;
+        if mode == Mode::Tor {
+            crate::fsutil::atomic_write(
+                &self.dns_dir().join(FORWARDING_RULES_FILE),
+                tor_forwarding_rules().as_bytes(),
+                0o644,
+            )?;
+        }
         let path = self.proxy_config_path();
         crate::fsutil::atomic_write(&path, text.as_bytes(), 0o644)?;
         Ok(path)

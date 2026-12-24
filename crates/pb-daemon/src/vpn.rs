@@ -138,6 +138,43 @@ pub async fn start(ctx: &Arc<Ctx>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(svc.run(ctx.config_rx(), ctx.shutdown_rx()))
 }
 
+/// `vpn_connect`, and travel mode. Never next to the Tor mode.
+pub async fn connect(ctx: &Arc<Ctx>) -> Result<VpnStatus, IpcError> {
+    let _exclusion = ctx.tor.exclusion.lock().await;
+    crate::tor::refuse_vpn(ctx)?;
+    service(ctx)?.connect().await.map_err(err)
+}
+
+/// `vpn_key_create`. Never next to the Tor mode, not even one turned on meanwhile.
+pub async fn key_create(
+    ctx: &Arc<Ctx>,
+    label: &str,
+    addresses: &[String],
+    options: pb_vpn::vpnkey::KeyOptions,
+) -> Result<pb_core::model::VpnKeyBundle, IpcError> {
+    crate::tor::refuse_vpn(ctx)?;
+    if options.kind == pb_core::model::VpnKeyKind::Guest {
+        // Maybe a long download: not under the lock.
+        let hooks = DaemonVpnHooks::new(ctx);
+        hooks.ensure_singbox().await.map_err(err)?;
+    }
+    let _exclusion = ctx.tor.exclusion.lock().await;
+    crate::tor::refuse_vpn(ctx)?;
+    let svc = service(ctx)?;
+    svc.key_create_with(label, addresses, options)
+        .await
+        .map_err(err)
+}
+
+/// `vpn_key_use`: going back to the profile is always possible.
+pub async fn key_use(ctx: &Arc<Ctx>, id: Option<&str>) -> Result<VpnStatus, IpcError> {
+    let _exclusion = ctx.tor.exclusion.lock().await;
+    if id.is_some() {
+        crate::tor::refuse_vpn(ctx)?;
+    }
+    service(ctx)?.key_use(id).await.map_err(err)
+}
+
 /// `set_network_trust` and the alert action.
 pub async fn set_network_trust(
     ctx: &Arc<Ctx>,
