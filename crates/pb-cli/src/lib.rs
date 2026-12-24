@@ -8,6 +8,7 @@
 //! - [`vault`]: encrypted vault and secure delete (local, as the user),
 //! - [`clean`]: Mac cleaning (local, as the user),
 //! - [`document`]: suspicious document to image-only PDF (local, as the user, isolated worker).
+//! - [`transfer`]: encrypted file transfer over Tor (local, as the user).
 
 pub mod clean;
 pub mod cli;
@@ -16,6 +17,7 @@ pub mod commands;
 pub mod document;
 pub mod format;
 pub mod protect;
+pub mod transfer;
 pub mod vault;
 // Intelligence (domain model + behaviour baseline)
 pub mod intel;

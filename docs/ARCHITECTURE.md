@@ -42,6 +42,7 @@
 | `crates/pb-privacy` | Demandes RGPD aux courtiers (courriers, délais, relances, plainte CNIL), fuites, Pwned Passwords, alias, métadonnées | Rust |
 | `crates/pb-daemon` | `parabellumd` : orchestration, serveur IPC, SQLite, planificateur | Rust |
 | `crates/pb-cli` | `parabellum` : client en ligne de commande | Rust |
+| `crates/pb-transfer` | Envoi de fichiers chiffrés par lien, à travers Tor (format age), sans daemon | Rust |
 | `app/` | App SwiftUI (barre de menus + fenêtre), paquet SwiftPM | Swift |
 | `pipeline/` | Construction nocturne de la base (flux abuse.ch, listes DNS, règles YARA, tests FP/détection) | Python |
 | `ml/` | Entraînement hebdo du classifieur Mach-O | Python |
@@ -70,6 +71,9 @@
   est supprimé et l'original intact. `keys.json` scelle le mot de passe (AES-GCM) pour Touch ID (ECDH avec une clé
   P-256 de la Secure Enclave, contrôle d'accès biométrique, CryptoKit : pas d'entitlement) et pour un fichier clé
   (32 octets, HKDF-SHA256). Le mot de passe reste l'accès de secours, même sans Parabellum.
+- **Transfert de fichiers par lien** (`crates/pb-transfer`, `docs/TRANSFER.md`) : tout se passe dans la CLI, en tant
+  qu'utilisateur, sans passer par le daemon (il analyse seulement le dossier reçu). L'app lance la CLI et lit ses
+  événements JSON ; le lien et le mot de passe passent par l'entrée standard, jamais par les arguments.
 - **Suppression définitive** : `vault shred` (réécriture, renommage, suppression via descripteurs `O_NOFOLLOW`), puis
   en option `purge_snapshots` (daemon, admin) : `tmutil deletelocalsnapshots` pour les instantanés pris depuis la
   création la plus ancienne des éléments supprimés. Sur un Mac Apple silicon, le volume de données est chiffré par une
