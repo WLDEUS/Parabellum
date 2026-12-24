@@ -47,7 +47,7 @@ annonce chaque activation. Depuis le mode Voyage, il s'ajoute sans perdre vos r�
 
 ## Deux exceptions
 
-- **Clé VPN choisie comme sortie** ([VPN-KEY.md](VPN-KEY.md)) : elle doit joindre le Mac, donc les connexions entrantes
+- **Clé VPN choisie comme sortie** et encore valable ([VPN-KEY.md](VPN-KEY.md)) : elle doit joindre le Mac, donc les connexions entrantes
   restent permises. Le coupe-feu et le mode furtif restent actifs. Si vous choisissez une clé alors que tout est déjà
   bloqué, elle ne pourra pas se connecter : désactivez le mode, puis réactivez-le.
 - **Mac sans clavier intégré** : le blocage des claviers n'est activé que si un clavier approuvé est connecté et qu'aucun
@@ -64,8 +64,9 @@ Chaque exception est affichée en avertissement.
 
 Le VPN et le [mode Tor](TOR-MODE.md) s'excluent. Si le mode Tor est actif, le mode Haut risque applique tout le reste
 et laisse le VPN de côté ; les clés VPN sont alors en pause, donc les connexions entrantes sont refusées même si l'une
-d'elles est choisie comme sortie. Après l'arrêt du mode Tor, réactivez le mode Haut risque pour ajouter le VPN. Dans
-l'autre sens, si le mode Haut risque a activé le VPN, désactivez-le, activez le mode Tor, puis réactivez-le.
+d'elles est choisie comme sortie. Après l'arrêt du mode Tor, désactivez puis réactivez le mode Haut risque pour ajouter
+le VPN. Dans l'autre sens, si le mode Haut risque a activé le VPN, désactivez-le, activez le mode Tor, puis
+réactivez-le.
 
 ## Désactiver
 

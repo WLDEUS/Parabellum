@@ -956,7 +956,7 @@ impl Travel {
             }
             // Armed now, but still pending until it is known to have worked: `arm` tries again.
             snap.pending_dns |= old.pending_dns;
-            snap.pending_kill_switch |= old.pending_kill_switch;
+            snap.pending_kill_switch |= old.pending_kill_switch && opts.vpn_usable && !opts.tor;
         }
         // Saved first: whatever happens next, disabling knows what to put back.
         self.save(Some(&snap))
@@ -1189,6 +1189,11 @@ async fn update_config(ctx: &Arc<Ctx>, f: impl FnOnce(&mut Config)) -> Result<Co
         .map_err(|e| e.message)
 }
 
+/// The VPN exit is this key, and it can still connect: one that expired or was used up stays chosen.
+fn is_live_exit(k: &VpnKeyInfo, now: i64) -> bool {
+    k.in_use && (k.connected || (k.used_at.is_none() && k.expires_at > now))
+}
+
 /// Production backend.
 pub struct DaemonBackend {
     ctx: Weak<Ctx>,
@@ -1242,7 +1247,11 @@ impl TravelBackend for DaemonBackend {
         };
         let vpn_key_exit = ctx.config().vpn.backend == VpnBackend::SingBox
             && match crate::vpn::service(&ctx) {
-                Ok(v) => v.key_status().await.keys.iter().any(|k| k.in_use),
+                Ok(v) => {
+                    let now = pb_core::now_ts();
+                    let keys = v.key_status().await.keys;
+                    keys.iter().any(|k| is_live_exit(k, now))
+                }
                 Err(_) => false,
             };
         HighRiskInputs {
@@ -1254,7 +1263,7 @@ impl TravelBackend for DaemonBackend {
 
     async fn tor_active(&self) -> bool {
         let ctx = self.ctx.upgrade();
-        ctx.is_some_and(|ctx| ctx.config().tor.enabled)
+        ctx.is_some_and(|ctx| crate::tor::excludes_vpn(&ctx))
     }
 
     async fn apply(&self, current: &Settings, target: &Settings) -> Vec<String> {
@@ -1266,7 +1275,7 @@ impl TravelBackend for DaemonBackend {
         // The Tor mode may have been turned on since the plan was made: not while DNS and VPN change.
         let exclusion = ctx.tor.exclusion.lock().await;
         let mut target = *target;
-        if ctx.config().tor.enabled
+        if crate::tor::excludes_vpn(&ctx)
             && (target.dns, target.vpn_mode, target.kill_switch)
                 != (current.dns, current.vpn_mode, current.kill_switch)
         {
@@ -1512,7 +1521,7 @@ pub fn on_vpn_status(ctx: &Arc<Ctx>, status: &VpnStatus) {
             tokio::spawn(async move {
                 match enable(&ctx, true).await {
                     Ok(_) => {
-                        let text = if ctx.config().tor.enabled {
+                        let text = if crate::tor::excludes_vpn(&ctx) {
                             format!(
                                 "Le réseau « {} » n'est pas approuvé : le coupe-feu furtif est actif. Le VPN reste \
                                  coupé, car le mode Tor est activé. Désactivez le mode Voyage depuis Parabellum à \
@@ -2171,6 +2180,56 @@ mod tests {
         assert_strict(&fake.get());
         t.disable(&fake).await.unwrap();
         assert_eq!(fake.get(), home());
+    }
+
+    #[tokio::test]
+    async fn no_kill_switch_promised_with_the_tor_mode() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut b = Fake::new(home(), true);
+        t.enable(&b, true, None, 1).await.unwrap();
+        assert!(t.arm_pending());
+        // VPN turned off by hand, then the Tor mode on.
+        b.set(|s| (s.vpn_mode, s.dns) = (VpnMode::Off, true));
+        *b.tor.get_mut() = true;
+        let (st, _) = t.enable_high_risk(&b, None, 2).await.unwrap();
+        assert!(!t.arm_pending());
+        assert!(!st.warnings.iter().any(|w| w == WARN_DEFERRED));
+    }
+
+    #[test]
+    fn only_a_live_key_keeps_incoming_connections() {
+        let key = VpnKeyInfo {
+            id: "00c0ffee".into(),
+            label: "Bureau".into(),
+            created_at: 0,
+            expires_at: 100,
+            connected: false,
+            peer_ip: None,
+            last_seen: None,
+            socks_port: 17100,
+            in_use: true,
+            kind: Default::default(),
+            once: false,
+            used_at: None,
+        };
+        assert!(is_live_exit(&key, 99) && !is_live_exit(&key, 100));
+        let used = VpnKeyInfo {
+            used_at: Some(1),
+            ..key.clone()
+        };
+        assert!(!is_live_exit(&used, 50));
+        // The connection in progress goes on.
+        let connected = VpnKeyInfo {
+            connected: true,
+            ..used
+        };
+        assert!(is_live_exit(&connected, 50));
+        let other = VpnKeyInfo {
+            in_use: false,
+            ..key
+        };
+        assert!(!is_live_exit(&other, 50));
     }
 
     #[tokio::test]
