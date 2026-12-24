@@ -54,6 +54,11 @@ noms (DNS) ───┴→ dnscrypt-proxy (listes de blocage) → sing-box : adr
 - **Programmes lancés hors du dossier de l'app** (`git` par un éditeur, mises à jour, jeux Steam) : ils sortent **en
   direct**. Parabellum cherche les programmes enfants toutes les 5 s et prévient, mais après coup.
 - **Téléchargements en arrière-plan** confiés à macOS (`nsurlsessiond`) et notifications (`apsd`) : en direct.
+- **Pisteurs cachés derrière un alias DNS (CNAME)** : non bloqués pendant le mode Tor, parce que les noms ne sont plus résolus sur
+  le Mac. Les listes de blocage continuent de s'appliquer au nom demandé.
+- **Détection des domaines suspects par le modèle local** : elle ne reçoit aucun nom pendant le mode Tor.
+- **App déplacée ou remplacée pendant qu'elle tourne** : ses connexions peuvent sortir en direct une dizaine de secondes, le temps
+  que Parabellum le remarque (10,5 s mesurées sur macOS 15).
 - **Réseau local** : joignable en direct par toutes les apps, sauf le DNS de la box.
 - **Apps déjà ouvertes** : les quitter et les rouvrir après l'activation.
 - **Wi-Fi à portail captif** (hôtel, gare) : désactiver le mode Tor pour se connecter au portail.
