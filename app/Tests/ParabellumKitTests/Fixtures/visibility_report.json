@@ -1,0 +1,75 @@
+{
+  "actions": [
+    {
+      "count": 1,
+      "kind": "change_passwords",
+      "names": [
+        "ExampleShop"
+      ],
+      "severity": "high"
+    },
+    {
+      "count": 1,
+      "kind": "answer_brokers",
+      "names": [
+        "Acme Data"
+      ],
+      "severity": "medium"
+    },
+    {
+      "count": 1,
+      "kind": "check_addresses",
+      "names": [],
+      "severity": "medium"
+    },
+    {
+      "count": 4,
+      "kind": "contact_brokers",
+      "names": [
+        "Bêta Ads",
+        "Gamma"
+      ],
+      "severity": "medium"
+    }
+  ],
+  "areas": [
+    {
+      "checked": 1,
+      "checked_at": 1793000000,
+      "found": 1,
+      "high": 33,
+      "kind": "leaks",
+      "low": 15,
+      "max": 50,
+      "source": "xposed_or_not",
+      "state": "partial",
+      "total": 2
+    },
+    {
+      "checked": 1,
+      "checked_at": 1793000000,
+      "found": 1,
+      "high": 9,
+      "kind": "accounts",
+      "low": 3,
+      "max": 15,
+      "source": "xposed_or_not",
+      "state": "partial",
+      "total": 2
+    },
+    {
+      "checked": 1,
+      "found": 1,
+      "high": 35,
+      "kind": "brokers",
+      "low": 7,
+      "max": 35,
+      "source": "erasure_requests",
+      "state": "partial",
+      "total": 5
+    }
+  ],
+  "computed_at": 1793600000,
+  "high": 75,
+  "low": 25
+}

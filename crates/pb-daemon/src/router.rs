@@ -705,6 +705,21 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 .await
                 .map_err(crate::privacy::err)?,
         ),
+        Request::BreachSetHandled {
+            email,
+            breach,
+            handled,
+        } => json(
+            &crate::privacy::service(ctx)?
+                .set_breach_handled(&email, &breach, handled)
+                .await
+                .map_err(crate::privacy::err)?,
+        ),
+        Request::VisibilityReport => json(
+            &crate::privacy::service(ctx)?
+                .visibility(&ctx.config())
+                .await,
+        ),
         Request::AliasList => json(&crate::privacy::service(ctx)?.aliases().await),
         Request::AliasCreate { label } => {
             let label = label.trim().to_string();

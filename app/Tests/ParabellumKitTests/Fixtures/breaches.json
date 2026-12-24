@@ -9,5 +9,16 @@
     "email": "c.m@example.com",
     "first_seen": 1793000000,
     "new": true
+  },
+  {
+    "breach": "OldForum",
+    "breach_date": "2016",
+    "data_classes": [
+      "Usernames"
+    ],
+    "email": "c.m@example.com",
+    "first_seen": 1792000000,
+    "handled_at": 1793500000,
+    "new": false
   }
 ]

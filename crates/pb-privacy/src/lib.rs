@@ -38,6 +38,7 @@ pub mod pwned;
 pub mod replies;
 pub mod requests;
 mod store;
+pub mod visibility;
 
 use async_trait::async_trait;
 use chrono::TimeZone;
@@ -47,6 +48,7 @@ use pb_core::config::{is_email, Config, SendMode};
 use pb_core::model::{
     BreachFinding, BrokerInfo, ComplaintDraft, EmailAlias, IdentityProfile, MailAgentStatus,
     MailDraft, RemovalRequest, RemovalStatus, RemovalSummary, ReplyKind, Severity,
+    VisibilityReport,
 };
 use pb_core::paths::Paths;
 use requests::{Outbox, RequestsFile, StoredRequest};
@@ -276,6 +278,13 @@ fn profile_ready(p: &IdentityProfile) -> bool {
 // Files
 // ---------------------------------------------------------------------------------------------
 
+/// Last successful leak lookup of one address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeakCheck {
+    pub at: i64,
+    pub provider: pb_core::config::BreachProvider,
+}
+
 /// `breaches.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -283,6 +292,8 @@ pub struct BreachesFile {
     pub format: u32,
     /// Last completed check (Unix time).
     pub last_check: i64,
+    /// Lower-case address -> its last successful lookup, watched addresses only.
+    pub checked: BTreeMap<String, LeakCheck>,
     pub findings: Vec<BreachFinding>,
 }
 
@@ -1543,14 +1554,7 @@ lis son message, réponds-lui toi-même, puis change le statut de la demande"
 
     pub async fn breaches(&self) -> Vec<BreachFinding> {
         let st = self.state.lock().await;
-        let mut v = st.breaches.findings.clone();
-        v.sort_by(|a, b| {
-            b.new
-                .cmp(&a.new)
-                .then(b.first_seen.cmp(&a.first_seen))
-                .then(a.email.cmp(&b.email))
-        });
-        v
+        sorted_findings(&st.breaches.findings)
     }
 
     pub async fn check_breaches(&self, cfg: &Config) -> Result<Vec<BreachFinding>, PrivacyError> {
@@ -1597,6 +1601,16 @@ lis son message, réponds-lui toi-même, puis change le statut de la demande"
             let new = merge_findings(&mut st.breaches.findings, &results, now);
             if error.is_none() {
                 st.breaches.last_check = now;
+            }
+            st.breaches.checked.retain(|e, _| emails.contains(e));
+            for (e, _) in &results {
+                st.breaches.checked.insert(
+                    e.clone(),
+                    LeakCheck {
+                        at: now,
+                        provider: b.provider,
+                    },
+                );
             }
             st.breaches.format = 1;
             self.save(BREACHES_FILE, &st.breaches);
@@ -1651,14 +1665,47 @@ puis activez la double authentification.",
         if let Some(e) = error {
             tracing::warn!(error = %e, "breach check incomplete");
         }
-        let mut v = findings;
-        v.sort_by(|a, b| {
-            b.new
-                .cmp(&a.new)
-                .then(b.first_seen.cmp(&a.first_seen))
-                .then(a.email.cmp(&b.email))
-        });
-        Ok(v)
+        Ok(sorted_findings(&findings))
+    }
+
+    /// Record that you settled a leak, or take it back. Nothing verifies it.
+    pub async fn set_breach_handled(
+        &self,
+        email: &str,
+        breach: &str,
+        handled: bool,
+    ) -> Result<Vec<BreachFinding>, PrivacyError> {
+        let mut st = self.state.lock().await;
+        let mut next = st.breaches.clone();
+        let f = next
+            .findings
+            .iter_mut()
+            .find(|f| f.email.eq_ignore_ascii_case(email.trim()) && f.breach == breach)
+            .ok_or_else(|| PrivacyError::NotFound("fuite inconnue".into()))?;
+        f.handled_at = handled.then(pb_core::now_ts);
+        f.new &= !handled;
+        store::save_json(&self.file(BREACHES_FILE), &next)
+            .map_err(|e| PrivacyError::Failed(format!("enregistrement impossible : {e}")))?;
+        st.breaches = next;
+        Ok(sorted_findings(&st.breaches.findings))
+    }
+
+    /// What can be found about you, from the stored state only (docs/VISIBILITY.md).
+    pub async fn visibility(&self, cfg: &Config) -> VisibilityReport {
+        self.remember_config(cfg);
+        let brokers = brokers::load(&self.paths.db_current())
+            .ok()
+            .filter(|l| !l.is_empty())
+            .map(|l| brokers::filter(l, &cfg.data_removal.regions));
+        let st = self.state.lock().await;
+        visibility::report(&visibility::Input {
+            config: cfg,
+            profile: &st.profile,
+            breaches: &st.breaches,
+            requests: &st.requests.requests,
+            brokers: brokers.as_deref(),
+            now: pb_core::now_ts(),
+        })
     }
 
     pub async fn aliases(&self) -> Vec<EmailAlias> {
@@ -1777,6 +1824,18 @@ fn own_letters_of(p: &IdentityProfile, r: &StoredRequest) -> Vec<String> {
 }
 
 /// Merge lookup results; returns the findings seen for the first time (flag `new` reset on the others).
+/// New ones first, then the most recent.
+fn sorted_findings(l: &[BreachFinding]) -> Vec<BreachFinding> {
+    let mut v = l.to_vec();
+    v.sort_by(|a, b| {
+        b.new
+            .cmp(&a.new)
+            .then(b.first_seen.cmp(&a.first_seen))
+            .then(a.email.cmp(&b.email))
+    });
+    v
+}
+
 fn merge_findings(
     findings: &mut Vec<BreachFinding>,
     results: &[(String, Vec<breach::Hit>)],
@@ -1800,8 +1859,22 @@ fn merge_findings(
                 if f.breach_date.is_none() {
                     f.breach_date = h.date.clone();
                 }
-                if f.data_classes.is_empty() {
-                    f.data_classes = h.data_classes.clone();
+                let serious = |c: &[String]| {
+                    (
+                        breach::exposes_passwords(c),
+                        visibility::exposes_lasting_data(c),
+                    )
+                };
+                let before = serious(&f.data_classes);
+                for c in &h.data_classes {
+                    if !f.data_classes.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+                        f.data_classes.push(c.clone());
+                    }
+                }
+                // Settled before anyone knew that this leaked too.
+                let after = serious(&f.data_classes);
+                if (after.0 && !before.0) || (after.1 && !before.1) {
+                    f.handled_at = None;
                 }
                 continue;
             }
@@ -1815,6 +1888,7 @@ fn merge_findings(
                 data_classes: h.data_classes.clone(),
                 first_seen: now,
                 new: true,
+                handled_at: None,
             };
             new.push(f.clone());
             findings.push(f);

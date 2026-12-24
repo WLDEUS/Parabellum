@@ -1118,11 +1118,135 @@ pub fn breaches(l: &[BreachFinding]) -> String {
                 format!("{}{}", if b.new { "* " } else { "" }, b.email),
                 b.breach.clone(),
                 b.breach_date.clone().unwrap_or_default(),
+                if b.handled_at.is_some() {
+                    "oui".into()
+                } else {
+                    String::new()
+                },
                 b.data_classes.join(", "),
             ]
         })
         .collect();
-    table(&["ADRESSE", "FUITE", "DATE", "DONNÉES EXPOSÉES"], &rows)
+    table(
+        &["ADRESSE", "FUITE", "DATE", "RÉGLÉE", "DONNÉES EXPOSÉES"],
+        &rows,
+    )
+}
+
+fn breach_request(check: bool, done: Option<&str>, undo: Option<&str>, email: &str) -> Request {
+    match done.or(undo) {
+        Some(breach) => Request::BreachSetHandled {
+            email: email.into(),
+            breach: breach.into(),
+            handled: done.is_some(),
+        },
+        None if check => Request::BreachCheckNow,
+        None => Request::BreachList,
+    }
+}
+
+fn visibility_action(k: VisibilityActionKind) -> &'static str {
+    match k {
+        VisibilityActionKind::ChangePasswords => {
+            "mot(s) de passe à changer, sur le site et partout où il a resservi"
+        }
+        VisibilityActionKind::WatchLastingData => {
+            "fuite(s) de données qui ne se changent pas (téléphone, adresse…) : méfiez-vous des messages qui les citent"
+        }
+        VisibilityActionKind::Complain => "organisme(s) sans réponse dans les délais : relance ou plainte CNIL",
+        VisibilityActionKind::AnswerBrokers => "organisme(s) qui attendent une action de votre part ou refusent",
+        VisibilityActionKind::SendRequests => "demande(s) d'effacement à envoyer",
+        VisibilityActionKind::AddAddress => "adresse e-mail à ajouter dans les réglages, pour chercher les fuites",
+        VisibilityActionKind::CheckAddresses => {
+            "adresse(s) e-mail jamais cherchées dans les fuites, ou depuis trop longtemps"
+        }
+        VisibilityActionKind::ContactBrokers => "courtier(s) en données jamais contactés, ou à recontacter",
+        VisibilityActionKind::ReviewAccounts => "ancien(s) compte(s) à fermer s'ils ne servent plus",
+    }
+}
+
+/// What to fix first, then the score (docs/VISIBILITY.md).
+pub fn visibility(r: &VisibilityReport) -> String {
+    let mut s = String::from("À faire, le plus grave en premier\n");
+    if r.actions.is_empty() {
+        s.push_str("  Rien à faire dans ce que Parabellum a pu vérifier.\n");
+    }
+    for (i, a) in r.actions.iter().enumerate() {
+        s.push_str(&format!(
+            "  {}. {} {}\n",
+            i + 1,
+            a.count,
+            visibility_action(a.kind)
+        ));
+        if !a.names.is_empty() {
+            // Names come from outside: no control character may reach the terminal.
+            let names: Vec<String> = a
+                .names
+                .iter()
+                .map(|n| n.chars().filter(|c| !c.is_control()).collect())
+                .collect();
+            let more = if a.count as usize > names.len() {
+                "…"
+            } else {
+                ""
+            };
+            s.push_str(&format!("     {}{more}\n", names.join(", ")));
+        }
+    }
+    s.push_str("\nVisibilité : ");
+    s.push_str(&match (r.low, r.high) {
+        (Some(l), Some(h)) if l == h => format!("{l} sur 100"),
+        (Some(l), Some(h)) => format!("entre {l} et {h} sur 100"),
+        _ => "pas encore mesurable, rien n'a été vérifié".into(),
+    });
+    s.push_str(" (plus c'est haut, plus vous êtes exposé)\n");
+    if r.low != r.high {
+        s.push_str("L'écart vient de ce que Parabellum n'a pas pu vérifier.\n");
+    }
+    let rows: Vec<Vec<String>> = r
+        .areas
+        .iter()
+        .map(|a| {
+            vec![
+                match a.kind {
+                    VisibilityAreaKind::Leaks => "Fuites de données",
+                    VisibilityAreaKind::Accounts => "Comptes exposés",
+                    VisibilityAreaKind::Brokers => "Courtiers en données",
+                }
+                .into(),
+                if a.low == a.high {
+                    format!("{} / {}", a.low, a.max)
+                } else {
+                    format!("{} à {} / {}", a.low, a.high, a.max)
+                },
+                match a.state {
+                    VisibilityState::Unknown => "inconnu",
+                    VisibilityState::Partial => "vérifié en partie",
+                    VisibilityState::Known => "vérifié",
+                }
+                .into(),
+                format!("{} sur {}", a.checked, a.total),
+                match a.source {
+                    VisibilitySource::XposedOrNot => "XposedOrNot",
+                    VisibilitySource::Hibp => "Have I Been Pwned",
+                    VisibilitySource::ErasureRequests => "vos demandes d'effacement",
+                }
+                .into(),
+            ]
+        })
+        .collect();
+    if !rows.is_empty() {
+        s.push('\n');
+        s.push_str(&table(
+            &["DOMAINE", "POINTS", "ÉTAT", "VÉRIFIÉS", "SERVICE ACTUEL"],
+            &rows,
+        ));
+    }
+    s.push_str(
+        "\nUn score bas ne prouve pas que rien n'est trouvable : les réseaux sociaux, les moteurs de recherche\n\
+         et les fuites non publiées ne sont pas couverts.\n",
+    );
+    s
 }
 
 pub fn aliases(l: &[EmailAlias]) -> String {
@@ -1385,12 +1509,22 @@ pub fn privacy(
                 )?;
             }
         }
-        PrivacyCmd::Breaches { check } => {
-            let l: Vec<BreachFinding> = if *check {
-                c.call(Request::BreachCheckNow)?
-            } else {
-                c.call(Request::BreachList)?
-            };
+        PrivacyCmd::Visibility => {
+            let r: VisibilityReport = c.call(Request::VisibilityReport)?;
+            emit(cli, io, &r, visibility)?;
+        }
+        PrivacyCmd::Breaches {
+            check,
+            done,
+            undo,
+            email,
+        } => {
+            let l: Vec<BreachFinding> = c.call(breach_request(
+                *check,
+                done.as_deref(),
+                undo.as_deref(),
+                email.as_deref().unwrap_or_default(),
+            ))?;
             emit(cli, io, &l, |l| breaches(l))?;
             if l.iter().any(|b| b.new) {
                 return Ok(EXIT_THREATS);
@@ -1578,6 +1712,79 @@ pub fn local(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visibility_says_unknown_and_never_anonymous() {
+        let area = |low, high, state| VisibilityArea {
+            kind: VisibilityAreaKind::Leaks,
+            state,
+            max: 50,
+            low,
+            high,
+            total: 2,
+            checked: 1,
+            found: 1,
+            checked_at: None,
+            source: VisibilitySource::XposedOrNot,
+        };
+        let full = visibility(&VisibilityReport {
+            low: Some(15),
+            high: Some(68),
+            areas: vec![area(15, 33, VisibilityState::Partial)],
+            actions: vec![VisibilityAction {
+                kind: VisibilityActionKind::ChangePasswords,
+                severity: Severity::High,
+                count: 2,
+                names: vec!["Shop\u{1b}[2J".into()],
+            }],
+            ..Default::default()
+        });
+        assert!(full.contains("entre 15 et 68 sur 100"), "{full}");
+        assert!(full.contains("15 à 33 / 50") && full.contains("vérifié en partie"));
+        assert!(full.contains("Shop[2J…") && !full.contains('\u{1b}'));
+        assert!(full.find("À faire").unwrap() < full.find("Visibilité :").unwrap());
+        let none = visibility(&VisibilityReport::default());
+        assert!(none.contains("pas encore mesurable") && !none.contains("sur 100"));
+        for t in [&full, &none] {
+            let l = t.to_lowercase();
+            assert!(!l.contains("anonyme") && !l.contains("invisible"), "{t}");
+            assert!(t.contains("ne prouve pas"));
+        }
+    }
+
+    #[test]
+    fn breaches_arguments() {
+        use clap::Parser;
+        let parse = |a: &[&str]| {
+            Cli::try_parse_from(
+                ["parabellum", "privacy", "breaches"]
+                    .iter()
+                    .chain(a)
+                    .copied(),
+            )
+        };
+        assert!(parse(&["--done", "Shop", "--email", "a@example.com"]).is_ok());
+        for bad in [
+            &["--done", "Shop"][..],
+            &["--undo", "Shop"],
+            &["--done", "A", "--undo", "B", "--email", "a@example.com"],
+            &["--check", "--done", "A", "--email", "a@example.com"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            breach_request(false, None, Some("Shop"), "a@example.com"),
+            Request::BreachSetHandled {
+                email: "a@example.com".into(),
+                breach: "Shop".into(),
+                handled: false
+            }
+        );
+        assert_eq!(
+            breach_request(true, None, None, ""),
+            Request::BreachCheckNow
+        );
+    }
 
     #[test]
     fn vpn_key_files_are_written() {

@@ -1578,6 +1578,97 @@ pub struct BreachFinding {
     pub first_seen: i64,
     /// Seen for the first time by the last check.
     pub new: bool,
+    /// You said it is settled (password changed everywhere, or account closed). Nothing verifies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handled_at: Option<i64>,
+}
+
+/// Online visibility (docs/VISIBILITY.md): what the state on this Mac says can be found about you. The
+/// score is a range from 0 to 100, higher = more exposed; both ends absent = nothing verified yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct VisibilityReport {
+    pub computed_at: i64,
+    /// What was observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low: Option<u32>,
+    /// The same, assuming the worst of everything unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high: Option<u32>,
+    /// Leaks, accounts, brokers, in this order.
+    pub areas: Vec<VisibilityArea>,
+    /// Most serious first.
+    pub actions: Vec<VisibilityAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibilityArea {
+    pub kind: VisibilityAreaKind,
+    pub state: VisibilityState,
+    /// Points this area can add to the score.
+    pub max: u32,
+    pub low: u32,
+    pub high: u32,
+    /// Your addresses (leaks, accounts) or the organisations (brokers).
+    pub total: u32,
+    /// How many of them were verified.
+    pub checked: u32,
+    /// Open leaks, distinct sites, or organisations that refused or did not answer in time.
+    pub found: u32,
+    /// Oldest lookup still valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<i64>,
+    pub source: VisibilitySource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityAreaKind {
+    Leaks,
+    Accounts,
+    Brokers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityState {
+    Unknown,
+    Partial,
+    Known,
+}
+
+/// Where an area's facts come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilitySource {
+    XposedOrNot,
+    Hibp,
+    ErasureRequests,
+}
+
+/// One line of the "what to fix first" list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibilityAction {
+    pub kind: VisibilityActionKind,
+    pub severity: Severity,
+    pub count: u32,
+    /// Breach or organisation names (at most 10); never your addresses.
+    pub names: Vec<String>,
+}
+
+/// Declared in display order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityActionKind {
+    ChangePasswords,
+    WatchLastingData,
+    Complain,
+    AnswerBrokers,
+    SendRequests,
+    /// No address at all: leaks cannot be looked up.
+    AddAddress,
+    CheckAddresses,
+    ContactBrokers,
+    ReviewAccounts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -764,6 +764,7 @@ mod tests {
             data_classes: vec![],
             first_seen: seen,
             new: false,
+            handled_at: None,
         };
         add_privacy(
             &mut r,

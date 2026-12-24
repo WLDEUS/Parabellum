@@ -656,6 +656,12 @@ mod tests {
             &cancel,
             &Request::MailAgentStatus,
             &Request::BreachList,
+            &Request::VisibilityReport,
+            &Request::BreachSetHandled {
+                email: "a@example.com".into(),
+                breach: "Shop".into(),
+                handled: true,
+            },
         ] {
             // CLI, no approval.
             assert_eq!(

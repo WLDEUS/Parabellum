@@ -301,6 +301,94 @@ fn travel_status() -> TravelStatus {
     }
 }
 
+fn visibility_report() -> VisibilityReport {
+    let area = |kind, state, max, low, high, total, checked, found| VisibilityArea {
+        kind,
+        state,
+        max,
+        low,
+        high,
+        total,
+        checked,
+        found,
+        checked_at: (kind != VisibilityAreaKind::Brokers).then_some(1_793_000_000),
+        source: if kind == VisibilityAreaKind::Brokers {
+            VisibilitySource::ErasureRequests
+        } else {
+            VisibilitySource::XposedOrNot
+        },
+    };
+    let action = |kind, severity, count, names: &[&str]| VisibilityAction {
+        kind,
+        severity,
+        count,
+        names: names.iter().map(|n| n.to_string()).collect(),
+    };
+    VisibilityReport {
+        computed_at: 1_793_600_000,
+        low: Some(25),
+        high: Some(75),
+        areas: vec![
+            area(
+                VisibilityAreaKind::Leaks,
+                VisibilityState::Partial,
+                50,
+                15,
+                33,
+                2,
+                1,
+                1,
+            ),
+            area(
+                VisibilityAreaKind::Accounts,
+                VisibilityState::Partial,
+                15,
+                3,
+                9,
+                2,
+                1,
+                1,
+            ),
+            area(
+                VisibilityAreaKind::Brokers,
+                VisibilityState::Partial,
+                35,
+                7,
+                35,
+                5,
+                1,
+                1,
+            ),
+        ],
+        actions: vec![
+            action(
+                VisibilityActionKind::ChangePasswords,
+                Severity::High,
+                1,
+                &["ExampleShop"],
+            ),
+            action(
+                VisibilityActionKind::AnswerBrokers,
+                Severity::Medium,
+                1,
+                &["Acme Data"],
+            ),
+            action(
+                VisibilityActionKind::CheckAddresses,
+                Severity::Medium,
+                1,
+                &[],
+            ),
+            action(
+                VisibilityActionKind::ContactBrokers,
+                Severity::Medium,
+                4,
+                &["Bêta Ads", "Gamma"],
+            ),
+        ],
+    }
+}
+
 // ----- Mac identity traces -----
 fn identity_status() -> IdentityStatus {
     IdentityStatus {
@@ -909,14 +997,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     w(
         "breaches",
-        serde_json::to_value(vec![BreachFinding {
-            email: "c.m@example.com".into(),
-            breach: "ExampleShop".into(),
-            breach_date: Some("2024-05-01".into()),
-            data_classes: vec!["Email addresses".into(), "Passwords".into()],
-            first_seen: 1_793_000_000,
-            new: true,
-        }])?,
+        serde_json::to_value(vec![
+            BreachFinding {
+                email: "c.m@example.com".into(),
+                breach: "ExampleShop".into(),
+                breach_date: Some("2024-05-01".into()),
+                data_classes: vec!["Email addresses".into(), "Passwords".into()],
+                first_seen: 1_793_000_000,
+                new: true,
+                handled_at: None,
+            },
+            BreachFinding {
+                email: "c.m@example.com".into(),
+                breach: "OldForum".into(),
+                breach_date: Some("2016".into()),
+                data_classes: vec!["Usernames".into()],
+                first_seen: 1_792_000_000,
+                new: false,
+                handled_at: Some(1_793_500_000),
+            },
+        ])?,
+    )?;
+    w(
+        "visibility_report",
+        serde_json::to_value(visibility_report())?,
+    )?;
+    w(
+        "visibility_report_default",
+        serde_json::to_value(VisibilityReport::default())?,
     )?;
     w(
         "aliases",
@@ -1472,6 +1580,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Request::MailAgentRunNow,
         Request::BreachList,
         Request::BreachCheckNow,
+        Request::BreachSetHandled {
+            email: "c.m@example.com".into(),
+            breach: "ExampleShop".into(),
+            handled: true,
+        },
+        Request::VisibilityReport,
         Request::AliasList,
         Request::AliasCreate {
             label: "boutique".into(),
