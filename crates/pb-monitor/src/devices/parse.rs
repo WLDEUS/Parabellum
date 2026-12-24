@@ -149,8 +149,11 @@ pub fn usb_interface_classes(d: &Dictionary) -> Vec<u8> {
     out
 }
 
+/// A serial number that reads like a location gets a prefix that no other id has: a device must not pass for
+/// one that is known by its port.
 fn serial_or_location(serial: Option<&str>, location: Option<u64>) -> String {
     match (serial, location) {
+        (Some(s), _) if s.starts_with("loc-") => format!("={}", id_part(s)),
         (Some(s), _) => id_part(s),
         (None, Some(l)) => format!("loc-{l:x}"),
         (None, None) => "0".into(),
@@ -213,27 +216,34 @@ pub fn usb_from_props(d: &Dictionary) -> Option<DeviceInfo> {
 /// HID transports that are always built into the Mac.
 pub const BUILT_IN_HID_TRANSPORTS: &[&str] = &["SPI", "FIFO"];
 
-fn usage_pairs(d: &Dictionary) -> Vec<(i64, i64)> {
+/// Registry property: every (page, usage) of a HID device.
+pub(crate) const USAGE_PAIRS: &str = "DeviceUsagePairs";
+/// Added by us next to it when it could not be read in full.
+pub(crate) const USAGE_PAIRS_TRUNCATED: &str = "PBUsagePairsTruncated";
+
+/// The usages of a HID device, and whether all of them could be read.
+fn usage_pairs(d: &Dictionary) -> (Vec<(i64, i64)>, bool) {
+    let mut complete = !d.contains_key(USAGE_PAIRS_TRUNCATED);
     let mut v = Vec::new();
     if let (Some(p), Some(u)) = (get_i64(d, "PrimaryUsagePage"), get_i64(d, "PrimaryUsage")) {
         v.push((p, u));
     }
-    if let Some(arr) = d.get("DeviceUsagePairs").and_then(Value::as_array) {
-        for e in arr.iter().take(32) {
-            if let Some(ed) = e.as_dictionary() {
-                if let (Some(p), Some(u)) =
-                    (get_i64(ed, "DeviceUsagePage"), get_i64(ed, "DeviceUsage"))
-                {
-                    v.push((p, u));
-                }
-            }
+    if let Some(list) = d.get(USAGE_PAIRS) {
+        let list = list.as_array();
+        complete &= list.is_some();
+        for e in list.into_iter().flatten() {
+            let pair = e
+                .as_dictionary()
+                .and_then(|e| Some((get_i64(e, "DeviceUsagePage")?, get_i64(e, "DeviceUsage")?)));
+            complete &= pair.is_some();
+            v.extend(pair);
         }
     }
-    v
+    (v, complete)
 }
 
 /// HID device (`IOHIDDevice`). `details.is_keyboard` = generic desktop page (1) usage keyboard (6)
-/// or keypad (7) in the primary usage or `DeviceUsagePairs`; `details.built_in` = `Built-In` flag
+/// or keypad (7) in the primary usage or `DeviceUsagePairs`, or usages that could not all be read; `details.built_in` = `Built-In` flag
 /// or SPI / FIFO transport.
 pub fn hid_from_props(d: &Dictionary) -> Option<DeviceInfo> {
     let vid = get_u64(d, "VendorID").unwrap_or(0);
@@ -261,8 +271,8 @@ pub fn hid_from_props(d: &Dictionary) -> Option<DeviceInfo> {
     dev.vendor_id = u32::try_from(vid).ok().filter(|v| *v != 0);
     dev.product_id = u32::try_from(pid).ok().filter(|v| *v != 0);
     dev.serial = serial;
-    let pairs = usage_pairs(d);
-    let is_keyboard = pairs.iter().any(|(p, u)| *p == 1 && (*u == 6 || *u == 7));
+    let (pairs, complete) = usage_pairs(d);
+    let is_keyboard = !complete || pairs.iter().any(|(p, u)| *p == 1 && (*u == 6 || *u == 7));
     let built_in = get_bool(d, "Built-In").unwrap_or(false)
         || transport
             .as_deref()
@@ -396,6 +406,11 @@ const SYSTEM_VOLUME_NAMES: &[&str] = &[
     "iSCPreboot",
 ];
 
+/// `details.fsid`.
+pub fn fsid_text(m: &MountEntry) -> String {
+    format!("{}:{}", m.fsid[0], m.fsid[1])
+}
+
 /// The file system sits on a local disk, maybe an external one: `/dev/disk4s1`, or `msdos://disk4s1/LABEL` for
 /// macOS's user-space file systems. Not a network share, nor a Time Machine snapshot
 /// (`com.apple.TimeMachine.…@/dev/disk3s5`, whose disk has its own mount).
@@ -477,12 +492,25 @@ pub fn volume_from_mount(m: &MountEntry) -> DeviceInfo {
     );
     dev.details
         .insert("mount_from".into(), m.mount_from.clone());
+    dev.details.insert("fsid".into(), fsid_text(m));
     dev.details.insert("filesystem".into(), m.fstype.clone());
     if !network {
         dev.details.insert("described".into(), "false".into());
         dev.details.insert("stable_id".into(), "false".into());
     }
     dev
+}
+
+/// Device node of a mount on a disk (`/dev/disk4s1`).
+pub fn disk_node(mount_from: &str) -> Option<String> {
+    if !is_disk_source(mount_from) {
+        return None;
+    }
+    if mount_from.starts_with("/dev/") {
+        return Some(mount_from.to_string());
+    }
+    let (_, rest) = mount_from.split_once("://")?;
+    Some(format!("/dev/{}", rest.split('/').next()?))
 }
 
 /// Volume from `diskutil info -plist` + the mount entry. `None` for what macOS mounts for itself: system or
@@ -549,11 +577,12 @@ pub fn volume_from_diskutil(d: &Dictionary, m: &MountEntry) -> Option<DeviceInfo
     );
     det.insert("mount_from".into(), m.mount_from.clone());
     det.insert("filesystem".into(), fs);
+    det.insert("fsid".into(), fsid_text(m));
     match internal {
-        Some(i) => det.insert("internal".into(), bool_str(i)),
-        // Unknown place: not claimed to be external.
-        None if !disk_image => det.insert("described".into(), "false".into()),
-        None => None,
+        Some(i) if disk_image || protocol.is_some() => det.insert("internal".into(), bool_str(i)),
+        _ if disk_image => None,
+        // Unknown bus or place: not claimed to be external, it may be a disk image.
+        _ => det.insert("described".into(), "false".into()),
     };
     det.insert("disk_image".into(), bool_str(disk_image));
     if !stable_id {
@@ -993,9 +1022,74 @@ mod tests {
             let v = volume(&[image, external.clone()]);
             assert_eq!(v.details["disk_image"], "true");
         }
-        // Neither internal nor external as far as diskutil says: not claimed.
-        let v = volume(&[("BusProtocol", "USB".into())]);
-        assert!(!v.details.contains_key("internal") && v.details["described"] == "false");
+        // Neither internal nor external as far as diskutil says, or bus unknown: not claimed.
+        for pairs in [
+            vec![("BusProtocol", Value::from("USB"))],
+            vec![external.clone()],
+            vec![external.clone(), media.clone()],
+        ] {
+            let v = volume(&pairs);
+            assert!(!v.details.contains_key("internal") && v.details["described"] == "false");
+        }
+    }
+
+    #[test]
+    fn a_serial_cannot_pass_for_a_location() {
+        let hid = |more: (&str, Value)| {
+            let d = info(&[("VendorID", 0x05ac.into()), ("ProductID", 1.into()), more]);
+            hid_from_props(&d).unwrap().id
+        };
+        let port = hid(("LocationID", 0x1100000.into()));
+        assert_eq!(port, "hid:05ac:0001:loc-1100000");
+        let fake = hid(("SerialNumber", "loc-1100000".into()));
+        assert_eq!(fake, "hid:05ac:0001:=loc-1100000");
+        // A serial cannot produce the prefix either, and every other id is as before.
+        assert_eq!(
+            hid(("SerialNumber", "=loc-1".into())),
+            "hid:05ac:0001:_loc-1"
+        );
+        assert_eq!(
+            hid(("SerialNumber", "LOC 1/a".into())),
+            "hid:05ac:0001:LOC_1_a"
+        );
+        let usb = info(&[
+            ("idVendor", 1.into()),
+            ("USB Serial Number", "loc-2".into()),
+        ]);
+        assert_eq!(usb_from_props(&usb).unwrap().id, "usb:0001:0000:=loc-2");
+    }
+
+    #[test]
+    fn a_keyboard_usage_is_found_wherever_it_is() {
+        let pair = |page: i64, usage: i64| {
+            Value::Dictionary(info(&[
+                ("DeviceUsagePage", page.into()),
+                ("DeviceUsage", usage.into()),
+            ]))
+        };
+        let typing = |list: Vec<Value>, more: Option<(&str, Value)>| {
+            let mut d = info(&[("VendorID", 1.into()), (USAGE_PAIRS, Value::Array(list))]);
+            if let Some((k, v)) = more {
+                d.insert(k.into(), v);
+            }
+            hid_from_props(&d).unwrap().details["is_keyboard"] == "true"
+        };
+        let mice = |n| vec![pair(1, 2); n];
+        assert!(!typing(mice(5000), None));
+        let mut late = mice(5000);
+        late.push(pair(1, 6));
+        assert!(typing(late, None));
+        // Not read in full: assumed to type.
+        assert!(typing(mice(1), Some((USAGE_PAIRS_TRUNCATED, true.into()))));
+        assert!(typing(vec![pair(1, 2), Value::from("?")], None));
+    }
+
+    #[test]
+    fn disk_nodes() {
+        let node = |s: &str| disk_node(s);
+        assert_eq!(node("/dev/disk4s1").as_deref(), Some("/dev/disk4s1"));
+        assert_eq!(node("msdos://disk4s1/A/B").as_deref(), Some("/dev/disk4s1"));
+        assert_eq!(node("//nas/partage"), None);
     }
 
     #[test]

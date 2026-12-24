@@ -2,7 +2,7 @@
 //! volume auto-scan, trust decisions (trust / block / forget).
 
 use crate::actions;
-use crate::backends::ScanOpts;
+use crate::backends::{MountEntry, ScanOpts};
 use crate::baseline;
 use crate::ctx::Ctx;
 use crate::jobs::{self, JobSpec};
@@ -64,27 +64,117 @@ pub fn mount_point(d: &DeviceInfo) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Mount points (JSON list) of a volume mounted at several places: volumes with the same UUID are one device.
+/// Mounts (JSON list) of a volume mounted at several places: volumes with the same UUID are one device.
 const MOUNT_POINTS: &str = "mount_points";
 const MAX_MOUNT_POINTS: usize = 256;
 
-/// Where a volume is mounted, the last one reported at the end.
-fn mounts_of(d: &DeviceInfo) -> Vec<String> {
-    detail(d, &[MOUNT_POINTS])
-        .and_then(|v| serde_json::from_str(v).ok())
-        .unwrap_or_else(|| mount_point(d).into_iter().collect())
+/// Where a volume was seen mounted. The path alone does not identify it: a volume can be renamed, and another one
+/// mounted there since.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Mount {
+    point: String,
+    from: Option<String>,
+    fsid: Option<String>,
 }
 
-fn set_mounts(d: &mut DeviceInfo, mounts: &[String]) {
+impl Mount {
+    fn same_source(&self, o: &Mount) -> bool {
+        self.from.is_some() && self.from == o.from && self.fsid == o.fsid
+    }
+
+    /// Where it is in the mount table now: same source and same file system, renamed or not.
+    fn find<'a>(&self, table: &'a [MountEntry]) -> Option<&'a MountEntry> {
+        let mut same = table.iter().filter(|e| {
+            self.from.as_ref() == Some(&e.mount_from)
+                && self.fsid.as_ref() == Some(&pb_monitor::devices::parse::fsid_text(e))
+        });
+        same.clone()
+            .find(|e| e.mount_point.as_os_str() == self.point.as_str())
+            .or_else(|| same.next())
+    }
+}
+
+/// The mount a volume event is about.
+fn mount_of(d: &DeviceInfo) -> Option<Mount> {
+    let text = |k: &str| detail(d, &[k]).map(str::to_string);
+    Some(Mount {
+        point: mount_point(d)?,
+        from: text("mount_from"),
+        fsid: text("fsid"),
+    })
+}
+
+/// Where a volume is mounted, the last one reported at the end.
+fn mounts_of(d: &DeviceInfo) -> Vec<Mount> {
+    detail(d, &[MOUNT_POINTS])
+        .and_then(|v| serde_json::from_str(v).ok())
+        .unwrap_or_else(|| mount_of(d).into_iter().collect())
+}
+
+fn set_mounts(d: &mut DeviceInfo, mounts: &[Mount]) {
     d.details.remove(MOUNT_POINTS);
     if let Some(last) = mounts.last() {
-        d.details.insert("mount_point".into(), last.clone());
+        d.details.insert("mount_point".into(), last.point.clone());
+        for (key, value) in [("mount_from", &last.from), ("fsid", &last.fsid)] {
+            match value {
+                Some(v) => d.details.insert(key.into(), v.clone()),
+                None => d.details.remove(key),
+            };
+        }
     }
     if mounts.len() > 1 {
         let skip = mounts.len().saturating_sub(MAX_MOUNT_POINTS);
         if let Ok(v) = serde_json::to_string(&mounts[skip..]) {
             d.details.insert(MOUNT_POINTS.into(), v);
         }
+    }
+}
+
+/// Remove mounts that are no longer there; returns whether some are left.
+fn forget_mounts(d: &mut DeviceInfo, gone: &[Mount]) -> bool {
+    let mut left = mounts_of(d);
+    left.retain(|m| !gone.iter().any(|g| g == m || g.same_source(m)));
+    set_mounts(d, &left);
+    !left.is_empty()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Unmount {
+    Done,
+    /// This volume is not mounted (any more). What may be at its former place was left alone.
+    Gone,
+}
+
+/// Unmount `mount` of the volume `dev` by force, after checking in the mount table that it is still this one:
+/// force-unmounting another volume could lose data.
+async fn unmount(ctx: &Arc<Ctx>, dev: &DeviceInfo, mount: &Mount) -> Result<Unmount, String> {
+    let monitors = &ctx.backends.monitors;
+    let find = || match monitors.mounts() {
+        Some(table) => Ok(mount.find(&table).cloned()),
+        None => Err("table des montages illisible".to_string()),
+    };
+    if mount.from.is_none() || mount.fsid.is_none() {
+        return Err("origine du volume inconnue".into());
+    }
+    let Some(found) = find()? else {
+        return Ok(Unmount::Gone);
+    };
+    // Another volume may have got the same device node. Without a UUID, the id says nothing of that.
+    let m = monitors.clone();
+    let id = tokio::task::spawn_blocking(move || m.volume_id(&found))
+        .await
+        .ok()
+        .flatten();
+    if has_stable_id(dev) && id.is_some_and(|id| id != dev.id) {
+        return Ok(Unmount::Gone);
+    }
+    let Some(found) = find()? else {
+        return Ok(Unmount::Gone);
+    };
+    match monitors.unmount_volume(&found).await {
+        Ok(()) => Ok(Unmount::Done),
+        Err(_) if find() == Ok(None) => Ok(Unmount::Gone),
+        Err(e) => Err(e),
     }
 }
 
@@ -118,6 +208,11 @@ pub fn is_builtin(d: &DeviceInfo) -> bool {
             .as_deref(),
         Some("SPI" | "BUILT-IN")
     )
+}
+
+/// A keyboard built into the Mac answers to this id, maybe beside an external one that copies it.
+fn has_builtin_keyboard(d: &DeviceInfo) -> bool {
+    is_keyboard(d) && (is_builtin(d) || truthy(detail(d, &["built_in_keyboard"])))
 }
 
 fn is_external_keyboard(d: &DeviceInfo) -> bool {
@@ -179,9 +274,8 @@ pub fn classify_keyboards(devices: &[DeviceInfo]) -> ConnectedKeyboards {
         }
     };
     for d in devices.iter().filter(|d| d.connected && is_keyboard(d)) {
-        if is_builtin(d) {
-            k.built_in = true;
-        } else if is_approved_keyboard(d) {
+        k.built_in |= has_builtin_keyboard(d);
+        if is_approved_keyboard(d) {
             k.approved = true;
             add(&mut k.approved_names, d);
         } else if is_unapproved_keyboard(d) {
@@ -405,7 +499,7 @@ impl VolumeHold {
                 format!(" Démontage impossible ({e}) : le volume reste accessible{scan}.")
             }
             VolumeHold::AlreadyMounted => format!(
-                " Il était déjà monté au démarrage de Parabellum : il n'a pas été démonté et reste accessible{scan}. Éjectez-le si vous ne le connaissez pas."
+                " Il était déjà monté, sous ce nom ou un autre : il n'a pas été démonté et reste accessible{scan}. Éjectez-le si vous ne le connaissez pas."
             ),
             VolumeHold::Unidentified => format!(
                 " Volume non identifié, resté accessible : macOS n'a pas dit s'il s'agit d'un support externe{scan}. Éjectez-le si vous ne le connaissez pas."
@@ -463,9 +557,9 @@ async fn hold_volume(
     if initial {
         return VolumeHold::AlreadyMounted;
     }
-    let mount = mount_point(dev);
+    let mount = mount_of(dev);
     let result = match &mount {
-        Some(mp) => ctx.backends.monitors.unmount_volume(mp).await,
+        Some(m) => unmount(ctx, dev, m).await,
         None => Err("point de montage inconnu".into()),
     };
     let unmounted = result.is_ok();
@@ -477,10 +571,7 @@ async fn hold_volume(
         if !unmounted {
             return (None, Some(d));
         }
-        let mut left = mounts_of(&d);
-        left.retain(|m| Some(m) != mount.as_ref());
-        d.connected = !left.is_empty();
-        set_mounts(&mut d, &left);
+        d.connected = forget_mounts(&mut d, mount.as_slice());
         (Some(d.clone()), Some(d))
     })
     .await;
@@ -490,7 +581,8 @@ async fn hold_volume(
         Err(e) => tracing::error!(error = %e, "cannot store device"),
     }
     match result {
-        Ok(()) => {
+        Ok(Unmount::Gone) => VolumeHold::Gone,
+        Ok(Unmount::Done) => {
             tracing::warn!(device = %dev.id, "unapproved external volume unmounted");
             match dev.trust {
                 DeviceTrust::Unknown => VolumeHold::Unmounted,
@@ -500,9 +592,7 @@ async fn hold_volume(
         }
         Err(e) => {
             tracing::warn!(device = %dev.id, error = %e, "cannot unmount external volume");
-            if mount_point(dev).is_some_and(|m| !ctx.backends.monitors.is_mounted(&m)) {
-                VolumeHold::Gone
-            } else if dev.trust == DeviceTrust::Unknown {
+            if dev.trust == DeviceTrust::Unknown {
                 VolumeHold::Failed(e)
             } else {
                 VolumeHold::NotHeld
@@ -558,6 +648,11 @@ async fn block_new_keyboard(ctx: &Arc<Ctx>, dev: &DeviceInfo) -> KeyboardBlock {
     }
     match result {
         Ok(()) => KeyboardBlock::Blocked,
+        // Only the built-in one is left under this id: the one that copied it was unplugged.
+        Err(e) if e.code == ErrorCode::BadRequest && has_builtin_keyboard(dev) => {
+            note_block(ctx, &dev.id, None);
+            KeyboardBlock::Settled
+        }
         Err(e) => {
             tracing::warn!(device = %dev.id, error = %e.message, "cannot block keyboard");
             KeyboardBlock::Failed(e.message)
@@ -722,17 +817,23 @@ fn merge_arrival(
     dev.trust = prev.trust;
     dev.baseline = prev.baseline;
     if dev.kind == DeviceKind::Volume && prev.connected {
-        if let Some(mp) = mount_point(dev) {
+        if let Some(new) = mount_of(dev) {
             let mut mounts = mounts_of(&prev);
-            mounts.retain(|m| *m != mp);
-            mounts.push(mp);
+            // Renamed, or its place taken: the former path is no longer its own.
+            mounts.retain(|m| m.point != new.point && !m.same_source(&new));
+            mounts.push(new);
             set_mounts(dev, &mounts);
         }
+    }
+    if !has_stable_id(dev) && dev.trust != DeviceTrust::Blocked {
+        // Approved before that was refused: another volume could benefit from it.
+        dev.trust = DeviceTrust::Unknown;
+        dev.baseline = false;
     }
     if is_keyboard(&prev) && !is_keyboard(dev) {
         dev.details.insert("is_keyboard".into(), "true".into());
         dev.details
-            .insert("built_in".into(), is_builtin(&prev).to_string());
+            .insert("built_in".into(), has_builtin_keyboard(&prev).to_string());
     }
     if is_external_keyboard(dev)
         && !is_external_keyboard(&prev)
@@ -752,6 +853,7 @@ fn is_same_hid(prev: &DeviceInfo, dev: &DeviceInfo) -> bool {
         && prev.name == dev.name
         && is_keyboard(prev) == is_keyboard(dev)
         && is_builtin(prev) == is_builtin(dev)
+        && has_builtin_keyboard(prev) == has_builtin_keyboard(dev)
 }
 
 /// Handle a device event from the watcher.
@@ -759,6 +861,10 @@ pub async fn handle_event(ctx: &Arc<Ctx>, ev: DeviceEvent) {
     let now = pb_core::now_ts();
     let initial = ev.initial;
     let mut dev = ev.device;
+    let update_only = dev
+        .details
+        .remove(pb_monitor::devices::UPDATE_ONLY)
+        .is_some();
     // DMGs mounted by the engine itself under tmp/ are not user devices.
     if dev.kind == DeviceKind::Volume
         && mount_point(&dev)
@@ -819,11 +925,21 @@ pub async fn handle_event(ctx: &Arc<Ctx>, ev: DeviceEvent) {
     if arrival != Arrival::Known && dev.baseline {
         return;
     }
+    if update_only && is_keyboard(&dev) && is_builtin(&dev) {
+        // The external keyboard that used the id of the built-in one is gone, its seizure too.
+        unblock_hid(ctx, &dev.id).await;
+    }
+    // Nothing was connected: no new decision. A volume that the user blocked must not be mounted, though.
+    if update_only
+        && arrival == Arrival::Known
+        && (dev.kind != DeviceKind::Volume || dev.trust != DeviceTrust::Blocked)
+    {
+        return;
+    }
     let cfg = ctx.config();
     // A keyboard that is always allowed shows up while the daemon starts: one reported before it may have been
     // left usable for lack of another.
-    let review =
-        starting(ctx) && ((is_keyboard(&dev) && is_builtin(&dev)) || is_approved_keyboard(&dev));
+    let review = starting(ctx) && (has_builtin_keyboard(&dev) || is_approved_keyboard(&dev));
     match arrival {
         Arrival::Known => on_known_device(ctx, &cfg, dev, initial, now).await,
         Arrival::New => {
@@ -854,6 +970,8 @@ async fn on_known_device(
     now: i64,
 ) {
     match dev.trust {
+        // The built-in keyboard, after an external one that used its id was blocked.
+        DeviceTrust::Blocked if is_builtin(&dev) && is_keyboard(&dev) => {}
         DeviceTrust::Blocked => {
             if let Err(e) = enforce_block(ctx, &dev).await {
                 tracing::warn!(device = %dev.id, error = %e.message, "cannot re-apply block");
@@ -1079,12 +1197,24 @@ async fn enforce_block(ctx: &Arc<Ctx>, dev: &DeviceInfo) -> Result<(), IpcError>
         // Absent: there is nothing to seize, it is blocked when it connects.
         DeviceKind::Hid if dev.connected => block_hid(ctx, dev).await,
         DeviceKind::Volume if dev.connected => {
-            let mut error = None;
-            for mp in mounts_of(dev) {
-                if let Err(e) = ctx.backends.monitors.unmount_volume(&mp).await {
-                    if ctx.backends.monitors.is_mounted(&mp) {
-                        error = Some(e);
-                    }
+            let (mut error, mut gone) = (None, Vec::new());
+            for m in mounts_of(dev) {
+                match unmount(ctx, dev, &m).await {
+                    Ok(Unmount::Done) => {}
+                    Ok(Unmount::Gone) => gone.push(m),
+                    Err(e) => error = Some(e),
+                }
+            }
+            if !gone.is_empty() {
+                let r = update_device(ctx, &dev.id, move |d| {
+                    let d = d.map(|mut d| {
+                        forget_mounts(&mut d, &gone);
+                        d
+                    });
+                    (d, ())
+                });
+                if let Err(e) = r.await {
+                    tracing::error!(error = %e, "cannot store device");
                 }
             }
             error.map_or(Ok(()), |e| Err(IpcError::new(ErrorCode::Unavailable, e)))
@@ -1115,20 +1245,28 @@ pub async fn set_device_trust(
     id: &str,
     trust: DeviceTrust,
 ) -> Result<DeviceInfo, IpcError> {
-    let dev = update_device(ctx, id, move |d| {
-        let d = d.map(|mut d| {
+    let answer = update_device(ctx, id, move |d| match d {
+        None => (None, None),
+        Some(d) if trust == DeviceTrust::Trusted && !has_stable_id(&d) => (None, Some(Err(()))),
+        Some(mut d) => {
             d.trust = trust;
-            d
-        });
-        (d.clone(), d)
-    })
-    .await?
-    .ok_or_else(|| {
-        IpcError::new(
-            ErrorCode::NotFound,
-            format!("périphérique {id} introuvable"),
-        )
-    })?;
+            (Some(d.clone()), Some(Ok(d)))
+        }
+    });
+    let dev = answer
+        .await?
+        .ok_or_else(|| {
+            IpcError::new(
+                ErrorCode::NotFound,
+                format!("périphérique {id} introuvable"),
+            )
+        })?
+        .map_err(|()| {
+            IpcError::new(
+                ErrorCode::BadRequest,
+                "Ce volume ne peut pas être approuvé : macOS n'a pas donné d'identifiant propre à ce volume, un autre pourrait passer pour lui.",
+            )
+        })?;
     resolve_alerts(ctx, &dev.id).await;
     publish(
         ctx,
@@ -1386,6 +1524,10 @@ mod tests {
         /// Plugged in and able to type.
         typing: std::sync::Mutex<Vec<String>>,
         block_error: std::sync::Mutex<Option<String>>,
+        /// Mount table; `None` = unreadable.
+        table: std::sync::Mutex<Option<Vec<MountEntry>>>,
+        /// Id of the volume now behind a source, if `diskutil` tells.
+        now_there: std::sync::Mutex<Option<String>>,
         /// Unmounting works, and what was unmounted.
         unmounts: std::sync::Mutex<Option<Vec<String>>>,
         /// Runs while a device is being blocked or unmounted.
@@ -1420,11 +1562,20 @@ mod tests {
             }
             Ok(())
         }
-        async fn unmount_volume(&self, mount: &str) -> Result<(), String> {
+        fn mounts(&self) -> Option<Vec<MountEntry>> {
+            self.table.lock().unwrap().clone()
+        }
+        fn volume_id(&self, _mount: &MountEntry) -> Option<String> {
+            self.now_there.lock().unwrap().clone()
+        }
+        async fn unmount_volume(&self, mount: &MountEntry) -> Result<(), String> {
             self.run_meanwhile();
             match self.unmounts.lock().unwrap().as_mut() {
                 Some(done) => {
-                    done.push(mount.to_string());
+                    done.push(mount.mount_point.to_string_lossy().into_owned());
+                    if let Some(t) = self.table.lock().unwrap().as_mut() {
+                        t.retain(|m| m != mount);
+                    }
                     Ok(())
                 }
                 None => Err("refusé".into()),
@@ -1873,16 +2024,151 @@ mod tests {
         assert!(!ctx.travel.note_keyboard_block(&kb.id, None));
     }
 
+    fn entry(point: &str, from: &str, fsid: i32) -> MountEntry {
+        MountEntry {
+            mount_point: point.into(),
+            mount_from: from.into(),
+            fstype: "exfat".into(),
+            flags: 0,
+            fsid: [fsid, 0],
+        }
+    }
+
+    fn set_table(monitors: &FakeMonitors, table: &[MountEntry]) {
+        *monitors.table.lock().unwrap() = Some(table.to_vec());
+    }
+
+    /// Volume of [`entry`]`(mount, "/dev/disk" + last letter of its path, 1)`.
     fn usb_volume(id: &str, mount: &str) -> DeviceInfo {
+        let from = source(mount);
         volume(
             id,
             &[
                 ("mount_point", mount),
+                ("mount_from", &from),
+                ("fsid", "1:0"),
                 ("device_identifier", "disk4s1"),
                 ("internal", "false"),
                 ("disk_image", "false"),
             ],
         )
+    }
+
+    fn source(mount: &str) -> String {
+        format!("/dev/disk{}", mount.chars().last().unwrap())
+    }
+
+    fn mounted(monitors: &FakeMonitors, mounts: &[&str]) {
+        let table: Vec<_> = mounts.iter().map(|m| entry(m, &source(m), 1)).collect();
+        set_table(monitors, &table);
+    }
+
+    #[tokio::test]
+    async fn a_path_taken_over_by_another_volume_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let (ctx, monitors) = ctx(root.path(), |c| c.devices.block_new_volumes = true);
+        *monitors.unmounts.lock().unwrap() = Some(vec![]);
+        let done = || std::mem::take(monitors.unmounts.lock().unwrap().as_mut().unwrap());
+        let a = usb_volume("vol:u", "/Volumes/A");
+        let other = entry("/Volumes/A", "/dev/disk9", 1);
+        // Gone before it could be held, another volume took its place.
+        set_table(&monitors, std::slice::from_ref(&other));
+        send(&ctx, &a, DeviceChange::Connected).await;
+        assert!(done().is_empty());
+        // Renamed before it could be held: followed.
+        set_table(
+            &monitors,
+            &[other.clone(), entry("/Volumes/B", "/dev/diskA", 1)],
+        );
+        send(&ctx, &a, DeviceChange::Connected).await;
+        assert_eq!(done(), ["/Volumes/B"]);
+        // Same source, other file system id or other volume: not this one.
+        set_table(&monitors, &[entry("/Volumes/A", "/dev/diskA", 2)]);
+        send(&ctx, &a, DeviceChange::Connected).await;
+        mounted(&monitors, &["/Volumes/A"]);
+        *monitors.now_there.lock().unwrap() = Some("vol:autre".into());
+        send(&ctx, &a, DeviceChange::Connected).await;
+        assert!(done().is_empty());
+        *monitors.now_there.lock().unwrap() = Some("vol:u".into());
+
+        // Renamed once accepted (option off), then blocked by hand: the former path is forgotten.
+        ctx.publish_config(Config::default());
+        send(&ctx, &a, DeviceChange::Connected).await;
+        let mut b = a.clone();
+        b.details.insert("mount_point".into(), "/Volumes/B".into());
+        b.details
+            .insert(pb_monitor::devices::UPDATE_ONLY.into(), "true".into());
+        let mut cfg = Config::default();
+        cfg.devices.block_new_volumes = true;
+        ctx.publish_config(cfg);
+        let table = [other, entry("/Volumes/B", "/dev/diskA", 1)];
+        set_table(&monitors, &table);
+        send(&ctx, &b, DeviceChange::Connected).await;
+        assert!(done().is_empty(), "a rename is not a connection");
+        let d = record(&ctx, "vol:u");
+        assert_eq!(d.details["mount_point"], "/Volumes/B");
+        assert!(!d.details.contains_key(MOUNT_POINTS));
+        assert!(!d.details.contains_key(pb_monitor::devices::UPDATE_ONLY));
+        set_device_trust(&ctx, "vol:u", DeviceTrust::Blocked)
+            .await
+            .unwrap();
+        assert_eq!(done(), ["/Volumes/B"]);
+        assert_eq!(monitors.table.lock().unwrap().as_deref(), Some(&table[..1]));
+        // Table unreadable: nothing is unmounted blindly.
+        *monitors.table.lock().unwrap() = None;
+        assert!(set_device_trust(&ctx, "vol:u", DeviceTrust::Blocked)
+            .await
+            .is_err());
+        assert!(done().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_the_built_in_keyboard_is_blocked() {
+        let root = tempfile::tempdir().unwrap();
+        let (ctx, monitors) = ctx(root.path(), |c| c.devices.block_new_hid = true);
+        let ctx = settled(ctx);
+        let seized = || monitors.seized.lock().unwrap().clone();
+        let own = keyboard("Interne", "true");
+        send(&ctx, &own, DeviceChange::Connected).await;
+        // As merged by the watcher.
+        let mut mixed = keyboard("Interne", "false");
+        mixed
+            .details
+            .insert("built_in_keyboard".into(), "true".into());
+        for round in 0..2 {
+            send(&ctx, &mixed, DeviceChange::Connected).await;
+            assert_eq!(seized(), vec![own.id.clone()]);
+            let k = connected_keyboards(&ctx).await.unwrap();
+            assert!(k.built_in && k.unapproved.len() == 1);
+            assert!(!alerts(&ctx, &own.id)
+                .iter()
+                .any(|a| a.message.contains("reste utilisable")));
+            // Any other new keyboard is blocked too.
+            let other = keyboard(&format!("Autre {round}"), "false");
+            send(&ctx, &other, DeviceChange::Connected).await;
+            assert!(seized().contains(&other.id));
+            send(&ctx, &other, DeviceChange::Disconnected).await;
+            // The copy leaves: the record is the built-in keyboard again, free.
+            let mut left = own.clone();
+            left.details
+                .insert(pb_monitor::devices::UPDATE_ONLY.into(), "true".into());
+            send(&ctx, &left, DeviceChange::Connected).await;
+            assert!(seized().is_empty());
+            let k = connected_keyboards(&ctx).await.unwrap();
+            assert!(k.built_in && k.unapproved.is_empty());
+            // Even approved, the copy is not covered next time.
+            set_device_trust(&ctx, &own.id, DeviceTrust::Trusted)
+                .await
+                .unwrap();
+        }
+        // Daemon stopped while the copy was there: the trackpad alone does not make it external again.
+        let mut pad = own.clone();
+        pad.details.insert("is_keyboard".into(), "false".into());
+        assert_eq!(
+            merge_arrival(Some(mixed), &mut pad, 5, || false),
+            Arrival::Known
+        );
+        assert!(is_builtin(&pad) && is_keyboard(&pad));
     }
 
     #[tokio::test]
@@ -1894,6 +2180,7 @@ mod tests {
             usb_volume("vol:u", "/Volumes/A"),
             usb_volume("vol:u", "/Volumes/B"),
         );
+        mounted(&monitors, &["/Volumes/A", "/Volumes/B"]);
         send(&ctx, &a, DeviceChange::Connected).await;
         send(&ctx, &b, DeviceChange::Connected).await;
         let done = || std::mem::take(monitors.unmounts.lock().unwrap().as_mut().unwrap());
@@ -1901,6 +2188,7 @@ mod tests {
         assert_eq!(alerts(&ctx, "vol:u").len(), 1, "said once");
         assert!(!record(&ctx, "vol:u").connected);
         // Blocked by hand: both.
+        mounted(&monitors, &["/Volumes/A", "/Volumes/B"]);
         ctx.publish_config(Config::default());
         send(&ctx, &a, DeviceChange::Connected).await;
         send(&ctx, &b, DeviceChange::Connected).await;
@@ -1924,6 +2212,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let (ctx, monitors) = ctx(root.path(), |c| c.devices.block_new_volumes = true);
             *monitors.unmounts.lock().unwrap() = works.then(Vec::new);
+            mounted(&monitors, &["/Volumes/A"]);
             let v = usb_volume("vol:u", "/Volumes/A");
             if known {
                 let mut old = v.clone();
@@ -1950,17 +2239,33 @@ mod tests {
         let (ctx, monitors) = ctx(root.path(), |c| c.devices.block_new_volumes = true);
         *monitors.unmounts.lock().unwrap() = Some(vec![]);
         let mut v = usb_volume("vol:disk4s1:CLE", "/Volumes/CLE");
+        mounted(&monitors, &["/Volumes/CLE"]);
         send(&ctx, &v, DeviceChange::Connected).await;
         assert!(alerts(&ctx, &v.id)[0]
             .actions
             .contains(&AlertAction::TrustDevice));
         v.id = "vol:disk4s1:AUTRE".into();
         v.details.insert("stable_id".into(), "false".into());
+        mounted(&monitors, &["/Volumes/CLE"]);
         send(&ctx, &v, DeviceChange::Connected).await;
         let a = &alerts(&ctx, &v.id)[0];
         assert!(!a.actions.contains(&AlertAction::TrustDevice));
         assert!(a.actions.contains(&AlertAction::BlockDevice));
         assert!(a.message.contains("ne peut pas être approuvé"));
         assert!(!a.message.contains("approuvez-le"), "{}", a.message);
+        // Nor from the device list.
+        let e = set_device_trust(&ctx, &v.id, DeviceTrust::Trusted)
+            .await
+            .unwrap_err();
+        assert!(e.code == ErrorCode::BadRequest && e.message.contains("ne peut pas être approuvé"));
+        assert_eq!(record(&ctx, &v.id).trust, DeviceTrust::Unknown);
+        // Approved by an older version: until it is seen again.
+        let mut old = v.clone();
+        old.details.remove("stable_id");
+        ctx.store.upsert_device(&old).unwrap();
+        let d = set_device_trust(&ctx, &v.id, DeviceTrust::Trusted).await;
+        assert_eq!(d.unwrap().trust, DeviceTrust::Trusted);
+        send(&ctx, &v, DeviceChange::Connected).await;
+        assert_eq!(record(&ctx, &v.id).trust, DeviceTrust::Unknown);
     }
 }

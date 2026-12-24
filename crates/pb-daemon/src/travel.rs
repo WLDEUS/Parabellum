@@ -679,6 +679,8 @@ pub struct Travel {
     observation: Mutex<Observation>,
     /// Unapproved keyboards that could not be blocked: id, name.
     unblocked_keyboards: Mutex<BTreeMap<String, String>>,
+    /// State at the last status push.
+    pushed: Mutex<TravelStatus>,
 }
 
 /// Last [`Observed`] and when the firewall was read. `generation` changes with every enable / arm /
@@ -712,6 +714,7 @@ impl Travel {
             message: Mutex::new(None),
             observation: Mutex::default(),
             unblocked_keyboards: Mutex::default(),
+            pushed: Mutex::default(),
         }
     }
 
@@ -1333,6 +1336,16 @@ pub fn status(ctx: &Ctx) -> TravelStatus {
         ..Settings::from_config(&cfg)
     };
     ctx.travel.status_now(&now, seen.is_some())
+}
+
+/// The state to show changed since the last call, for example a protection found off. `StatusInfo` does not hold
+/// it: the app reads it again when a status is pushed.
+pub fn has_news(ctx: &Ctx) -> bool {
+    let now = status(ctx);
+    let mut last = lock(&ctx.travel.pushed);
+    let news = *last != now;
+    *last = now;
+    news
 }
 
 /// The firewall is read again at most this often while travel mode is on.
@@ -2314,6 +2327,27 @@ mod tests {
             assert!(st.message.is_none(), "{:?}", st.message);
             assert_eq!(fake.get(), home());
         }
+    }
+
+    #[tokio::test]
+    async fn a_protection_found_off_is_pushed_once() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        assert!(!has_news(&ctx));
+        enable_high_risk(&ctx).await.unwrap();
+        assert!(has_news(&ctx) && !has_news(&ctx));
+        update_config(&ctx, |c| c.devices.block_new_volumes = false)
+            .await
+            .unwrap();
+        assert!(has_news(&ctx) && !has_news(&ctx));
     }
 
     /// Real backend: device options go to the saved configuration, one by one.

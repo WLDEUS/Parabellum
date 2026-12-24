@@ -41,6 +41,7 @@ use io_kit_sys::{
 use plist::{Dictionary, Value};
 use tokio::sync::mpsc;
 
+use super::parse::{USAGE_PAIRS, USAGE_PAIRS_TRUNCATED};
 use super::IoClass;
 use crate::util::clip;
 use crate::MonitorError;
@@ -325,9 +326,32 @@ fn child_interface_props(entry: io_object_t) -> Vec<Value> {
     out
 }
 
+/// More than a HID report descriptor (64 KiB at most) can declare.
+const MAX_USAGE_PAIRS: isize = 65_536;
+
+/// First `max` items of an array, and whether all of them were converted.
+///
+/// # Safety
+/// `a` must be a valid CFArray for the duration of the call.
+unsafe fn cf_array(a: CFArrayRef, depth: usize, max: isize) -> (Vec<Value>, bool) {
+    // SAFETY: valid array (caller contract).
+    let total = unsafe { CFArrayGetCount(a) };
+    let count = total.clamp(0, max);
+    let mut out = Vec::new();
+    for i in 0..count {
+        // SAFETY: `i` is within the array; its items live as long as it does.
+        if let Some(x) = unsafe { cf_to_plist(CFArrayGetValueAtIndex(a, i), depth + 1) } {
+            out.push(x);
+        }
+    }
+    let complete = out.len() as isize == total;
+    (out, complete)
+}
+
 /// Converts a CF property-list object (string, number, boolean, data, array, dictionary) into a
 /// `plist::Value`, bounded (depth 6, 256 array items, 1024 dictionary keys, data <= 4 KiB, strings
-/// <= 4096 chars). Unsupported types (e.g. CFSet) are skipped.
+/// <= 4096 chars). Unsupported types (e.g. CFSet) are skipped. The usages of a HID device say whether it types:
+/// that list is read in full, and marked when it could not be.
 ///
 /// # Safety
 /// `v` must be null or a valid CF object for the duration of the call.
@@ -373,15 +397,7 @@ pub(crate) unsafe fn cf_to_plist(v: CFTypeRef, depth: usize) -> Option<Value> {
             ));
         }
         if t == CFArrayGetTypeID() {
-            let a = v as CFArrayRef;
-            let count = CFArrayGetCount(a).clamp(0, 256);
-            let mut out = Vec::with_capacity(count as usize);
-            for i in 0..count {
-                if let Some(x) = cf_to_plist(CFArrayGetValueAtIndex(a, i), depth + 1) {
-                    out.push(x);
-                }
-            }
-            return Some(Value::Array(out));
+            return Some(Value::Array(cf_array(v as CFArrayRef, depth, 256).0));
         }
         if t == CFDictionaryGetTypeID() {
             let d = v as CFDictionaryRef;
@@ -393,13 +409,25 @@ pub(crate) unsafe fn cf_to_plist(v: CFTypeRef, depth: usize) -> Option<Value> {
             let mut values: Vec<*const c_void> = vec![std::ptr::null(); count as usize];
             CFDictionaryGetKeysAndValues(d, keys.as_mut_ptr(), values.as_mut_ptr());
             let mut out = Dictionary::new();
-            for (k, val) in keys.iter().zip(values.iter()).take(1024) {
+            for (i, (k, val)) in keys.iter().zip(values.iter()).enumerate() {
                 if k.is_null() || CFGetTypeID(*k) != CFStringGetTypeID() {
                     continue;
                 }
                 let key = CFString::wrap_under_get_rule(*k as CFStringRef).to_string();
-                if let Some(x) = cf_to_plist(*val, depth + 1) {
-                    out.insert(key, x);
+                if key == USAGE_PAIRS {
+                    let (list, complete) = if CFGetTypeID(*val) == CFArrayGetTypeID() {
+                        cf_array(*val as CFArrayRef, depth + 1, MAX_USAGE_PAIRS)
+                    } else {
+                        (Vec::new(), false)
+                    };
+                    out.insert(key, Value::Array(list));
+                    if !complete {
+                        out.insert(USAGE_PAIRS_TRUNCATED.into(), Value::Boolean(true));
+                    }
+                } else if i < 1024 {
+                    if let Some(x) = cf_to_plist(*val, depth + 1) {
+                        out.insert(key, x);
+                    }
                 }
             }
             return Some(Value::Dictionary(out));

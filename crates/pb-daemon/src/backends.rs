@@ -10,6 +10,7 @@ use pb_core::events::MonitorEvent;
 use pb_core::ipc::{ErrorCode, IpcError};
 use pb_core::model::*;
 use pb_core::paths::Paths;
+pub use pb_monitor::devices::sys::MountEntry;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -205,13 +206,17 @@ pub trait Monitors: Send + Sync + 'static {
     /// Best-effort: seize an HID device so it cannot type.
     fn block_hid(&self, device: &DeviceInfo) -> Result<(), BackendError>;
     fn unblock_hid(&self, device_id: &str) -> Result<(), BackendError>;
-    /// Unmount a volume by force.
-    async fn unmount_volume(&self, mount: &str) -> Result<(), String> {
-        crate::system::diskutil_unmount_force(mount).await
+    /// Mount table now, `None` when it cannot be read.
+    fn mounts(&self) -> Option<Vec<MountEntry>> {
+        pb_monitor::devices::sys::list_mounts()
     }
-    /// Something is mounted there (also when it cannot be told).
-    fn is_mounted(&self, _mount: &str) -> bool {
-        true
+    /// Device id of the volume mounted there now, `None` when it cannot be told. Blocking.
+    fn volume_id(&self, _mount: &MountEntry) -> Option<String> {
+        None
+    }
+    /// Unmount by force a volume read from [`Monitors::mounts`] just before.
+    async fn unmount_volume(&self, _mount: &MountEntry) -> Result<(), String> {
+        Err("démontage indisponible".into())
     }
     /// Run the hunting pack (`pack` = path of `osquery/hunting.json`, `None` = built-in default pack).
     async fn run_osquery_pack(

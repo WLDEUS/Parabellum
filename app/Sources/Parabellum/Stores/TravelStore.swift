@@ -25,6 +25,9 @@ final class TravelStore: ObservableObject {
     /// Last time the high-risk level was applied here: failures are retried at most every `reloadInterval`.
     private var lastHighRiskAttempt: Date?
     private var activeSubscription: AnyCancellable?
+    private var statusSubscription: AnyCancellable?
+    /// A reading is planned for when `reloadInterval` has passed.
+    private var reloadPending = false
     private var connectionSubscription: AnyCancellable?
     private static let snapshotKey = "travelLocalSnapshot"
     private static let reloadInterval: TimeInterval = 5
@@ -64,6 +67,14 @@ final class TravelStore: ObservableObject {
                 guard let self, level != nil else { return }
                 Task { await self.load(force: true) }
             }
+        // While a level is on, what is in force can change without it changing: a protection turned off, for
+        // example. Reading the travel state does not change the status, so this cannot loop.
+        statusSubscription = model.statusPublisher
+            .filter { $0?.travelActive == true }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { await self.loadWhenDue() }
+            }
         connectionSubscription = model.connectionPublisher
             .filter { $0 == .connected }
             .sink { [weak self] _ in
@@ -75,6 +86,21 @@ final class TravelStore: ObservableObject {
     /// Called when the section is shown and after (re)connection; returns at once when data is fresh.
     func load() async {
         await load(force: false)
+    }
+
+    /// Reads the state again now, or once `reloadInterval` has passed since the last reading: a change that comes
+    /// in between is not lost, and several give one reading.
+    private func loadWhenDue() async {
+        guard !reloadPending else { return }
+        reloadPending = true
+        if let lastLoad {
+            let wait = min(Self.reloadInterval - Date().timeIntervalSince(lastLoad), Self.reloadInterval)
+            if wait > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            }
+        }
+        reloadPending = false
+        await load(force: true)
     }
 
     func load(force: Bool) async {

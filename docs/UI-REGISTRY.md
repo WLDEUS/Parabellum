@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 282, ipc 101, screen 20, sheet 13, tab 18, view 181
+Compteurs : action 283, ipc 101, screen 20, sheet 13, tab 18, view 181
 
 ## Écrans (ordre de la barre latérale)
 

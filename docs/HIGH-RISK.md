@@ -27,7 +27,7 @@ volume : l'approuver dans « Périphériques », puis le rebrancher.
 Débrancher puis rebrancher un clavier ou un volume bloqué ne le libère pas : il est bloqué de nouveau. Un appareil
 approuvé comme souris qui se met à agir comme un clavier doit être approuvé de nouveau.
 
-L'état du mode est vérifié en continu : ce qui n'est plus actif est signalé par « Plus en vigueur », ce que macOS ne
+L'état du mode est vérifié environ toutes les minutes : ce qui n'est plus actif est signalé par « Plus en vigueur », ce que macOS ne
 laisse pas lire par « Non vérifiable ». Un clavier qui n'a pas pu être bloqué donne une alerte importante.
 
 Il ne s'active jamais tout seul. L'app l'active sans mot de passe, la ligne de commande demande `sudo`. Une alerte
@@ -76,8 +76,10 @@ nouveaux claviers est désactivé et que vous ne l'avez pas bloqué vous-même.
 - macOS monte un volume avant que Parabellum ne le démonte : il est accessible un court instant. Si le démontage
   échoue, une alerte le dit et le volume est analysé.
 - Un appareil est reconnu à ce qu'il déclare (numéro de série, identifiant du volume) : une copie exacte d'un appareil
-  approuvé passe pour lui. Un volume sans identifiant propre ne peut pas être approuvé depuis son alerte. Pour
-  l'utiliser, désactivez le mode ou l'option de démontage.
+  approuvé passe pour lui. Un volume sans identifiant propre ne peut pas être approuvé. Pour l'utiliser,
+  désactivez le mode ou l'option de démontage. Une copie du clavier intégré, elle, est bloquée.
+- Renommer un volume monté ne le fait pas démonter. S'il a été démonté puis remonté ailleurs par un autre programme
+  entre deux vérifications, il peut passer pour renommé.
 - Seuls les volumes montés dans `/Volumes`, là où macOS les monte de lui-même, sont surveillés.
 - Un volume déjà monté à l'activation ou au démarrage de Parabellum (Mac allumé avec la clé branchée) n'est pas
   démonté : ses fichiers peuvent être en cours d'utilisation. Il est nommé dans un avertissement ou une alerte.
