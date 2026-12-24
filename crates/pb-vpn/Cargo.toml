@@ -29,5 +29,11 @@ futures = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
+# Real pf and sing-box on a throwaway Mac. Its executable also plays the applications and the sandboxed client, which
+# the test harness would not let it do.
+[[test]]
+name = "tor_apps"
+harness = false
+
 [lints]
 workspace = true
