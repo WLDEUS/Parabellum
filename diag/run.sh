@@ -11,7 +11,7 @@ IP=$(dig +short example.com A @1.1.1.1 | head -1); echo "example.com $IP"
 IF=$(route -n get default | awk '/interface/{print $2}'); SVC=$(networksetup -listnetworkserviceorder | grep -B1 "Device: $IF)" | head -1 | sed 's/^([0-9]*) //'); echo "$IF $SVC"
 networksetup -getdnsservers "$SVC"; sw_vers -productVersion; sudo pfctl -s info 2>/dev/null | head -1
 clean() { sudo pfctl -a $A -F all 2>/dev/null; sudo networksetup -setdnsservers "$SVC" empty; sudo pkill -9 sing-box; }
-trap clean EXIT; (sleep 400; sudo pfctl -a $A -F all; sudo networksetup -setdnsservers "$SVC" empty; sudo pkill -9 sing-box) >/dev/null 2>&1 &
+trap clean EXIT; (sleep 150; sudo pfctl -a $A -F all; sudo networksetup -setdnsservers "$SVC" empty; sudo pkill -9 sing-box) >/dev/null 2>&1 &
 python3 socks.py 19050 $IP > $W/socks.log 2>&1 & SP=$!
 python3 gen.py 19050 53 '^(/System/Volumes/Data)?/Applications/PBChosen\.app/' $W/c.json; $SB check -c $W/c.json
 start() { B=$(ifconfig -l); sudo $SB --disable-color run -c $W/c.json -D $W > $W/sb.log 2>&1 & sleep 4; T=""; for i in $(ifconfig -l); do case " $B " in *" $i "*) ;; *) T=$i;; esac; done; echo "tun=$T"; }
@@ -41,7 +41,7 @@ t "other udp http3-like" $O/net nwudp cloudflare.com
 t "chosen by IP" $C/curl -sS -m 10 -k -o /dev/null -w '%{http_code}\n' https://$IP/
 t "chosen onion" c $C/curl http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaad.onion/
 echo "TXT"; t "txt" dig +short +time=4 +tries=1 TXT example.com @127.0.0.1
-echo "=== burst"; n=$(wc -l < $W/socks.log); for i in $(seq 60); do $C/curl -s -m 20 -o /dev/null https://example.com/ & $O/curl -s -m 20 -o /dev/null https://example.com/ & done; wait $(jobs -p | tail -n 120) 2>/dev/null; sleep 1; tail -n +$((n+1)) $W/socks.log | sort | uniq -c
+echo "=== burst"; n=$(wc -l < $W/socks.log); PIDS=""; for i in $(seq 40); do $C/curl -s -m 10 -o /dev/null https://example.com/ & PIDS="$PIDS $!"; $O/curl -s -m 10 -o /dev/null https://example.com/ & PIDS="$PIDS $!"; done; wait $PIDS; sleep 1; tail -n +$((n+1)) $W/socks.log | sort | uniq -c
 echo "=== socks down"; kill $SP; sleep 1; t "chosen" c $C/curl https://example.com/; t "other" c $O/curl https://example.com/
 echo "=== sing-box killed"; echo "en0 traffic to host so far:"; grep -c "$IP" $W/td.log; cp $W/td.log $W/td1.log
 sudo pkill -9 sing-box; sleep 1; ifconfig -l
