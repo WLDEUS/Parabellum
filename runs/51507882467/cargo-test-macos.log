@@ -1,0 +1,250 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:86:1
+   |
+86 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:83:1
+   |
+83 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:84:1
+   |
+84 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:51:1
+   |
+51 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling async-compression v0.4.51
+   Compiling pb-ml v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-ml)
+   Compiling pb-monitor v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-monitor)
+   Compiling tower-http v0.6.11
+   Compiling reqwest v0.12.28
+   Compiling tor-dirclient v0.49.0
+   Compiling tor-hsclient v0.49.0
+   Compiling tor-hsservice v0.49.0
+   Compiling tor-dirmgr v0.49.0
+   Compiling pb-privacy v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-privacy)
+   Compiling arti-client v0.49.0
+   Compiling pb-vpn v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-vpn)
+   Compiling pb-transfer v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-transfer)
+   Compiling pb-updater v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-updater)
+   Compiling pb-engine v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-engine)
+   Compiling pb-cli v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-cli)
+   Compiling pb-intel v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-intel)
+   Compiling pb-dns v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-dns)
+   Compiling pb-daemon v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-daemon)
+   Compiling pb-core v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-core)
+    Finished `release` profile [optimized] target(s) in 12m 31s
+     Running unittests src/lib.rs (target/aarch64-apple-darwin/release/build/pb-cli/e297ae60bee1c93f/out/pb_cli-e297ae60bee1c93f)
+
+running 165 tests
+test audit::apps::tests::codesign_parsing ... ok
+test audit::extensions::tests::firefox_addons ... ok
+test audit::extensions::tests::host_patterns ... ok
+test audit::extensions::tests::pluginkit_output ... ok
+test audit::extensions::tests::chromium_settings ... ok
+test audit::tests::lan_table ... ok
+test clean::tests::apply_moves_to_trash_with_unique_names ... ok
+test clean::tests::apply_permanent_and_dry_run ... ok
+test audit::tests::classification ... ok
+test clean::tests::apply_refusals ... ok
+test clean::tests::bundle_id_rules ... ok
+test clean::tests::browser_profiles_and_cookies ... ok
+test clean::tests::deny_list ... ok
+test clean::tests::caches_skip_apple_and_claimed_entries ... ok
+test clean::tests::developer_caches_never_touch_projects ... ok
+test clean::tests::in_use_items_are_skipped ... ok
+test clean::tests::downloads_old_installers_only ... ok
+test clean::tests::large_old_files_outside_library ... ok
+test clean::tests::logs_only_old_files ... ok
+test clean::tests::plan_from_selection_and_wire_format ... ok
+test clean::tests::tool_output_parsers ... ok
+test clean::tests::trash_is_emptied_not_removed ... ok
+test cli::tests::definition_is_valid ... ok
+test cli::tests::global_flags_anywhere ... ok
+test cli::tests::nested_commands ... ok
+test cli::tests::resolve_accepts_negative_ids ... ok
+test cli::tests::scan_args ... ok
+test cli::tests::wire_enums ... ok
+test client::tests::connect_error_mentions_path ... ok
+test client::tests::only_root_answers_on_the_default_socket ... ok
+test client::tests::request_response_and_events ... ok
+test clean::tests::leftovers_conservative_matching ... ok
+test commands::tests::admin_commands_need_sudo ... ok
+test commands::tests::exit_codes ... ok
+test commands::tests::relative_paths_become_absolute ... ok
+test commands::tests::config_files ... ok
+test commands::tests::scan_without_sudo_ends_with_the_counters ... ok
+test commands::tests::unreachable_daemon_is_exit_2 ... ok
+test document::command::tests::missing_file_is_a_json_error ... ok
+test document::command::tests::root_is_refused_before_anything_is_read ... ok
+test document::command::tests::success_json_and_text ... ok
+test document::geometry::tests::every_rotation_maps_the_corners ... ok
+test document::geometry::tests::silly_boxes_fall_back ... ok
+test document::geometry::tests::size_limits_always_hold ... ok
+test document::isolation::tests::profile_is_balanced_and_strict ... ok
+test document::pdfout::tests::pixels_survive_a_round_trip ... ok
+test document::pdfout::tests::size_cap_drops_the_page_that_does_not_fit ... ok
+test document::supervisor::tests::existing_files_and_links_are_never_touched ... ok
+test document::supervisor::tests::good_worker_gives_a_valid_pdf ... ok
+test audit::apps::tests::resolution_and_reset_validation ... ok
+test document::supervisor::tests::long_documents_are_truncated ... ok
+test commands::tests::scan_with_sudo_ends_even_if_the_result_is_not_stored ... ok
+test document::supervisor::tests::output_limit_keeps_the_complete_pages ... ok
+test document::supervisor::tests::output_names_fit_and_are_safe ... ok
+test document::supervisor::tests::hostile_worker_leaves_no_output ... ok
+test document::supervisor::tests::stuck_worker_child ... ok
+test document::supervisor::tests::supervisor_child ... ok
+test document::supervisor::tests::stalled_worker_is_stopped_at_the_deadline ... ok
+test document::supervisor::tests::unsuitable_sources_are_refused_before_starting_a_worker ... ok
+test document::supervisor::tests::worker_does_not_inherit_ignored_signals ... ok
+test document::supervisor::tests::unmeasurable_worker_is_stopped ... ok
+test document::supervisor::tests::memory_hog_is_stopped ... ok
+test document::supervisor::tests::worker_reads_the_whole_document_with_an_empty_environment ... ok
+test format::tests::alerts_and_jobs ... ok
+test format::tests::dns_relay_line ... ok
+test format::tests::events_are_single_lines ... ok
+test format::tests::posture_table ... ok
+test format::tests::status_text ... ok
+test format::tests::tables_align ... ok
+test format::tests::units ... ok
+test identity::tests::arguments_and_admin ... ok
+test identity::tests::incomplete_restore_is_an_error ... ok
+test identity::tests::texts ... ok
+test intel::tests::renders_status_and_verdict ... ok
+test panic::tests::text_and_admin ... ok
+test panic::tests::unreachable_daemon_names_the_way_out ... ok
+test protect::tests::admin_classification ... ok
+test protect::tests::draft_files_never_follow_links ... ok
+test protect::tests::eml_is_valid_and_utf8 ... ok
+test protect::tests::eml_recipient_cannot_inject_headers ... ok
+test protect::tests::formats ... ok
+test protect::tests::vpn_key_files_are_written ... ok
+test tor::offline::tests::a_closed_terminal_does_not_stop_it_halfway ... ok
+test tor::offline::tests::a_failed_step_is_said_and_the_service_comes_back ... ok
+test tor::offline::tests::an_unusable_configuration_is_left_alone ... ok
+test tor::offline::tests::stops_releases_and_starts_again ... ok
+test tor::tests::admin ... ok
+test tor::tests::hidden_names ... ok
+test tor::tests::text ... ok
+test tor::tests::unreachable_daemon_names_the_way_out ... ok
+test tor_proxy::tests::only_a_local_listening_socket ... FAILED
+test tor_proxy::tests::status_replaces_the_file ... ok
+test document::supervisor::tests::worker_ends_at_its_own_deadline ... ok
+test transfer::tests::encrypted_file_must_be_an_ordinary_one ... ok
+test transfer::tests::events_are_those_the_app_decodes ... ok
+test transfer::tests::events_of_a_direct_transfer ... ok
+test transfer::tests::forget_deletes_the_state_of_tor ... ok
+test transfer::tests::interrupted_extraction_and_encryption_leave_nothing ... ok
+test transfer::tests::link_of_a_direct_transfer_is_refused ... ok
+test transfer::tests::links ... ok
+test transfer::tests::metadata_is_removed_from_the_copies_only ... ok
+test transfer::tests::no_argument_holds_a_secret ... ok
+test transfer::tests::closed_stdin_stops_a_reception_without_leftovers ... ok
+test transfer::tests::old_staging_folders_are_removed ... ok
+test transfer::tests::output_inside_a_source_is_refused ... ok
+test transfer::tests::office_documents_are_cleaned_inside_or_announced ... ok
+test transfer::tests::pack_then_receive_round_trip ... ok
+test transfer::tests::root_is_refused ... ok
+test transfer::tests::stdin_lines_leave_nothing_in_the_buffer ... ok
+test document::supervisor::tests::worker_never_outlives_its_supervisor ... ok
+test transfer::tests::tor_folder_is_private ... ok
+test travel::tests::text_and_admin ... ok
+test vault::shred::tests::directories_links_and_hard_links ... ok
+test vault::shred::tests::overwrite_replaces_every_byte ... ok
+test vault::shred::tests::overwrites_then_deletes_file ... ok
+test vault::shred::tests::refusals_touch_nothing ... ok
+test vault::shred::tests::rng_is_deterministic_per_seed_and_fills_tails ... ok
+test vault::shred::tests::rules_home ... ok
+test vault::shred::tests::rules_vault_and_volumes ... ok
+test vault::shred::tests::sparse_files_keep_holes ... ok
+test vault::shred::tests::symlinked_parent_is_resolved_then_checked ... ok
+test vault::shred::tests::top_level_symlink_removes_only_the_link ... ok
+test vault::shred::tests::trash_listing ... ok
+test vault::shred::tests::vault_zone_deletes_without_overwrite ... ok
+test vault::tests::a_plain_image_is_never_mounted_as_a_vault ... ok
+test vault::tests::attach_and_detach ... ok
+test vault::tests::cli_parsing ... ok
+test vault::tests::create_passes_password_on_stdin_only ... ok
+test vault::tests::create_validation ... ok
+test vault::tests::custom_mountpoint_must_be_empty_and_is_cleaned_up ... ok
+test vault::tests::destroy_checks_shape_and_lock ... ok
+test vault::tests::encrypt_file_copies_it_alone_and_verifies ... ok
+test vault::tests::encrypt_folder_copies_verifies_and_locks ... ok
+test vault::tests::encrypt_folder_refuses_a_copy_locked_meanwhile ... ok
+test vault::tests::encrypt_folder_refuses_unsafe_sources ... ok
+test vault::tests::encrypt_folder_removes_its_package_when_the_copy_differs ... ok
+test vault::tests::fixtures_match_serde ... ok
+test vault::tests::json_contract ... ok
+test vault::tests::lock_all_counts_an_image_already_gone_as_locked ... ok
+test transfer::tests::text_output ... ok
+test vault::tests::lock_all_ends_before_the_app_gives_up ... ok
+test vault::tests::lock_all_finds_the_vault_behind_a_symlink ... ok
+test vault::tests::lock_all_does_not_claim_success_without_a_last_read ... ok
+test vault::tests::lock_all_locks_only_our_images ... ok
+test vault::tests::lock_all_reports_the_image_that_resists ... ok
+test vault::tests::lock_all_is_not_held_up_by_an_image_that_hangs ... ok
+test vault::tests::lock_all_with_nothing_open ... ok
+test vault::tests::names_paths_and_warnings ... ok
+test vault::tests::recent_items_skip_hidden_and_sort ... ok
+test vault::tests::root_is_refused ... ok
+test vault::tests::secrets_from_stdin ... ok
+test vault::tests::status_without_vault ... ok
+test vault::tools::tests::attach_plist ... ok
+test vault::tools::tests::create_and_bundle_plists ... ok
+test vault::tools::tests::errors ... ok
+test vault::tools::tests::filevault ... ok
+test vault::tools::tests::info_plist ... ok
+test vault::tools::tests::lsof_output ... ok
+test vault::tools::tests::sizes ... ok
+test vault::tests::resize_compact_chpass ... ok
+test vault::tools::tests::system_runner_runs_all_together ... ok
+test vault::tools::tests::system_runner_does_not_wait_for_a_grandchild ... ok
+test vault::tools::tests::whole_disks ... ok
+test vault::tools::tests::system_runner_uses_stdin_and_timeout ... ok
+test transfer::tests::password_is_asked_and_retried ... ok
+
+failures:
+
+---- tor_proxy::tests::only_a_local_listening_socket stdout ----
+
+thread 'tor_proxy::tests::only_a_local_listening_socket' (112744) panicked at crates/pb-cli/src/tor_proxy.rs:164:53:
+called `Result::unwrap()` on an `Err` value: Usage("l'entrée standard doit être une socket TCP en écoute sur la boucle locale")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tor_proxy::tests::only_a_local_listening_socket
+
+test result: FAILED. 164 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.77s
+
+error: test failed, to rerun pass `-p pb-cli --lib`

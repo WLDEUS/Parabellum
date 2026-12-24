@@ -1,0 +1,63 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:86:1
+   |
+86 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:83:1
+   |
+83 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:84:1
+   |
+84 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:51:1
+   |
+51 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling pb-monitor v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-monitor)
+   Compiling pb-daemon v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-daemon)
+    Finished `release` profile [optimized] target(s) in 7m 45s
+     Running tests/scan_worker.rs (target/aarch64-apple-darwin/release/build/pb-daemon/305ca83f7794ad0f/out/scan_worker-305ca83f7794ad0f)
+
+running 2 tests
+test worker_scans_files_trees_and_containers ... ok
+test sink_stop_cancels_the_tree_scan ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests/scan_worker_sandbox.rs (target/aarch64-apple-darwin/release/build/pb-daemon/f73a2485f17a5a91/out/scan_worker_sandbox-f73a2485f17a5a91)
+
+running 1 test
+test sandboxed_worker_unpacks_dmg_and_zip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.27s
+

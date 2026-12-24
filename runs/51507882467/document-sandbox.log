@@ -1,0 +1,76 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:86:1
+   |
+86 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:83:1
+   |
+83 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:84:1
+   |
+84 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:51:1
+   |
+51 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling liblzma-sys v0.4.11
+   Compiling pb-core v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-core)
+   Compiling plist v1.10.3
+   Compiling liblzma v0.4.9
+   Compiling compression-codecs v0.4.46
+   Compiling async-compression v0.4.51
+   Compiling tor-dirclient v0.49.0
+   Compiling tower-http v0.6.11
+   Compiling reqwest v0.12.28
+   Compiling tor-dirmgr v0.49.0
+   Compiling tor-hsclient v0.49.0
+   Compiling tor-hsservice v0.49.0
+   Compiling pb-vpn v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-vpn)
+   Compiling pb-privacy v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-privacy)
+   Compiling arti-client v0.49.0
+   Compiling pb-transfer v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-transfer)
+   Compiling pb-cli v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-cli)
+    Finished `release` profile [optimized] target(s) in 3m 57s
+     Running tests/document_sandbox.rs (target/aarch64-apple-darwin/release/build/pb-cli/7a7184a04fa3a80b/out/document_sandbox-7a7184a04fa3a80b)
+
+running 7 tests
+test garbage_is_an_error_and_leaves_no_file ... ok
+test isolation_probe_child ... ok
+test isolation_refuses_everything_else ... ok
+test active_content_is_gone ... ok
+test missing_annotations_are_reported ... ok
+test pages_are_drawn_in_the_sandbox ... ok
+test busy_worker_ends_with_its_supervisor ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.61s
+
