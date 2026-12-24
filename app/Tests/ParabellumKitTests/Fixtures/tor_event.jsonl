@@ -1,0 +1,1 @@
+{"event":"tor","data":{"enabled":true,"state":"reconnecting","percent":45,"apps":[{"path":"/Applications/Firefox.app","name":"Firefox","uses_webkit":false,"missing":false},{"path":"/Applications/Ancienne.app","name":"Ancienne","uses_webkit":true,"missing":true}],"uncovered":[{"app":"Firefox","path":"/usr/bin/git"}],"message":"Tor : réseau injoignable"}}

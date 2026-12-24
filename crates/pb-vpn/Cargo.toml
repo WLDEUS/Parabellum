@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 pb-core = { workspace = true }
+pb-identity = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -19,12 +20,21 @@ base64 = { workspace = true }
 regex = { workspace = true }
 once_cell = { workspace = true }
 libc = { workspace = true }
+# Info.plist of the applications sent through Tor, untrusted: the feature exposes the event stream, whose decoding
+# can be bounded (unlike `plist::Value`).
+plist = { workspace = true, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 percent-encoding = "2"
 futures = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+
+# Real pf and sing-box on a throwaway Mac. Its executable also plays the applications and the sandboxed client, which
+# the test harness would not let it do.
+[[test]]
+name = "tor_apps"
+harness = false
 
 [lints]
 workspace = true

@@ -17,6 +17,7 @@
 //!   state/parabellum.sqlite                     alerts, scan history, devices, persistence baseline, reports
 //!   state/vpn/                                  VPN profile (secrets), sing-box config, kill-switch rules
 //!   vpn-key/                                    (root:wheel 0711) sshd configuration of the VPN keys
+//!   tor/                                        (root:wheel 0711) state of the Tor client (Tor mode)
 //!   state/privacy/                              identity used for GDPR erasure requests
 //!   cache/                                      scan cache, compiled YARA rules cache
 //!   tmp/                                        scratch (DMG mounts, PKG expansion), wiped at start
@@ -128,6 +129,11 @@ impl Paths {
     /// account cannot traverse. Created on demand (0711) by the VPN service, not part of [`Self::all_dirs`].
     pub fn vpn_key_dir(&self) -> PathBuf {
         self.root.join("vpn-key")
+    }
+    /// Files of the Tor client, which runs as `nobody`: outside `state/`, like [`Self::vpn_key_dir`]. Created
+    /// on demand (0711) by the Tor mode, not part of [`Self::all_dirs`].
+    pub fn tor_dir(&self) -> PathBuf {
+        self.root.join("tor")
     }
     /// Identity profile for GDPR requests (root-only, under `state/`).
     pub fn privacy_dir(&self) -> PathBuf {

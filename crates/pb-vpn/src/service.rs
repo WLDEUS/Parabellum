@@ -12,7 +12,7 @@
 //! [`crate::vpnkey::KeyService`] call). The key service knows nothing of the runtime, and no caller holds its
 //! lock across an await on `rt`, so the two cannot deadlock.
 
-use crate::killswitch::{profile_ports, render_key_rules, render_rules, KeyRules, KillSwitchRules};
+use crate::killswitch::{profile_ports, render_guest_rules, KeyRules, KillSwitchRules};
 use crate::leak::{self, LeakInputs};
 use crate::netprobe::{self, NetworkSnapshot};
 use crate::profile::{self, VpnProfile};
@@ -311,6 +311,8 @@ impl VpnService {
         let mut rt = self.rt.lock().await;
         self.ensure_loaded(&mut rt);
         self.killswitch.recover().await;
+        // Guest keys created by a previous run.
+        self.keys.set_engine(crate::singbox_binary(&self.paths));
         rt.runner.recover_stale().await;
     }
 
@@ -1014,27 +1016,30 @@ impl VpnService {
             allow_lan: cfg.vpn.allow_lan,
             ..Default::default()
         };
-        let rules = match &rt.key {
-            Some(k) => match k.listener {
-                Some((listen_port, uid)) => {
-                    let peer = k.peer;
-                    render_key_rules(
-                        &allowed,
-                        KeyRules {
-                            listen_port,
-                            uid,
-                            peer,
-                        },
-                    )
-                }
-                None => render_rules(&allowed),
-            },
+        let key = match &rt.key {
+            Some(k) => k.listener.map(|(listen_port, uid)| KeyRules {
+                listen_port,
+                uid,
+                peer: k.peer,
+            }),
             None => {
                 allowed.server_ips = rt.server_ips.clone();
                 allowed.server_ports = rt.server_ports.clone();
-                render_rules(&allowed)
+                None
             }
         };
+        // The guests' SSH sessions; what they browse follows the same rules as this Mac's own traffic.
+        let mut guests = Vec::new();
+        if let Some(g) = self.keys.guest_access().await {
+            let rule = |peer| KeyRules {
+                listen_port: g.listen_port,
+                uid: g.uid,
+                peer,
+            };
+            guests.push(rule(None));
+            guests.extend(g.peers.iter().map(|ip| rule(Some(*ip))));
+        }
+        let rules = render_guest_rules(&allowed, key, &guests);
         if let Err(e) = self.killswitch.apply(&rules, now_ts()).await {
             let _ = self.killswitch.remove().await;
             rt.ks_state = KillSwitchState::Error;
@@ -1494,3 +1499,96 @@ impl VpnService {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod guest_tests {
+    use super::*;
+    use crate::sys::{PFCTL, PS};
+    use crate::testutil::FakeSystem;
+    use crate::vpnkey::KeyOptions;
+    use pb_core::model::VpnKeyKind;
+
+    struct Hooks {
+        engine: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::VpnHooks for Hooks {
+        fn status_changed(&self, _: &VpnStatus) {}
+        fn alert(&self, _: NetAlert) {}
+        async fn ensure_singbox(&self) -> Result<PathBuf, VpnError> {
+            let missing = || VpnError::Unavailable("sing-box absent".into());
+            self.engine
+                .then(|| "/pb/sing-box".into())
+                .ok_or_else(missing)
+        }
+        async fn save_trusted_networks(&self, _: Vec<String>) -> Result<(), VpnError> {
+            Ok(())
+        }
+    }
+
+    fn setup(engine: bool) -> (tempfile::TempDir, Arc<FakeSystem>, Arc<VpnService>) {
+        let d = tempfile::tempdir().unwrap();
+        let sys = FakeSystem::macos();
+        sys.respond(PS, &[], 0, "", "");
+        sys.respond(PFCTL, &[], 0, "anchor \"com.apple/*\" all\n", "Token : 7\n");
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        std::fs::create_dir_all(paths.vpn_dir()).unwrap();
+        let svc = VpnService::with_system(paths, Arc::new(Hooks { engine }), sys.clone());
+        (d, sys, svc)
+    }
+
+    const GUEST: KeyOptions = KeyOptions {
+        days: None,
+        kind: VpnKeyKind::Guest,
+        once: false,
+    };
+
+    #[tokio::test(start_paused = true)]
+    async fn kill_switch_lets_a_guest_in_only_while_a_guest_key_is_valid() {
+        let (_d, _sys, svc) = setup(true);
+        let mut c = Config::default();
+        c.vpn.mode = VpnMode::Always;
+        c.vpn.kill_switch = true;
+        svc.set_cfg(Arc::new(c));
+        let rules = || {
+            let r = std::fs::read_to_string(svc.dir.join("killswitch.pf")).unwrap();
+            let ours = r.lines().filter(|l| l.contains("8822")).count();
+            (ours, r.contains("from any port 8822 to 192.0.2.9 user"))
+        };
+        svc.tick().await;
+        assert_eq!(rules(), (0, false));
+
+        let here = ["192.0.2.1".to_string()];
+        let k = svc.key_create_with("Invité", &here, GUEST).await.unwrap();
+        svc.tick().await;
+        assert_eq!(rules(), (1, false));
+
+        use std::io::Write;
+        let log = svc.dir.join(crate::vpnkey::sshd::LOG_FILE);
+        let mut log = std::fs::OpenOptions::new().append(true).open(log).unwrap();
+        let fingerprint = crate::testutil::FAKE_FINGERPRINT;
+        writeln!(
+            log,
+            "Accepted publickey for _sshd from 192.0.2.9 port 5 ssh2: ED25519 {fingerprint}"
+        )
+        .unwrap();
+        svc.keys.tick().await;
+        svc.tick().await;
+        assert_eq!(rules(), (2, true));
+
+        svc.key_revoke(&k.key.id).await.unwrap();
+        svc.tick().await;
+        assert_eq!(rules(), (0, false));
+    }
+
+    #[tokio::test]
+    async fn guest_key_without_sing_box_says_what_to_install() {
+        let (_d, _sys, svc) = setup(false);
+        let here = ["192.0.2.1".to_string()];
+        let e = svc.key_create_with("x", &here, GUEST).await.unwrap_err();
+        assert!(matches!(e, VpnError::Unavailable(_)));
+        assert!(e.to_string().contains("components install sing-box"), "{e}");
+        assert!(svc.key_status().await.keys.is_empty());
+    }
+}

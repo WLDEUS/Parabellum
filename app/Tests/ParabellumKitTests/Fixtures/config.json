@@ -186,6 +186,10 @@
     "spyware_scan_weekday": 3,
     "spyware_scan_weekly": true
   },
+  "tor": {
+    "apps": [],
+    "enabled": false
+  },
   "travel": {
     "airdrop_off": true,
     "auto_enable": false,

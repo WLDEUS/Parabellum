@@ -314,13 +314,11 @@ fn place_copy(
     Ok(())
 }
 
-/// Runs the command as `ids` (std performs `setgid`, `setgroups(0)` and `setuid` in the child
-/// before `exec`).
+/// Runs the command as `ids`, with the account's own group as its only group
+/// ([`pb_identity::run_as`]). Call it after `current_dir`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn drop_privileges(cmd: &mut Command, ids: Option<(u32, u32)>) {
-    if let Some((uid, gid)) = ids {
-        cmd.uid(uid).gid(gid);
-    }
+    pb_identity::run_as_ids(cmd, ids);
 }
 
 #[cfg(test)]

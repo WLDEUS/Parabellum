@@ -126,7 +126,15 @@ for candidate in "$BIN/parabellum" "$CLI_LINK"; do
     fi
 done
 if [[ -n "$cli" ]]; then
-    # Travel mode first: it put the firewall in stealth / block-all mode, the VPN on "always" with its kill
+    # Tor mode before the rest: it keeps DNS blocking on. Its rules are also removed below (3b).
+    if [[ -f "$ROOT/state/vpn/tor-guard.json" ]]; then
+        if run_with_timeout 60 "$cli" tor off >/dev/null; then
+            note "parabellum tor off : OK"
+        else
+            warn "parabellum tor off a échoué : son coupe-circuit sera retiré après l'arrêt du daemon"
+        fi
+    fi
+    # Then travel mode: it put the firewall in stealth / block-all mode, the VPN on "always" with its kill
     # switch, and DNS on; "travel off" (root = administrator) puts back what it changed.
     if run_with_timeout 60 "$cli" travel off >/dev/null; then
         note "parabellum travel off : OK"
@@ -182,11 +190,32 @@ if [[ -n "$console_uid" ]]; then
 fi
 /usr/bin/pkill -x Parabellum 2>/dev/null || true
 /bin/launchctl bootout "system/$DAEMON_LABEL" 2>/dev/null || true
+# launchd forgets a daemon that is slow to stop without waiting for it: one still running would put the rules of
+# the Tor mode back behind us. SIGTERM, 20 s, then SIGKILL (as installer/scripts/preinstall).
+daemon_pids() { /usr/bin/pgrep -f "^$BIN/parabellumd( |\$)" 2>/dev/null || true; }
+stop_daemons() {
+    local waited=0
+    /usr/bin/pkill -TERM -f "^$BIN/parabellumd( |\$)" 2>/dev/null || true
+    while [[ -n "$(daemon_pids)" ]]; do
+        if ((waited == 80)); then
+            note "parabellumd n'a pas quitté : arrêt forcé"
+            /usr/bin/pkill -KILL -f "^$BIN/parabellumd( |\$)" 2>/dev/null || true
+        elif ((waited >= 100)); then
+            warn "parabellumd tourne encore : redémarrez le Mac puis relancez la désinstallation"
+            return 0
+        fi
+        /bin/sleep 0.25
+        waited=$((waited + 1))
+    done
+}
+stop_daemons
 # Helpers the daemon started from its components/ dir (dnscrypt-proxy…), if any survived.
 /usr/bin/pkill -f "^$ROOT/components/" 2>/dev/null || true
 # The on-demand clamd and the unprivileged scan worker, if a killed daemon left them behind.
 /usr/bin/pkill -f "clamd --config-file=/private/var/run/parabellum-clamd/" 2>/dev/null || true
 /usr/bin/pkill -f "^$ROOT/bin/parabellumd --scan-worker" 2>/dev/null || true
+# Tor mode: its client outlives a killed daemon (its sing-box runs from components/, stopped above).
+/usr/bin/pkill -f "^$ROOT/bin/parabellum tor-proxy" 2>/dev/null || true
 
 # 2b. Travel mode, per-user part (applied by the app as the user, which is stopped now): AirDrop goes back
 #     to its value from before travel mode if it still has the one travel mode set. Bluetooth can only be
@@ -271,6 +300,27 @@ case "$panic_token" in
     *) /sbin/pfctl -X "$panic_token" >/dev/null 2>&1 || true ;;
 esac
 
+# Tor mode: its rules outlive the daemon too, so that the chosen apps never connect directly. The record goes
+# first, as above: a reinstallation would close the network again.
+readonly PF_TOR_ANCHOR="com.apple/240.ParabellumTor"
+tor_state="$ROOT/state/vpn/tor-guard.json"
+tor_token=""
+if [[ -f "$tor_state" ]]; then
+    tor_token="$(/usr/bin/plutil -extract token raw -o - "$tor_state" 2>/dev/null || true)"
+    /bin/rm -f "$tor_state" "$ROOT/state/vpn/tor-guard.pf"
+fi
+if [[ -n "$(/sbin/pfctl -a "$PF_TOR_ANCHOR" -sr 2>/dev/null || true)" ]]; then
+    if /sbin/pfctl -a "$PF_TOR_ANCHOR" -F rules >/dev/null 2>&1; then
+        note "coupe-circuit du mode Tor retiré : les apps choisies se connectent de nouveau en direct"
+    else
+        warn "le coupe-circuit du mode Tor bloque encore Internet : redémarrez le Mac pour le retirer"
+    fi
+fi
+case "$tor_token" in
+    '' | *[!0-9]*) ;;
+    *) /sbin/pfctl -X "$tor_token" >/dev/null 2>&1 || true ;;
+esac
+
 # 3c. Ransomware decoy files (only ours: same name and Parabellum header).
 if [[ -n "$console_user" ]]; then
     uhome="$(/usr/bin/dscl . -read "/Users/$console_user" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{ print $2; exit }' || true)"
@@ -312,7 +362,7 @@ if [[ -L "$CLI_LINK" ]]; then
     esac
 fi
 remove "$SOCKET"
-for d in bin db clamav components dns cache tmp; do
+for d in bin db clamav components dns cache tmp tor; do
     remove "$ROOT/$d"
 done
 if /usr/sbin/pkgutil --forget "$PKG_ID" >/dev/null 2>&1; then
@@ -347,6 +397,14 @@ else
             note "$keep"
         fi
     done
+fi
+
+# The network must not stay closed behind us.
+if [[ -n "$(/sbin/pfctl -a "$PF_TOR_ANCHOR" -sr 2>/dev/null || true)" ]]; then
+    /sbin/pfctl -a "$PF_TOR_ANCHOR" -F rules >/dev/null 2>&1 || true
+    if [[ -n "$(/sbin/pfctl -a "$PF_TOR_ANCHOR" -sr 2>/dev/null || true)" ]]; then
+        warn "le coupe-circuit du mode Tor bloque encore Internet : redémarrez le Mac pour le retirer"
+    fi
 fi
 
 # 6. What is left to the user.

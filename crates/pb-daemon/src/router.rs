@@ -79,6 +79,14 @@ fn vpn_status_json(peer: &Peer, s: VpnStatus) -> Result<Value, IpcError> {
     }
 }
 
+fn tor_status_json(peer: &Peer, s: TorStatus) -> Result<Value, IpcError> {
+    if peer.sees_sensitive() {
+        json(&s)
+    } else {
+        json(&hide_tor_status(s))
+    }
+}
+
 fn leak_test_json(peer: &Peer, t: LeakTestResult) -> Result<Value, IpcError> {
     if peer.sees_sensitive() {
         json(&t)
@@ -175,7 +183,15 @@ pub fn redact(cfg: &Config) -> Config {
     c.data_removal.from_address = mask_identifier(&c.data_removal.from_address);
     c.data_removal.smtp_username = mask_identifier(&c.data_removal.smtp_username);
     c.mail_agent.imap_username = mask_identifier(&c.mail_agent.imap_username);
+    c.tor.apps = masked_apps(cfg);
     c
+}
+
+/// The applications of the Tor mode: distinct paths that pass the checks of the configuration.
+fn masked_apps(cfg: &Config) -> Vec<String> {
+    (1..=cfg.tor.apps.len())
+        .map(|i| format!("/***{i}.app"))
+        .collect()
 }
 
 /// Original of a masked value sent back (masks are unique per value).
@@ -210,6 +226,11 @@ pub fn unredact(new: &mut Config, old: &Config) {
     for e in &mut new.breach.emails {
         if let Some(o) = unmask(e, &old.breach.emails) {
             *e = o;
+        }
+    }
+    for a in &mut new.tor.apps {
+        if let Some(i) = masked_apps(old).iter().position(|m| m == a) {
+            *a = old.tor.apps[i].clone();
         }
     }
     let from = std::slice::from_ref(&old.data_removal.from_address);
@@ -512,13 +533,7 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
 
         // ----- VPN & networks -----
         Request::VpnStatus => vpn_status_json(peer, crate::vpn::service(ctx)?.status().await),
-        Request::VpnConnect => vpn_status_json(
-            peer,
-            crate::vpn::service(ctx)?
-                .connect()
-                .await
-                .map_err(crate::vpn::err)?,
-        ),
+        Request::VpnConnect => vpn_status_json(peer, crate::vpn::connect(ctx).await?),
         Request::VpnDisconnect => vpn_status_json(
             peer,
             crate::vpn::service(ctx)?
@@ -558,12 +573,16 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             label,
             addresses,
             expires_days,
-        } => json(
-            &crate::vpn::service(ctx)?
-                .key_create(&label, &addresses, expires_days)
-                .await
-                .map_err(crate::vpn::err)?,
-        ),
+            kind,
+            once,
+        } => {
+            let options = pb_vpn::vpnkey::KeyOptions {
+                days: expires_days,
+                kind,
+                once,
+            };
+            json(&crate::vpn::key_create(ctx, &label, &addresses, options).await?)
+        }
         Request::VpnKeyRevoke { key_id } => {
             crate::vpn::service(ctx)?
                 .key_revoke(&key_id)
@@ -571,13 +590,9 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 .map_err(crate::vpn::err)?;
             Ok(Value::Null)
         }
-        Request::VpnKeyUse { key_id } => vpn_status_json(
-            peer,
-            crate::vpn::service(ctx)?
-                .key_use(key_id.as_deref())
-                .await
-                .map_err(crate::vpn::err)?,
-        ),
+        Request::VpnKeyUse { key_id } => {
+            vpn_status_json(peer, crate::vpn::key_use(ctx, key_id.as_deref()).await?)
+        }
         Request::ListNetworks => json(&crate::vpn::service(ctx)?.networks().await),
         Request::SetNetworkTrust {
             network_id,
@@ -705,6 +720,21 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
                 .await
                 .map_err(crate::privacy::err)?,
         ),
+        Request::BreachSetHandled {
+            email,
+            breach,
+            handled,
+        } => json(
+            &crate::privacy::service(ctx)?
+                .set_breach_handled(&email, &breach, handled)
+                .await
+                .map_err(crate::privacy::err)?,
+        ),
+        Request::VisibilityReport => json(
+            &crate::privacy::service(ctx)?
+                .visibility(&ctx.config())
+                .await,
+        ),
         Request::AliasList => json(&crate::privacy::service(ctx)?.aliases().await),
         Request::AliasCreate { label } => {
             let label = label.trim().to_string();
@@ -771,6 +801,16 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
         Request::PanicStatus => json(&crate::panic::status(ctx)),
         Request::PanicCutNetwork => json(&crate::panic::cut_network(ctx).await?),
         Request::PanicRestoreNetwork => json(&crate::panic::restore_network(ctx).await?),
+        // ----- Tor mode -----
+        Request::TorStatus => tor_status_json(peer, crate::tor::status(ctx)),
+        Request::TorEnable => tor_status_json(peer, crate::tor::enable(ctx).await?),
+        Request::TorDisable => tor_status_json(peer, crate::tor::disable(ctx).await?),
+        Request::TorAddApp { path } => {
+            tor_status_json(peer, crate::tor::add_app(ctx, &path).await?)
+        }
+        Request::TorRemoveApp { path } => {
+            tor_status_json(peer, crate::tor::remove_app(ctx, &path).await?)
+        }
         // ----- Mac identity traces -----
         Request::IdentityStatus => json(&crate::identity::status(ctx).await),
         Request::IdentityMask { quiet_bonjour } => {
@@ -1033,6 +1073,7 @@ pub async fn set_dns(ctx: &Arc<Ctx>, enabled: bool) -> Result<DnsStatus, IpcErro
     let write = ctx.config_write.lock().await;
     let mut cfg = (*ctx.config()).clone();
     cfg.dns.enabled = enabled;
+    crate::tor::check_config(&cfg)?;
     let mut status = if enabled {
         ctx.backends.dns.enable(&cfg).await?
     } else {
@@ -1066,7 +1107,11 @@ pub const DNS_PAUSE_MAX_MINUTES: u32 = 1440;
 /// macguard's `dns pause 10m`: the supervisor restores the original DNS servers for `minutes`, then
 /// filters again. The saved configuration is not touched.
 pub async fn dns_pause(ctx: &Arc<Ctx>, minutes: u32) -> Result<DnsStatus, IpcError> {
+    let write = ctx.config_write.lock().await;
     let cfg = ctx.config();
+    if minutes > 0 && cfg.tor.enabled {
+        return Err(bad(crate::tor::MSG_NEEDS_DNS));
+    }
     if minutes > 0 && !cfg.dns.enabled {
         return Err(IpcError::new(
             ErrorCode::BadRequest,
@@ -1081,6 +1126,7 @@ pub async fn dns_pause(ctx: &Arc<Ctx>, minutes: u32) -> Result<DnsStatus, IpcErr
     }
     let until = (minutes > 0).then(|| pb_core::now_ts() + i64::from(minutes) * 60);
     ctx.dns_paused_until.send_replace(until);
+    drop(write);
     tracing::info!(minutes, "DNS blocking pause");
     ctx.status_dirty.notify_one();
     // Let the supervisor apply it.
@@ -1091,7 +1137,8 @@ pub async fn dns_pause(ctx: &Arc<Ctx>, minutes: u32) -> Result<DnsStatus, IpcErr
 }
 
 /// Validate, save and apply a new configuration. With `base` (the configuration the client edited),
-/// only the fields `new` changed relative to `base` are applied onto the current configuration.
+/// only the fields `new` changed relative to `base` are applied onto the current configuration. `[tor]` is
+/// left alone: it goes with rules and processes that only the `tor_*` commands handle.
 pub async fn set_config(
     ctx: &Arc<Ctx>,
     mut new: Config,
@@ -1104,6 +1151,7 @@ pub async fn set_config(
         unredact(&mut base, &old);
         new = merge_config_changes(&old, &base, &new)?;
     }
+    new.tor = old.tor.clone();
     commit_config(ctx, &old, new).await
 }
 
@@ -1133,6 +1181,7 @@ pub async fn update_config_saved_only(
     let _write = ctx.config_write.lock().await;
     let mut new = (*ctx.config()).clone();
     f(&mut new);
+    crate::tor::check_config(&new)?;
     new.validate().map_err(|e| bad(e.to_string()))?;
     crate::setup::save_config(&ctx.paths, &new)
         .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?;
@@ -1183,6 +1232,7 @@ fn merge_json_changes(current: &mut Value, base: &Value, new: &Value) {
 
 /// Validate, save, publish and apply `new` (caller holds `ctx.config_write`).
 async fn commit_config(ctx: &Arc<Ctx>, old: &Config, new: Config) -> Result<Config, IpcError> {
+    crate::tor::check_config(&new)?;
     new.validate().map_err(|e| bad(e.to_string()))?;
     crate::setup::save_config(&ctx.paths, &new)
         .map_err(|e| IpcError::new(ErrorCode::Internal, e.to_string()))?;
@@ -1254,6 +1304,51 @@ mod tests {
         assert!(manual_snapshot_allowed(
             t0 + MANUAL_SNAPSHOT_INTERVAL + std::time::Duration::from_secs(1)
         ));
+    }
+
+    /// The refusal is pb-vpn's: it reaches the client as a bad request and nothing is chosen.
+    #[tokio::test]
+    async fn guest_key_is_not_an_exit() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        std::fs::create_dir_all(paths.vpn_dir()).unwrap();
+        let keys = serde_json::json!({ "listen_port": 8822, "keys": [{
+            "id": "0123abcd",
+            "label": "Invite",
+            "public_key":
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "fingerprint": format!("SHA256:{}", "a".repeat(43)),
+            "socks_port": 0,
+            "created_at": 0,
+            "expires_at": 4_000_000_000_i64,
+            "kind": "guest",
+            "once": true,
+        }]});
+        std::fs::write(paths.vpn_dir().join("keys.json"), keys.to_string()).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths.clone(),
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        let hooks = crate::vpn::DaemonVpnHooks::new(&ctx);
+        let _ = ctx.vpn.set(pb_vpn::VpnService::new(paths, hooks));
+        let admin = Peer {
+            uid: 0,
+            pid: None,
+            exe: None,
+            can_mutate: true,
+            admin: true,
+            cli: false,
+        };
+        let use_key = Request::VpnKeyUse {
+            key_id: Some("0123abcd".into()),
+        };
+        let e = handle(&ctx, &admin, use_key).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::BadRequest, "{}", e.message);
+        assert!(e.message.contains("invité"), "{}", e.message);
     }
 
     #[test]

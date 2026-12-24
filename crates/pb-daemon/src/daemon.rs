@@ -223,12 +223,16 @@ pub async fn start_watched(opts: DaemonOptions, watchdog: Watchdog) -> anyhow::R
     }
 
     setup::mark_safe_mode(&ctx.paths, false);
+    crate::tor::init(&ctx, false);
     let server = serve(&ctx, &watchdog)?;
     watchdog.exposed();
 
     let limits = watchdog.limits().clone();
     let mut tasks = Tasks::new(&watchdog);
     spawn_core(&mut tasks, &ctx);
+    // Tor mode: until its tunnel is back, the rules put back by `main` keep the network closed.
+    tasks.spawn("mode Tor", Forever, crate::tor::run(ctx.clone()));
+    tasks.spawn("reprise du mode Tor", Once, crate::tor::resume(ctx.clone()));
     baseline::init(&ctx, baseline::Kind::Persistence).await;
     baseline::init(&ctx, baseline::Kind::Devices).await;
 
@@ -381,7 +385,8 @@ pub async fn start_watched(opts: DaemonOptions, watchdog: Watchdog) -> anyhow::R
 
 /// Minimal daemon after [`setup::SAFE_MODE_AFTER`] failed starts in a row: configuration, database, IPC
 /// server, status and job queue, so the app still connects and says what is wrong. Nothing that watches,
-/// blocks or filters is started, and the original system DNS are put back.
+/// blocks or filters is started, and the original system DNS are put back. A Tor mode that was on stays
+/// closed: the app can still turn it off.
 pub async fn start_safe(mut opts: DaemonOptions, watchdog: Watchdog) -> anyhow::Result<Daemon> {
     // A threat DB update reloads the engine: it must not come back here, nor clear the error in the status.
     opts.backends.engine_loader = Arc::new(NullEngineLoader);
@@ -430,6 +435,7 @@ pub async fn start_safe(mut opts: DaemonOptions, watchdog: Watchdog) -> anyhow::
     {
         tracing::error!("safe mode: VPN clean-up timed out");
     }
+    crate::tor::init(&ctx, true);
     let server = serve(&ctx, &watchdog)?;
     watchdog.exposed();
     let mut tasks = Tasks::new(&watchdog);
@@ -450,6 +456,15 @@ pub async fn start_safe(mut opts: DaemonOptions, watchdog: Watchdog) -> anyhow::
          (/Library/Logs/Parabellum) et signale-le.",
     );
     raise_once(&ctx, safe, KEY_SAFE_MODE).await;
+    if crate::tor::guard_armed(&ctx) {
+        let closed = actions::alert(
+            AlertKind::Network,
+            Severity::High,
+            "Mode Tor : Internet est coupé",
+            crate::tor::MSG_SAFE_MODE,
+        );
+        raise_once(&ctx, closed, KEY_TOR_CLOSED).await;
+    }
     report_previous_crash(&ctx, report).await;
     report_rolled_back_update(&ctx, report).await;
     report_store_health(&ctx, &store_health).await;
@@ -535,6 +550,8 @@ fn spawn_core(tasks: &mut Tasks, ctx: &Arc<Ctx>) {
     tasks.spawn_loop("état du service", silent, status::run(ctx.clone()));
     let panic = crate::panic::watch_loop(ctx.clone());
     tasks.spawn("coupure du réseau", Lifetime::Forever, panic);
+    let tor = crate::tor::publish_loop(ctx.clone());
+    tasks.spawn("état du mode Tor", Lifetime::Forever, tor);
 }
 
 /// Prepare DNS blocking files if enabled. Never applies the system DNS itself: the supervisor does, once its
@@ -684,6 +701,7 @@ impl Daemon {
                 tracing::error!("VPN shutdown timed out");
             }
         }
+        crate::tor::shutdown(&ctx).await;
         match tokio::time::timeout(
             Duration::from_secs(10),
             ctx.backends.dns.restore_system_dns(),
@@ -792,6 +810,7 @@ pub(crate) fn store_health_alert(health: &StoreHealth) -> Option<Alert> {
 
 /// Dedupe keys (`detection` column) of the alerts raised at start-up.
 const KEY_SAFE_MODE: &str = "own:safe-mode";
+const KEY_TOR_CLOSED: &str = "own:tor-closed";
 const KEY_ROLLED_BACK: &str = "own:update-rolled-back";
 
 /// How the start-up reports are made.

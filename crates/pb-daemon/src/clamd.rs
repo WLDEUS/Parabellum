@@ -751,10 +751,7 @@ impl ClamdManager {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some((u, g)) = ids {
-            use std::os::unix::process::CommandExt;
-            cmd.uid(u).gid(g);
-        }
+        pb_identity::run_as_ids(&mut cmd, ids);
         let mut child = cmd
             .spawn()
             .map_err(|e| StartError::Clamd(format!("lancement de clamd : {e}")))?;

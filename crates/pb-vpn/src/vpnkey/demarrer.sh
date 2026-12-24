@@ -49,6 +49,8 @@ TEXT
             ;;
     esac
 
+    # 1 : cle a usage unique, plus aucun essai apres une connexion reussie. / one-time key, no retry after it.
+    once=@UNE_FOIS@
     tunnel=''
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/cle-vpn.XXXXXX") || exit 1
     trap cleanup EXIT
@@ -69,6 +71,11 @@ TEXT
         # shellcheck disable=SC2043
         for target in @ADRESSES@; do
             try "${target%@*}" "${target##*@}"
+            if [ "$once" = 1 ] && [ -f "$tmp/connecte" ]; then
+                echo "  Cle a usage unique : elle a servi. Demandez-en une autre pour recommencer."
+                echo "  One-time key: it has been used. Ask for another one to start again."
+                exit 0
+            fi
         done
         pause 5
     done
@@ -78,7 +85,7 @@ TEXT
 # try <host> <port>: one connection, watched until it ends or the key is removed.
 try() {
     [ -f "$data/cle" ] || return 0
-    ssh -N -T -F /dev/null \
+    PB_CONNECTED="$tmp/connecte" ssh -N -T -F /dev/null \
         -i "$tmp/cle.pub" -o IdentitiesOnly=yes -o "IdentityAgent=$tmp/agent" \
         -o PreferredAuthentications=publickey \
         -o "UserKnownHostsFile=$tmp/hote" -o "GlobalKnownHostsFile=$tmp/hote" \
@@ -87,7 +94,7 @@ try() {
         -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
         -o ExitOnForwardFailure=yes -o LogLevel=ERROR \
         -o PermitLocalCommand=yes \
-        -o 'LocalCommand=echo "  Partage actif. / Sharing is on. (Ctrl-C : arreter / stop)"' \
+        -o 'LocalCommand=echo "  Partage actif. / Sharing is on. (Ctrl-C : arreter / stop)"; echo 1 >"$PB_CONNECTED"' \
         -R 127.0.0.1:@PORT_PROXY@ -p "$2" -l @COMPTE@ -- "$1" </dev/null &
     tunnel=$!
     while kill -0 "$tunnel" 2>/dev/null; do

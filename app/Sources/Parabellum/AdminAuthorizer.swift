@@ -188,6 +188,9 @@ extension Request {
         case .travelDisable: return String(localized: "désactiver le mode Voyage ou Haut risque et rétablir les réglages d'avant")
         // Panic button
         case .panicRestoreNetwork: return String(localized: "rétablir le réseau coupé par le bouton panique")
+        // Tor mode
+        case .torDisable: return String(localized: "désactiver le mode Tor (les apps choisies se connecteront en direct)")
+        case .torRemoveApp: return String(localized: "retirer une app du mode Tor (elle se connectera en direct)")
         // Traces of this Mac
         case .identityRestore: return String(localized: "rétablir le nom du Mac et les réglages d'avant")
         default: return String(localized: "réduire la protection")

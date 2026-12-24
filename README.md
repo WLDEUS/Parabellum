@@ -33,6 +33,7 @@ Antivirus personnel et open source pour **macOS 14+ sur Apple Silicon**. Un seul
 | Suivi | App de barre de menus, notifications, rapport hebdomadaire, CLI `parabellum` | SwiftUI, Rust |
 | Mode Voyage | Un clic pour les Wi-Fi publics : VPN permanent + kill switch, DNS bloquant, coupe-feu activé et furtif (option : tout entrant bloqué), AirDrop coupé (option : Bluetooth) ; un clic rétablit exactement l'état d'avant (les réglages changés entre-temps sont gardés). Proposé, ou activé automatiquement, sur un réseau non approuvé | `socketfilterfw`, pb-vpn, pb-dns |
 | Transfert de fichiers | Envoi chiffré par un simple lien, de Mac à Mac à travers Tor, sans compte ni serveur ; ou fichier chiffré à déposer où l'on veut (GitHub, clé USB). Voir [docs/TRANSFER.md](docs/TRANSFER.md) | age (hybride post-quantique), Arti |
+| Mode Tor par application | Les apps choisies passent par Tor et n'ont plus Internet si Tor tombe ; le reste du Mac garde sa connexion. Cache l'adresse IP, pas l'identité : un navigateur ordinaire reste reconnaissable, une personne réellement en danger doit utiliser Tor Browser. Voir [docs/TOR-MODE.md](docs/TOR-MODE.md) | sing-box, Arti, `pfctl` |
 | Bouton panique | Tenir ⌃⌥⌘P une seconde (ou le bouton du panneau de menus) : le coffre et tous les dossiers chiffrés ouverts se verrouillent, tout le réseau est coupé et l'écran se verrouille, en même temps et sans question. Rien n'est supprimé, mais les modifications non enregistrées dans ces dossiers sont perdues. Le réseau revient avec Touch ID ou le mot de passe, ou au redémarrage du Mac | `pfctl`, `hdiutil` |
 | Raccourcis | Liens `parabellum://` (app Raccourcis « Ouvrir l'URL », Raycast, scripts) et CLI ; trois widgets de bureau (protection et alertes, analyses et mises à jour, actions rapides) | URL scheme, WidgetKit |
 | Maintenance | Composants tiers installés depuis leurs releases officielles, signature vérifiée, mis à jour automatiquement | `pb-updater` |
@@ -79,6 +80,7 @@ Détails, choix et contrats : [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Buil
 | `parabellum vpn import <lien>` / `vpn connect` / `vpn leak-test` | Importe un nœud (lien Shadowrocket, `.conf` WireGuard), connecte, teste les fuites |
 | `parabellum guard` / `guard snapshots` | État de la garde comportementale, instantanés APFS |
 | `parabellum privacy start` / `privacy requests` | Lance la campagne d'effacement RGPD, suit les demandes |
+| `parabellum privacy visibility` | Ce qu'on peut trouver sur toi en ligne : quoi régler en premier, puis le score ([docs/VISIBILITY.md](docs/VISIBILITY.md)) |
 | `parabellum privacy clean <fichiers>` | Copie sans métadonnées (GPS, EXIF, auteur) |
 | `parabellum document convert <fichier.pdf>` | Copie en images d'un PDF suspect, à côté de l'original |
 | `parabellum travel on` / `sudo parabellum travel off` | Mode Voyage : active / rétablit les réglages d'avant |

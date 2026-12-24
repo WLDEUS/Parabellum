@@ -38,7 +38,7 @@ while (($# > 0)); do
 done
 
 pb_require_macos_arm64
-pb_require_cmds cargo swift /usr/bin/pkgbuild /usr/bin/productbuild /usr/bin/codesign /usr/bin/security /usr/bin/plutil \
+pb_require_cmds cargo swift /usr/bin/pkgbuild /usr/bin/productbuild /usr/bin/codesign /usr/bin/security /usr/bin/plutil /usr/bin/otool \
     /usr/bin/lipo /usr/bin/ditto /usr/bin/shasum /usr/sbin/pkgutil
 
 version="$(pb_version)"
@@ -77,6 +77,11 @@ for b in parabellumd parabellum; do
     [[ -x "$rust_out/$b" ]] || pb_die "binaire introuvable : $rust_out/$b (lancez sans --skip-build)"
     archs="$(/usr/bin/lipo -archs "$rust_out/$b")"
     [[ " $archs " == *" arm64 "* ]] || pb_die "$rust_out/$b n'est pas arm64 ($archs)"
+    # Only libraries that every Mac has, and that only macOS can replace. libSystem, always there, shows that otool worked.
+    libs="$(/usr/bin/otool -L "$rust_out/$b" | tail -n +2)" || pb_die "otool a échoué sur $rust_out/$b"
+    [[ "$libs" == */usr/lib/libSystem.* ]] || pb_die "sortie d'otool inattendue pour $rust_out/$b : $libs"
+    foreign="$(grep -Ev '^[[:space:]]+(/usr/lib|/System/Library)/' <<<"$libs" || true)$(grep -F '/../' <<<"$libs" || true)"
+    [[ -z "$foreign" ]] || pb_die "$rust_out/$b dépend de bibliothèques absentes de macOS : $foreign"
 done
 [[ -d "$dist/Parabellum.app" ]] || pb_die "$dist/Parabellum.app introuvable"
 

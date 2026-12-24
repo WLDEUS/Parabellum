@@ -49,13 +49,13 @@ impl std::fmt::Display for LookupError {
 
 #[derive(Debug, Deserialize)]
 struct XonAnalytics {
-    #[serde(rename = "ExposedBreaches")]
+    /// `null` = nothing found; absent = not the answer we expect (never read as "no leak").
+    #[serde(rename = "ExposedBreaches", deserialize_with = "Option::deserialize")]
     exposed: Option<XonExposed>,
 }
 
 #[derive(Debug, Deserialize)]
 struct XonExposed {
-    #[serde(default)]
     breaches_details: Vec<XonBreach>,
 }
 
@@ -64,6 +64,14 @@ struct XonBreach {
     breach: Option<String>,
     xposed_data: Option<String>,
     xposed_date: Option<serde_json::Value>,
+}
+
+/// A leak announced without a usable name is still a leak: dropping it would read as "nothing found".
+fn name_or_unnamed(name: &str) -> String {
+    match name.trim() {
+        "" => "Fuite sans nom".into(),
+        n => n.into(),
+    }
 }
 
 /// `GET /v1/breach-analytics?email=` body. Not found: `ExposedBreaches` is `null` (HTTP 200).
@@ -76,11 +84,8 @@ pub fn parse_xon_analytics(body: &[u8]) -> Result<Vec<Hit>, String> {
     Ok(exp
         .breaches_details
         .into_iter()
-        .filter_map(|b| {
-            let name = b.breach?.trim().to_string();
-            if name.is_empty() {
-                return None;
-            }
+        .map(|b| {
+            let name = name_or_unnamed(b.breach.as_deref().unwrap_or_default());
             let date = b.xposed_date.and_then(|v| match v {
                 serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
                 serde_json::Value::Number(n) => Some(n.to_string()),
@@ -94,18 +99,17 @@ pub fn parse_xon_analytics(body: &[u8]) -> Result<Vec<Hit>, String> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect();
-            Some(Hit {
+            Hit {
                 breach: name,
                 date,
                 data_classes,
-            })
+            }
         })
         .collect())
 }
 
 #[derive(Debug, Deserialize)]
 struct XonCheck {
-    #[serde(default)]
     breaches: Vec<Vec<String>>,
 }
 
@@ -117,10 +121,8 @@ pub fn parse_xon_check(body: &[u8]) -> Result<Vec<Hit>, String> {
         .breaches
         .into_iter()
         .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(|breach| Hit {
-            breach,
+        .map(|s| Hit {
+            breach: name_or_unnamed(&s),
             date: None,
             data_classes: vec![],
         })
@@ -313,7 +315,7 @@ mod tests {
             {"breach":"","xposed_data":"x"},
             {"breach":"Other","xposed_date":2019}]},"BreachMetrics":null}"#;
         let hits = parse_xon_analytics(body).unwrap();
-        assert_eq!(hits.len(), 2);
+        assert_eq!(hits.len(), 3);
         assert_eq!(hits[0].breach, "SweClockers");
         assert_eq!(hits[0].date.as_deref(), Some("2015"));
         assert_eq!(
@@ -321,11 +323,22 @@ mod tests {
             vec!["Usernames", "Email addresses", "Passwords"]
         );
         assert!(exposes_passwords(&hits[0].data_classes));
-        assert_eq!(hits[1].date.as_deref(), Some("2019"));
+        assert_eq!(hits[1].breach, "Fuite sans nom");
+        assert_eq!(hits[1].data_classes, vec!["x"]);
+        assert_eq!(hits[2].date.as_deref(), Some("2019"));
         let none =
             br#"{"BreachesSummary":{"site":""},"ExposedBreaches":null,"BreachMetrics":null}"#;
         assert!(parse_xon_analytics(none).unwrap().is_empty());
         assert!(parse_xon_analytics(b"[1,2]").is_err());
+        // An unexpected answer is an error, never "no leak".
+        for odd in [
+            &b"{}"[..],
+            br#"{"Error":"x"}"#,
+            br#"{"ExposedBreaches":{}}"#,
+        ] {
+            assert!(parse_xon_analytics(odd).is_err());
+            assert!(parse_xon_check(odd).is_err());
+        }
     }
 
     #[test]

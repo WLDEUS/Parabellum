@@ -60,6 +60,13 @@ connecté : une alerte importante le signale. Un clavier que vous avez bloqué v
 
 Chaque exception est affichée en avertissement.
 
+## Avec le mode Tor
+
+Le VPN et le [mode Tor](TOR-MODE.md) s'excluent. Si le mode Tor est actif, le mode Haut risque applique tout le reste
+et laisse le VPN de côté ; les clés VPN sont alors en pause, donc les connexions entrantes sont refusées même si l'une
+d'elles est choisie comme sortie. Après l'arrêt du mode Tor, réactivez le mode Haut risque pour ajouter le VPN. Dans
+l'autre sens, si le mode Haut risque a activé le VPN, désactivez-le, activez le mode Tor, puis réactivez-le.
+
 ## Désactiver
 
 `sudo parabellum high-risk off`, ou `sudo parabellum travel off` : c'est le même retour arrière. Chaque réglage reprend sa

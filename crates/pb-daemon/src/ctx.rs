@@ -88,6 +88,8 @@ pub struct Ctx {
     pub travel: crate::travel::Travel,
     /// Panic button: network cut (independent of `vpn`, so it works in safe mode too).
     pub panic: crate::panic::Panic,
+    /// Tor mode for chosen applications.
+    pub tor: crate::tor::Tor,
     // ----- Mac identity traces -----
     /// Previous names of the Mac (loaded from `state/identity.json`).
     pub identity: crate::identity::Identity,
@@ -139,6 +141,7 @@ impl Ctx {
             own,
             travel,
             panic,
+            tor: crate::tor::Tor::default(),
             identity,
         }
     }
@@ -160,11 +163,12 @@ impl Ctx {
     }
 
     /// The configuration the DNS supervisor follows: the saved one, with `dns.enabled = false` while
-    /// DNS blocking is paused. Updated on every config change and pause change.
+    /// DNS blocking is paused (never in Tor mode, which needs it). Updated on every config change and pause
+    /// change.
     pub fn dns_config_rx(self: &Arc<Self>) -> watch::Receiver<Arc<Config>> {
         let effective = |ctx: &Ctx| -> Arc<Config> {
             let c = ctx.config();
-            if ctx.dns_paused().is_some() && c.dns.enabled {
+            if ctx.dns_paused().is_some() && c.dns.enabled && !c.tor.enabled {
                 let mut c2 = (*c).clone();
                 c2.dns.enabled = false;
                 Arc::new(c2)

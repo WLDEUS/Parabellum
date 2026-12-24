@@ -292,9 +292,12 @@ pub struct EnableOptions {
     pub defer_blocking: bool,
     /// `Some` = high-risk mode.
     pub high_risk: Option<HighRiskInputs>,
+    /// The Tor mode is on: it excludes the VPN and needs DNS blocking, neither is touched.
+    pub tor: bool,
 }
 
 pub const WARN_NO_VPN: &str = "VPN non configuré : importez un profil (ou choisissez un VPN de macOS) pour chiffrer le trafic. Le coupe-circuit n'a pas été activé pour ne pas couper Internet.";
+pub const WARN_TOR: &str = "VPN non activé : le mode Tor était actif et les deux s'excluent. Si vous arrêtez le mode Tor, désactivez puis réactivez ce mode pour activer le VPN.";
 pub const WARN_FIREWALL_UNKNOWN: &str =
     "État du coupe-feu de macOS illisible : il n'a pas été modifié.";
 pub const WARN_DEFERRED: &str = "Blocage DNS activé dès qu'Internet répond (après l'éventuel portail de connexion du Wi-Fi), coupe-circuit dès que le VPN est connecté.";
@@ -403,14 +406,17 @@ fn plan_high_risk(t: &mut Settings, warnings: &mut Vec<String>, inputs: &HighRis
 pub fn plan_enable(current: &Settings, opts: &EnableOptions) -> (Settings, Vec<String>) {
     let mut t = *current;
     let mut warnings = Vec::new();
-    if opts.vpn_usable {
+    let vpn = opts.vpn_usable && !opts.tor;
+    if opts.tor {
+        warnings.push(WARN_TOR.to_string());
+    } else if vpn {
         t.vpn_mode = VpnMode::Always;
         t.kill_switch = !opts.defer_blocking || current.kill_switch;
     } else {
         warnings.push(WARN_NO_VPN.to_string());
     }
     t.dns = !opts.defer_blocking || current.dns;
-    if opts.defer_blocking && (!t.dns || (opts.vpn_usable && !t.kill_switch)) {
+    if opts.defer_blocking && (!t.dns || (vpn && !t.kill_switch)) {
         warnings.push(WARN_DEFERRED.to_string());
     }
     if current.firewall.is_some() {
@@ -458,10 +464,12 @@ pub fn plan_upgrade(
 
 /// What disabling must set: for every setting travel mode changed, the value from before, unless it was
 /// changed by hand since (then it is kept and listed). An unreadable current value counts as unchanged.
+/// `tor`: the Tor mode is on, the VPN and DNS blocking stay as they are (listed too).
 pub fn plan_restore(
     before: &Settings,
     applied: &Settings,
     current: &Settings,
+    tor: bool,
 ) -> (Settings, Vec<Field>) {
     let mut target = *current;
     let mut kept = Vec::new();
@@ -472,7 +480,8 @@ pub fn plan_restore(
             // Not changed by travel mode, already back to its previous value, or never known.
             continue;
         }
-        if c == a || c == Value::Flag(None) {
+        let for_tor = tor && matches!(f, Field::VpnMode | Field::KillSwitch | Field::Dns);
+        if !for_tor && (c == a || c == Value::Flag(None)) {
             target.take(f, before);
         } else {
             kept.push(f);
@@ -517,7 +526,7 @@ fn announced_exceptions(opts: &EnableOptions, target: &Settings) -> Vec<Field> {
         return Vec::new();
     };
     let mut v = Vec::new();
-    if !opts.vpn_usable {
+    if !opts.vpn_usable || opts.tor {
         v.extend([Field::VpnMode, Field::KillSwitch]);
     }
     if inputs.vpn_key_exit {
@@ -662,6 +671,10 @@ pub trait TravelBackend: Send + Sync {
     async fn vpn_usable(&self) -> bool;
     /// What high-risk mode must know (read when enabling it).
     async fn high_risk_inputs(&self) -> HighRiskInputs;
+    /// The Tor mode is on.
+    async fn tor_active(&self) -> bool {
+        false
+    }
     /// Change the settings that differ between `current` and `target`; returns warnings (French).
     async fn apply(&self, current: &Settings, target: &Settings) -> Vec<String>;
     /// Bring the tunnel up (after enabling).
@@ -869,6 +882,7 @@ impl Travel {
             vpn_usable: b.vpn_usable().await,
             block_all,
             defer_blocking: automatic,
+            tor: b.tor_active().await,
             high_risk: None,
         };
         self.enable_with(b, opts, automatic, network, now).await
@@ -885,9 +899,14 @@ impl Travel {
     ) -> Result<(TravelStatus, bool), String> {
         let _op = self.op.lock().await;
         let was_on = self.is_high_risk();
+        let tor = b.tor_active().await;
+        let mut inputs = b.high_risk_inputs().await;
+        // The keys are paused by the Tor mode: nothing to leave open for one.
+        inputs.vpn_key_exit &= !tor;
         let opts = EnableOptions {
             vpn_usable: b.vpn_usable().await,
-            high_risk: Some(b.high_risk_inputs().await),
+            tor,
+            high_risk: Some(inputs),
             ..Default::default()
         };
         let status = self.enable_with(b, opts, false, network, now).await?;
@@ -915,7 +934,10 @@ impl Travel {
             applied: target,
             warnings: warnings.clone(),
             pending_dns: opts.defer_blocking && !target.dns,
-            pending_kill_switch: opts.defer_blocking && opts.vpn_usable && !target.kill_switch,
+            pending_kill_switch: opts.defer_blocking
+                && opts.vpn_usable
+                && !opts.tor
+                && !target.kill_switch,
             exceptions: opts.high_risk.is_some().then(|| {
                 announced_exceptions(&opts, &target)
                     .into_iter()
@@ -964,7 +986,7 @@ impl Travel {
         *lock(&self.snapshot) = Some(snap.clone());
         *lock(&self.message) = None;
         self.forget_observation();
-        if snap.applied.vpn_mode == VpnMode::Always && opts.vpn_usable {
+        if snap.applied.vpn_mode == VpnMode::Always && opts.vpn_usable && !opts.tor {
             b.connect_vpn().await;
         }
         tracing::info!(automatic, high_risk = snap.high_risk, changes = ?snap.before.diff(&snap.applied), "travel mode enabled");
@@ -1035,7 +1057,8 @@ impl Travel {
             return Ok(self.status());
         };
         let current = b.read().await;
-        let (target, kept) = plan_restore(&snap.before, &snap.applied, &current);
+        let tor = b.tor_active().await;
+        let (target, kept) = plan_restore(&snap.before, &snap.applied, &current, tor);
         let mut warnings = b.apply(&current, &target).await;
         let after = b.read().await;
         for f in current.diff(&target) {
@@ -1051,7 +1074,12 @@ impl Travel {
         if !kept.is_empty() {
             let names: Vec<&str> = kept.iter().map(|f| f.label()).collect();
             parts.push(format!(
-                "Modifiés entre-temps, conservés tels quels : {}.",
+                "{}, conservés tels quels : {}.",
+                if tor {
+                    "Modifiés entre-temps ou nécessaires au mode Tor"
+                } else {
+                    "Modifiés entre-temps"
+                },
                 names.join(", ")
             ));
         }
@@ -1224,12 +1252,29 @@ impl TravelBackend for DaemonBackend {
         }
     }
 
+    async fn tor_active(&self) -> bool {
+        let ctx = self.ctx.upgrade();
+        ctx.is_some_and(|ctx| ctx.config().tor.enabled)
+    }
+
     async fn apply(&self, current: &Settings, target: &Settings) -> Vec<String> {
         let Some(ctx) = self.ctx.upgrade() else {
             return vec!["arrêt en cours".into()];
         };
         let mut warnings = Vec::new();
         let mut dns = current.dns;
+        // The Tor mode may have been turned on since the plan was made: not while DNS and VPN change.
+        let exclusion = ctx.tor.exclusion.lock().await;
+        let mut target = *target;
+        if ctx.config().tor.enabled
+            && (target.dns, target.vpn_mode, target.kill_switch)
+                != (current.dns, current.vpn_mode, current.kill_switch)
+        {
+            target.dns = current.dns;
+            target.vpn_mode = current.vpn_mode;
+            target.kill_switch = current.kill_switch;
+            warnings.push("Mode Tor actif : VPN et blocage DNS non modifiés".into());
+        }
         if target.dns != current.dns {
             let mut cfg = (*ctx.config()).clone();
             cfg.dns.enabled = target.dns;
@@ -1245,7 +1290,7 @@ impl TravelBackend for DaemonBackend {
         }
         // Only the fields that differ: the others may be edited by the user right now.
         let devices: Vec<(Field, bool)> = current
-            .diff(target)
+            .diff(&target)
             .into_iter()
             .filter_map(|f| match target.get(f) {
                 Value::Flag(Some(on)) if Field::DEVICES.contains(&f) => Some((f, on)),
@@ -1277,6 +1322,7 @@ impl TravelBackend for DaemonBackend {
                 warnings.push(format!("Configuration non enregistrée : {e}"));
             }
         }
+        drop(exclusion);
         // Firewall: switched on first / off last, so the Mac is never more exposed than before.
         let order = if target.firewall == Some(true) {
             [FwSetting::Global, FwSetting::Stealth, FwSetting::BlockAll]
@@ -1306,14 +1352,12 @@ impl TravelBackend for DaemonBackend {
         let Some(ctx) = self.ctx.upgrade() else {
             return;
         };
-        if let Ok(v) = crate::vpn::service(&ctx) {
-            // In the background: the tunnel may take up to 25 s; its progress is pushed as `vpn` events.
-            tokio::spawn(async move {
-                if let Err(e) = v.connect().await {
-                    tracing::warn!(error = %e, "travel mode: VPN connection failed");
-                }
-            });
-        }
+        // In the background: the tunnel may take up to 25 s; its progress is pushed as `vpn` events.
+        tokio::spawn(async move {
+            if let Err(e) = crate::vpn::connect(&ctx).await {
+                tracing::warn!(error = %e.message, "travel mode: VPN connection failed");
+            }
+        });
     }
 }
 
@@ -1468,17 +1512,27 @@ pub fn on_vpn_status(ctx: &Arc<Ctx>, status: &VpnStatus) {
             tokio::spawn(async move {
                 match enable(&ctx, true).await {
                     Ok(_) => {
-                        let a = crate::actions::alert(
-                            AlertKind::Network,
-                            Severity::Low,
-                            "Mode Voyage activé automatiquement",
+                        let text = if ctx.config().tor.enabled {
+                            format!(
+                                "Le réseau « {} » n'est pas approuvé : le coupe-feu furtif est actif. Le VPN reste \
+                                 coupé, car le mode Tor est activé. Désactivez le mode Voyage depuis Parabellum à \
+                                 votre retour.",
+                                net.name
+                            )
+                        } else {
                             format!(
                                 "Le réseau « {} » n'est pas approuvé : VPN et coupe-feu furtif sont actifs ; le blocage \
                                  DNS suit dès qu'Internet répond (après l'éventuel portail de connexion du Wi-Fi) et le \
                                  coupe-circuit dès que le VPN est connecté. Désactivez le mode Voyage depuis Parabellum \
                                  à votre retour.",
                                 net.name
-                            ),
+                            )
+                        };
+                        let a = crate::actions::alert(
+                            AlertKind::Network,
+                            Severity::Low,
+                            "Mode Voyage activé automatiquement",
+                            text,
                         );
                         crate::actions::raise_alert(
                             &ctx,
@@ -1576,7 +1630,7 @@ async fn suggest(ctx: &Arc<Ctx>, net: &SeenNetwork) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     fn home() -> Settings {
         Settings {
@@ -1596,6 +1650,7 @@ mod tests {
         vpn: bool,
         inputs: HighRiskInputs,
         fail_dns: bool,
+        tor: AtomicBool,
         connects: AtomicU32,
     }
 
@@ -1610,6 +1665,7 @@ mod tests {
                     mounted_volumes: Some(vec![]),
                 },
                 fail_dns: false,
+                tor: AtomicBool::new(false),
                 connects: AtomicU32::new(0),
             }
         }
@@ -1631,6 +1687,9 @@ mod tests {
         }
         async fn high_risk_inputs(&self) -> HighRiskInputs {
             self.inputs.clone()
+        }
+        async fn tor_active(&self) -> bool {
+            self.tor.load(Ordering::SeqCst)
         }
         async fn apply(&self, current: &Settings, target: &Settings) -> Vec<String> {
             let mut w = vec![];
@@ -1706,14 +1765,14 @@ mod tests {
             },
         );
         // Nothing touched since: everything goes back.
-        let (t, kept) = plan_restore(&before, &applied, &applied);
+        let (t, kept) = plan_restore(&before, &applied, &applied, false);
         assert_eq!(t, before);
         assert!(kept.is_empty());
         // The user switched the VPN mode to "untrusted networks" and DNS off meanwhile.
         let mut cur = applied;
         cur.vpn_mode = VpnMode::UntrustedNetworks;
         cur.dns = false;
-        let (t, kept) = plan_restore(&before, &applied, &cur);
+        let (t, kept) = plan_restore(&before, &applied, &cur, false);
         assert_eq!(kept, vec![Field::VpnMode]);
         assert_eq!(t.vpn_mode, VpnMode::UntrustedNetworks);
         assert!(!t.kill_switch && !t.dns);
@@ -1724,13 +1783,48 @@ mod tests {
         let (a2, _) = plan_enable(&b2, &EnableOptions::default());
         let mut cur = a2;
         cur.dns = false;
-        let (t, kept) = plan_restore(&b2, &a2, &cur);
+        let (t, kept) = plan_restore(&b2, &a2, &cur, false);
         assert!(!t.dns && kept.is_empty());
         // Unreadable now: restored.
         let mut cur = applied;
         cur.stealth = None;
-        let (t, _) = plan_restore(&before, &applied, &cur);
+        let (t, _) = plan_restore(&before, &applied, &cur, false);
         assert_eq!(t.stealth, Some(false));
+    }
+
+    #[test]
+    fn tor_mode_keeps_dns_and_excludes_the_vpn() {
+        let opts = |automatic| EnableOptions {
+            vpn_usable: true,
+            defer_blocking: automatic,
+            tor: true,
+            ..Default::default()
+        };
+        let mut with_tor = home();
+        with_tor.dns = true;
+        for automatic in [false, true] {
+            let (t, w) = plan_enable(&with_tor, &opts(automatic));
+            assert_eq!(
+                (t.vpn_mode, t.kill_switch, t.dns),
+                (VpnMode::Off, false, true)
+            );
+            assert_eq!((t.firewall, t.stealth), (Some(true), Some(true)));
+            assert_eq!(w, vec![WARN_TOR.to_string()]);
+        }
+        // Travel mode had turned DNS blocking on, the Tor mode came afterwards.
+        let before = home();
+        let mut applied = before;
+        applied.dns = true;
+        applied.firewall = Some(true);
+        let (t, kept) = plan_restore(&before, &applied, &applied, true);
+        assert_eq!((t.dns, t.firewall), (true, Some(false)));
+        assert_eq!(kept, vec![Field::Dns]);
+        // Never back to a VPN mode either.
+        let mut before = home();
+        before.vpn_mode = VpnMode::Always;
+        let (t, kept) = plan_restore(&before, &home(), &home(), true);
+        assert_eq!(t.vpn_mode, VpnMode::Off);
+        assert_eq!(kept, vec![Field::VpnMode]);
     }
 
     #[test]
@@ -2080,6 +2174,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn high_risk_with_the_tor_mode() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let start = Settings {
+            dns: true,
+            ..home()
+        };
+        let mut b = Fake::new(start, true);
+        // A key is still chosen as exit, but the Tor mode pauses it.
+        b.inputs.vpn_key_exit = true;
+        b.tor.store(true, Ordering::SeqCst);
+        let (st, _) = t.enable_high_risk(&b, None, 1).await.unwrap();
+        let now = b.get();
+        assert_eq!((now.vpn_mode, now.kill_switch), (start.vpn_mode, false));
+        assert_eq!(now.block_all, Some(true));
+        assert_eq!(b.connects.load(Ordering::SeqCst), 0);
+        assert!(st.warnings.contains(&WARN_TOR.to_string()));
+        assert!(!st.warnings.iter().any(|w| w == WARN_VPN_KEY));
+        // The VPN is an announced exception, the rest is in force.
+        assert_eq!(t.status_now(&now, true).warnings, st.warnings);
+
+        // Tor mode off: enabling again adds the VPN, and disabling still goes back to the start.
+        b.tor.store(false, Ordering::SeqCst);
+        b.inputs.vpn_key_exit = false;
+        let (st, _) = t.enable_high_risk(&b, None, 2).await.unwrap();
+        assert_eq!(b.get().vpn_mode, VpnMode::Always);
+        assert!(b.get().kill_switch && !st.warnings.contains(&WARN_TOR.to_string()));
+        assert_eq!(b.connects.load(Ordering::SeqCst), 1);
+        t.disable(&b).await.unwrap();
+        assert_eq!(b.get(), start);
+    }
+
+    #[tokio::test]
     async fn high_risk_upgrade_takes_manual_changes_as_new_baseline() {
         let d = tempfile::tempdir().unwrap();
         let t = Travel::new(d.path());
@@ -2133,7 +2260,7 @@ mod tests {
             for f in &changed[..applied] {
                 now.take(*f, &target);
             }
-            let (t, kept) = plan_restore(&b, &a, &now);
+            let (t, kept) = plan_restore(&b, &a, &now, false);
             assert_eq!(t, before, "after {applied} steps");
             assert!(kept.is_empty());
         }
@@ -2144,7 +2271,7 @@ mod tests {
         assert_eq!(target.block_all, None);
         assert!(w.contains(&WARN_FIREWALL_UNKNOWN.to_string()));
         let (b, a) = plan_upgrade(&before, &travel, &blind, &target);
-        let (t, _) = plan_restore(&b, &a, &travel);
+        let (t, _) = plan_restore(&b, &a, &travel, false);
         assert_eq!((t.firewall, t.stealth), (Some(false), Some(false)));
     }
 

@@ -301,6 +301,13 @@ pub enum Command {
         #[arg(value_enum, default_value_t = PanicCmd::Status)]
         action: PanicCmd,
     },
+    // ----- Tor mode -----
+    /// Mode Tor : faire passer les apps choisies par Tor, sans repli en direct ; « off » et « remove »
+    /// demandent sudo.
+    Tor {
+        #[command(subcommand)]
+        action: Option<TorCmd>,
+    },
     // ----- Mac identity traces -----
     /// Traces du Mac sur le réseau local : nom neutre « Mac » (sudo), annonces Bonjour, type d'adresse Wi-Fi ;
     /// « off » rétablit les noms d'avant (sudo).
@@ -316,6 +323,10 @@ pub enum Command {
     /// Envoyer et recevoir des fichiers chiffrés par un lien, à travers Tor. Sans sudo ; le lien et les mots
     /// de passe sont lus sur l'entrée standard (ou demandés sans écho), jamais en argument.
     Transfer(crate::transfer::TransferArgs),
+    // --- Mode Tor par application (started by the daemon) ---
+    /// (Interne) Client Tor des apps choisies, lancé par le daemon.
+    #[command(hide = true)]
+    TorProxy(crate::tor_proxy::TorProxyArgs),
     // --- Ouverture sûre de documents (local, as the user) ---
     /// Documents suspects : en faire une copie composée seulement d'images, sans ouvrir l'original.
     /// Sans sudo.
@@ -326,6 +337,29 @@ pub enum Command {
 pub enum PanicCmd {
     Status,
     Restore,
+}
+
+// ----- Tor mode -----
+#[derive(Debug, Subcommand)]
+pub enum TorCmd {
+    /// État, apps choisies, programmes non couverts.
+    Status,
+    /// Activer (et le blocage DNS, nécessaire). Internet est coupé pendant l'activation.
+    On,
+    /// Désactiver : les apps choisies se connectent de nouveau en direct (sudo).
+    Off,
+    /// Ajouter une app.
+    Add {
+        /// L'app, par exemple /Applications/Firefox.app.
+        #[arg(value_name = "APP")]
+        app: PathBuf,
+    },
+    /// Retirer une app (sudo).
+    Remove {
+        /// L'app, par exemple /Applications/Firefox.app.
+        #[arg(value_name = "APP")]
+        app: PathBuf,
+    },
 }
 
 // ----- Mac identity traces -----
@@ -584,7 +618,8 @@ pub enum VpnCmd {
         #[arg(value_enum)]
         state: OnOff,
     },
-    /// Clés VPN : une clé USB qui fait d'un autre ordinateur la sortie Internet du Mac (sudo).
+    /// Clés VPN : une clé USB qui fait d'un autre ordinateur la sortie Internet du Mac, ou le fait
+    /// naviguer à travers le Mac (sudo).
     Key {
         #[command(subcommand)]
         action: Option<VpnKeyCmd>,
@@ -596,6 +631,9 @@ pub enum VpnKeyCmd {
     /// Clés existantes et leur état (défaut, sudo).
     List,
     /// Créer une clé et l'écrire sur un support (sudo). Le code n'est affiché qu'une fois.
+    ///
+    /// Sans option : clé de sortie, l'ordinateur où on la branche devient la sortie Internet du Mac.
+    /// Avec --guest : clé invité, cet ordinateur navigue à travers le Mac et son trafic sort en votre nom.
     Create {
         /// Nom de la clé (reste sur ce Mac).
         #[arg(value_name = "NOM")]
@@ -606,11 +644,18 @@ pub enum VpnKeyCmd {
         /// Adresse où l'autre ordinateur joint ce Mac (répétable ; défaut : adresse du domicile).
         #[arg(long = "address", value_name = "HÔTE[:PORT]")]
         addresses: Vec<String>,
-        /// Durée de validité en jours (défaut 90, au plus 365).
+        /// Durée de validité en jours (défaut 1 à usage unique, 90 sinon ; au plus 365).
         #[arg(long, value_name = "N")]
         days: Option<u32>,
+        /// Clé invité, à usage unique : navigation à travers le Mac, sans accès au Mac ni au réseau local.
+        /// Le trafic de l'invité sort au nom du propriétaire du Mac.
+        #[arg(long)]
+        guest: bool,
+        /// Usage unique : la première connexion réussie consomme la clé.
+        #[arg(long)]
+        once: bool,
     },
-    /// Utiliser une clé comme sortie du VPN (sudo).
+    /// Utiliser une clé comme sortie du VPN (sudo ; pas une clé invité).
     Use {
         /// Identifiant de la clé (parabellum vpn key).
         id: String,
@@ -746,11 +791,28 @@ pub enum PrivacyCmd {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+    /// Ce qu'on peut trouver sur vous en ligne : quoi régler en premier, puis le score. Aucune recherche
+    /// n'est lancée : seul ce que Parabellum sait déjà est lu.
+    Visibility,
     /// Fuites de données connues pour vos adresses.
     Breaches {
         /// Vérifier maintenant.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["done", "undo"])]
         check: bool,
+        /// Noter cette fuite comme réglée (mot de passe changé partout, ou compte fermé).
+        #[arg(
+            long,
+            value_name = "FUITE",
+            requires = "email",
+            conflicts_with = "undo"
+        )]
+        done: Option<String>,
+        /// Annuler `--done`.
+        #[arg(long, value_name = "FUITE", requires = "email")]
+        undo: Option<String>,
+        /// Adresse concernée par `--done` ou `--undo`.
+        #[arg(long)]
+        email: Option<String>,
     },
     /// Alias e-mail (addy.io / SimpleLogin).
     Alias {

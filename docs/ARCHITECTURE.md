@@ -39,7 +39,7 @@
 | `crates/pb-updater` | MAJ de la base (minisign, bascule atomique, rollback), freshclam, gestion des composants tiers, auto-MAJ de l'app | Rust |
 | `crates/pb-dns` | Blocage DNS global (dnscrypt-proxy), bascule sûre des DNS système | Rust |
 | `crates/pb-vpn` | VPN (sing-box ou VPN de macOS), kill switch pf, tests de fuite, garde réseau (ARP spoofing, faux point d'accès) | Rust |
-| `crates/pb-privacy` | Demandes RGPD aux courtiers (courriers, délais, relances, plainte CNIL), fuites, Pwned Passwords, alias, métadonnées | Rust |
+| `crates/pb-privacy` | Demandes RGPD aux courtiers (courriers, délais, relances, plainte CNIL), fuites, Pwned Passwords, alias, métadonnées, score de visibilité (docs/VISIBILITY.md) | Rust |
 | `crates/pb-daemon` | `parabellumd` : orchestration, serveur IPC, SQLite, planificateur | Rust |
 | `crates/pb-cli` | `parabellum` : client en ligne de commande | Rust |
 | `crates/pb-transfer` | Envoi de fichiers chiffrés par lien, à travers Tor (format age), sans daemon | Rust |
@@ -74,6 +74,9 @@
 - **Transfert de fichiers par lien** (`crates/pb-transfer`, `docs/TRANSFER.md`) : tout se passe dans la CLI, en tant
   qu'utilisateur, sans passer par le daemon (il analyse seulement le dossier reçu). L'app lance la CLI et lit ses
   événements JSON ; le lien et le mot de passe passent par l'entrée standard, jamais par les arguments.
+- **Mode Tor par application** (`crates/pb-vpn/src/torapps`, `crates/pb-cli/src/tor_proxy.rs`, `docs/TOR-MODE.md`) : sing-box (root)
+  trie les connexions selon l'app et envoie les apps choisies au client Tor (Arti, compte `nobody`, Seatbelt). Une ancre pf
+  coupe tout si sing-box s'arrête ; seule la désactivation la retire.
 - **Suppression définitive** : `vault shred` (réécriture, renommage, suppression via descripteurs `O_NOFOLLOW`), puis
   en option `purge_snapshots` (daemon, admin) : `tmutil deletelocalsnapshots` pour les instantanés pris depuis la
   création la plus ancienne des éléments supprimés. Sur un Mac Apple silicon, le volume de données est chiffré par une

@@ -12,6 +12,9 @@
 //!
 //! Private relay ([`Upstream::Relay`], Anonymized DNSCrypt): `[anonymized_dns] routes/skip_incompatible/
 //! direct_cert_fallback` and `[sources.relays]` checked against the 2.1.22 sources and `-check`.
+//!
+//! Tor mode ([`Upstream::Tor`], docs/TOR-MODE.md): `offline_mode` and `forwarding_rules` checked against the
+//! 2.1.22 sources and run with 2.1.20.
 
 use crate::DnsError;
 use std::net::SocketAddr;
@@ -52,6 +55,15 @@ pub const RELAYS: [&str; 5] = [
     "anon-kama",
 ];
 
+/// Loopback port where the sing-box of the Tor mode answers DNS queries. Same value as
+/// `pb_vpn::torapps::config::DNS_PORT` (this crate does not depend on pb-vpn).
+pub const TOR_DNS_PORT: u16 = 17053;
+
+/// Content of the forwarding rules file in Tor mode: every name goes to sing-box.
+pub fn tor_forwarding_rules() -> String {
+    format!(". 127.0.0.1:{TOR_DNS_PORT}\n")
+}
+
 /// Where the proxy sends the queries.
 #[derive(Debug, Clone, Copy)]
 pub enum Upstream<'a> {
@@ -59,6 +71,9 @@ pub enum Upstream<'a> {
     Direct(&'a [String]),
     /// To [`RELAY_SERVERS`], only ever through [`RELAYS`].
     Relay,
+    /// To the sing-box of the Tor mode only, through this file ([`tor_forwarding_rules`]). No resolver is
+    /// contacted and no name is written.
+    Tor(&'a Path),
 }
 
 /// Inputs of [`render`].
@@ -139,18 +154,27 @@ fn push_main(
     upstream: Upstream<'_>,
     log_file: Option<&Path>,
 ) -> Result<(), DnsError> {
-    let listen = parse_listen(listen)?;
+    push_listen(c, listen, user_name)?;
     let pinned = names(&RELAY_SERVERS);
-    let (server_names, doh) = match upstream {
-        Upstream::Direct(servers) => (servers, true),
-        // Relays only carry the DNSCrypt protocol.
-        Upstream::Relay => (pinned.as_slice(), false),
-    };
-    if let Some(bad) = server_names.iter().find(|s| !valid_server_name(s)) {
-        return Err(DnsError::Config(format!(
-            "nom de serveur invalide : {bad:?}"
-        )));
+    match upstream {
+        Upstream::Direct(servers) => push_resolvers(c, servers, false)?,
+        Upstream::Relay => push_resolvers(c, &pinned, true)?,
+        Upstream::Tor(rules) => push_tor(c, rules),
     }
+    // Notice: dnscrypt-proxy only writes query names to this log at the "info" and "debug" levels.
+    c.push_str("log_level = 2\n");
+    if let Some(log_file) = log_file {
+        c.push_str(&format!("log_file = {}\n", qp(log_file)));
+        c.push_str("log_file_latest = true\n");
+        c.push_str("log_files_max_size = 5\nlog_files_max_age = 2\nlog_files_max_backups = 1\n");
+    }
+    c.push('\n');
+    Ok(())
+}
+
+/// Listen address and unprivileged user.
+fn push_listen(c: &mut String, listen: &str, user_name: Option<&str>) -> Result<(), DnsError> {
+    let listen = parse_listen(listen)?;
     c.push_str(
         "# Généré par Parabellum (pb-dns) — ne pas modifier, réécrit à chaque changement.\n\n",
     );
@@ -165,6 +189,48 @@ fn push_main(
         }
         c.push_str(&format!("user_name = {}\n", q(u)));
     }
+    Ok(())
+}
+
+/// Tor mode: no resolver at all, every query that is not blocked goes to sing-box.
+fn push_tor(c: &mut String, forwarding_rules: &Path) {
+    // `offline_mode` loads neither servers nor sources. An unreachable sing-box therefore means no answer,
+    // never another path.
+    //
+    // Without `bootstrap_resolvers` / `netprobe_address`, dnscrypt-proxy uses public defaults (8.8.8.8,
+    // 9.9.9.9). Nothing needs them here; set to sing-box so that even a future use stays on the Mac.
+    //
+    // No cache: sing-box answers with addresses that are only valid for its current run.
+    //
+    // Forwarding comes after the name lists but before `block_unqualified` / `block_undelegated`: with the
+    // catch-all rule they have no effect. Local names are refused by sing-box instead. `block_undelegated`
+    // is still turned off explicitly: it includes `.onion`.
+    c.push_str(&format!(
+        "offline_mode = true\n\
+         forwarding_rules = {}\n\
+         dnscrypt_servers = false\n\
+         doh_servers = false\n\
+         odoh_servers = false\n\
+         timeout = 5000\n\
+         bootstrap_resolvers = ['127.0.0.1:{TOR_DNS_PORT}']\n\
+         ignore_system_dns = true\n\
+         netprobe_timeout = 0\n\
+         netprobe_address = '127.0.0.1:{TOR_DNS_PORT}'\n\
+         block_ipv6 = false\n\
+         block_undelegated = false\n\
+         reject_ttl = 10\n\
+         cache = false\n",
+        qp(forwarding_rules)
+    ));
+}
+
+/// Encrypted resolvers: `server_names`, straight or through the relays.
+fn push_resolvers(c: &mut String, server_names: &[String], relay: bool) -> Result<(), DnsError> {
+    if let Some(bad) = server_names.iter().find(|s| !valid_server_name(s)) {
+        return Err(DnsError::Config(format!(
+            "nom de serveur invalide : {bad:?}"
+        )));
+    }
     if !server_names.is_empty() {
         c.push_str(&format!("server_names = {}\n", list(server_names)));
     }
@@ -173,7 +239,8 @@ fn push_main(
          ipv6_servers = false\n\
          dnscrypt_servers = true\n",
     );
-    c.push_str(&format!("doh_servers = {doh}\n"));
+    // Relays only carry the DNSCrypt protocol.
+    c.push_str(&format!("doh_servers = {}\n", !relay));
     c.push_str(
         "odoh_servers = false\n\
          require_dnssec = false\n\
@@ -189,9 +256,10 @@ fn push_main(
     //
     // The network probe runs before the listeners are bound (`initializeNetworking`). Off (0) in relay mode:
     // the proxy binds, or exits because the port is taken, right away. The supervisor health-checks anyway.
-    let (bootstrap, netprobe, netprobe_timeout) = match upstream {
-        Upstream::Direct(_) => ("'9.9.9.9:53', '1.1.1.1:53'", "9.9.9.9:53", 30),
-        Upstream::Relay => ("'1.1.1.1:53', '1.0.0.1:53'", "1.1.1.1:53", 0),
+    let (bootstrap, netprobe, netprobe_timeout) = if relay {
+        ("'1.1.1.1:53', '1.0.0.1:53'", "1.1.1.1:53", 0)
+    } else {
+        ("'9.9.9.9:53', '1.1.1.1:53'", "9.9.9.9:53", 30)
     };
     c.push_str(&format!(
         "bootstrap_resolvers = [{bootstrap}]\n\
@@ -199,7 +267,7 @@ fn push_main(
          netprobe_timeout = {netprobe_timeout}\n\
          netprobe_address = '{netprobe}'\n"
     ));
-    if matches!(upstream, Upstream::Relay) {
+    if relay {
         // One key pair per query: a resolver cannot link our queries together by their key.
         c.push_str("dnscrypt_ephemeral_keys = true\n");
     }
@@ -213,15 +281,8 @@ fn push_main(
          cache_min_ttl = 600\n\
          cache_max_ttl = 86400\n\
          cache_neg_min_ttl = 60\n\
-         cache_neg_max_ttl = 600\n\
-         log_level = 2\n",
+         cache_neg_max_ttl = 600\n",
     );
-    if let Some(log_file) = log_file {
-        c.push_str(&format!("log_file = {}\n", qp(log_file)));
-        c.push_str("log_file_latest = true\n");
-        c.push_str("log_files_max_size = 5\nlog_files_max_age = 2\nlog_files_max_backups = 1\n");
-    }
-    c.push('\n');
     Ok(())
 }
 
@@ -270,6 +331,7 @@ fn push_sources(c: &mut String, relay: bool, runtime_dir: &Path) {
 /// Render the configuration file.
 pub fn render(p: &ProxyConfigParams<'_>) -> Result<String, DnsError> {
     let relay = matches!(p.upstream, Upstream::Relay);
+    let tor = matches!(p.upstream, Upstream::Tor(_));
     let mut c = String::with_capacity(4096);
     push_main(
         &mut c,
@@ -284,17 +346,24 @@ pub fn render(p: &ProxyConfigParams<'_>) -> Result<String, DnsError> {
         "blocked_names_file = {}\n",
         qp(p.blocked_names_file)
     ));
-    c.push_str(&format!(
-        "log_file = {}\n",
-        qp(&p.runtime_dir.join(crate::BLOCKED_LOG_FILE))
-    ));
-    c.push_str("log_format = 'ltsv'\n\n");
+    if !tor {
+        c.push_str(&format!(
+            "log_file = {}\n",
+            qp(&p.runtime_dir.join(crate::BLOCKED_LOG_FILE))
+        ));
+        c.push_str("log_format = 'ltsv'\n");
+    }
+    c.push('\n');
 
     c.push_str("[allowed_names]\n");
     c.push_str(&format!(
         "allowed_names_file = {}\n\n",
         qp(p.allowed_names_file)
     ));
+
+    if tor {
+        return Ok(c); // no query log, no resolver source
+    }
 
     // Intelligence (domain model): every query name is written to the proxy's stdout, which the
     // supervisor pipes to the daemon (scored in memory, never written to disk).
@@ -521,6 +590,76 @@ prefix = ''
             Some("/x/a")
         );
         assert_eq!(v["query_log"]["file"].as_str(), Some("/dev/stdout"));
+    }
+
+    /// Every string value of a TOML document, with its key.
+    fn strings(key: &str, v: &toml::Value, out: &mut Vec<(String, String)>) {
+        match v {
+            toml::Value::String(s) => out.push((key.to_string(), s.clone())),
+            toml::Value::Array(a) => a.iter().for_each(|v| strings(key, v, out)),
+            toml::Value::Table(t) => t.iter().for_each(|(k, v)| strings(k, v, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn tor_mode_contacts_no_resolver() {
+        let dns = Path::new("/x");
+        let (rt, b, a) = (dns.join("runtime"), dns.join("b"), dns.join("a"));
+        let rules = dns.join("fwd");
+        let mut p = params(&[], &rt, &b, &a);
+        p.upstream = Upstream::Tor(&rules);
+        let v: toml::Value = toml::from_str(&render(&p).unwrap()).unwrap();
+
+        // The whole path of a query: our lists, then sing-box.
+        assert_eq!(tor_forwarding_rules(), ". 127.0.0.1:17053\n");
+        assert_eq!(v["forwarding_rules"].as_str(), Some("/x/fwd"));
+        assert_eq!(v["offline_mode"].as_bool(), Some(true));
+        assert_eq!(v["cache"].as_bool(), Some(false));
+        assert_eq!(v["listen_addresses"][0].as_str(), Some("127.0.0.1:53"));
+        assert_eq!(v["user_name"].as_str(), Some("nobody"));
+        assert_eq!(
+            v["allowed_names"]["allowed_names_file"].as_str(),
+            Some("/x/a")
+        );
+
+        // No resolver.
+        for absent in ["sources", "static", "server_names", "anonymized_dns"] {
+            assert!(v.get(absent).is_none(), "{absent}");
+        }
+        for off in ["dnscrypt_servers", "doh_servers", "odoh_servers"] {
+            assert_eq!(v[off].as_bool(), Some(false), "{off}");
+        }
+        assert_eq!(v["netprobe_timeout"].as_integer(), Some(0));
+        // These two have public defaults: they must be there.
+        assert_eq!(
+            v["bootstrap_resolvers"],
+            toml::Value::Array(vec!["127.0.0.1:17053".into()])
+        );
+        assert_eq!(v["netprobe_address"].as_str(), Some("127.0.0.1:17053"));
+        let mut all = Vec::new();
+        strings("", &v, &mut all);
+        for (key, s) in &all {
+            assert!(!s.contains("://"), "{key} = {s}");
+            if let Ok(addr) = s.parse::<SocketAddr>() {
+                assert!(addr.ip().is_loopback(), "{key} = {s}");
+            } else {
+                assert!(s.starts_with('/') || s == "nobody", "{key} = {s}");
+            }
+        }
+
+        // No name written: no plugin log, and the technical log stays above the levels that name queries.
+        for absent in ["query_log", "nx_log"] {
+            assert!(v.get(absent).is_none(), "{absent}");
+        }
+        let blocked = v["blocked_names"].as_table().unwrap();
+        assert_eq!(blocked.len(), 1, "no log_file: {blocked:?}");
+        assert_eq!(blocked["blocked_names_file"].as_str(), Some("/x/b"));
+        assert_eq!(v["allowed_names"].as_table().unwrap().len(), 1);
+        assert!(v["log_level"].as_integer() >= Some(2));
+
+        // `.onion` is "undelegated".
+        assert_eq!(v["block_undelegated"].as_bool(), Some(false));
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
                 label: s(),
                 addresses: Vec::new(),
                 expires_days: None,
+                kind: VpnKeyKind::Exit,
+                once: false,
             },
             VpnCmd::Key {
                 action: Some(VpnKeyCmd::Revoke { .. }),
@@ -99,6 +101,13 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
         Command::Panic {
             action: PanicCmd::Restore,
         } => Request::PanicRestoreNetwork,
+        // ----- Tor mode -----
+        Command::Tor {
+            action: Some(TorCmd::Off),
+        } => Request::TorDisable,
+        Command::Tor {
+            action: Some(TorCmd::Remove { .. }),
+        } => Request::TorRemoveApp { path: s() },
         // ----- Mac identity traces -----
         Command::Identity {
             action: Some(IdentityCmd::Off),
@@ -510,7 +519,23 @@ fn vpn_key(
             to,
             addresses,
             days,
-        } => vpn_key_create(cli, io, c, label, to, addresses, *days)?,
+            guest,
+            once,
+        } => {
+            let kind = if *guest {
+                VpnKeyKind::Guest
+            } else {
+                VpnKeyKind::Exit
+            };
+            let request = Request::VpnKeyCreate {
+                label: label.clone(),
+                addresses: addresses.clone(),
+                expires_days: *days,
+                kind,
+                once: *once || *guest,
+            };
+            vpn_key_create(cli, io, c, to, request)?
+        }
         VpnKeyCmd::Use { id } => {
             let s: VpnStatus = c.call(Request::VpnKeyUse {
                 key_id: Some(id.clone()),
@@ -540,26 +565,53 @@ pub fn vpn_keys(s: &VpnKeyStatus, now: i64) -> String {
             .keys
             .iter()
             .map(|k| {
+                let guest = k.kind == VpnKeyKind::Guest;
                 vec![
                     k.id.clone(),
                     k.label.clone(),
+                    match (guest, k.once) {
+                        (true, _) => "invité",
+                        (false, true) => "sortie, usage unique",
+                        (false, false) => "sortie",
+                    }
+                    .into(),
                     match (k.connected, &k.peer_ip) {
-                        (true, Some(ip)) => ip.clone(),
-                        (true, None) => "oui".into(),
-                        (false, _) => "non".into(),
+                        (true, Some(ip)) => format!("connectée ({ip})"),
+                        (true, None) => "connectée".into(),
+                        (false, _) if k.used_at.is_some() => "utilisée".into(),
+                        (false, _) if k.once && k.expires_at > now => "en attente".into(),
+                        (false, _) => "non connectée".into(),
                     },
                     if k.expires_at <= now {
                         "expirée".into()
                     } else {
                         ts(k.expires_at)
                     },
-                    format!("127.0.0.1:{}", k.socks_port),
-                    if k.in_use { "oui" } else { "non" }.into(),
+                    // A guest key opens no port here and is never an exit.
+                    if guest {
+                        "-".into()
+                    } else {
+                        format!("127.0.0.1:{}", k.socks_port)
+                    },
+                    match (guest, k.in_use) {
+                        (true, _) => "-",
+                        (false, true) => "oui",
+                        (false, false) => "non",
+                    }
+                    .into(),
                 ]
             })
             .collect();
         o.push_str(&table(
-            &["ID", "NOM", "CONNECTÉE", "EXPIRE", "MANDATAIRE", "SORTIE"],
+            &[
+                "ID",
+                "NOM",
+                "SORTE",
+                "ÉTAT",
+                "EXPIRE",
+                "MANDATAIRE",
+                "SORTIE",
+            ],
             &rows,
         ));
         if s.listening {
@@ -589,26 +641,22 @@ fn check_key_destination(to: &Path) -> Result<(), CliError> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn vpn_key_create(
     cli: &Cli,
     io: &mut Output<'_>,
     c: &mut Client,
-    label: &str,
     to: &Path,
-    addresses: &[String],
-    days: Option<u32>,
+    request: Request,
 ) -> Result<(), CliError> {
+    let Request::VpnKeyCreate { kind, once, .. } = request else {
+        return Err(CliError::Usage("commande inattendue".into()));
+    };
     check_key_destination(to)?;
     // Asked before creating: once the key exists, the only request left is its revocation.
     let port = c.call::<VpnKeyStatus>(Request::VpnKeyStatus)?.listen_port;
     let usual = std::time::Duration::from_secs(cli.timeout.max(1));
     c.set_timeout(Some(usual.max(KEY_CREATE_TIMEOUT)))?;
-    let created = c.call(Request::VpnKeyCreate {
-        label: label.to_string(),
-        addresses: addresses.to_vec(),
-        expires_days: days,
-    });
+    let created = c.call(request);
     let bundle: VpnKeyBundle = match created {
         Ok(b) => b,
         Err(e) => {
@@ -628,7 +676,20 @@ fn vpn_key_create(
     let _ = c.set_timeout(Some(usual));
     // The files belong to the user who ran sudo. The daemon read this connection's credentials when it
     // was opened, so a revocation is still accepted afterwards.
-    let written = drop_root_to_sudo_user().and_then(|()| write_key_files(to, &bundle.files));
+    // An older daemon ignores `kind` and `once` and creates a lasting exit key: not the one asked for.
+    let written = if (bundle.key.kind, bundle.key.once) == (kind, once) {
+        drop_root_to_sudo_user()
+            .and_then(|()| write_key_files(to, &bundle.files))
+            .map_err(|e| {
+                std::io::Error::other(format!(
+                    "écriture impossible ({e}), supprimez le dossier {KEY_DIR} s'il y est resté"
+                ))
+            })
+    } else {
+        Err(std::io::Error::other(
+            "le service est trop ancien pour cette sorte de clé : mettez Parabellum à jour",
+        ))
+    };
     if let Err(e) = written {
         let id = &bundle.key.id;
         let revoked = match c.call_raw(Request::VpnKeyRevoke { key_id: id.clone() }) {
@@ -638,7 +699,7 @@ fn vpn_key_create(
             ),
         };
         return Err(CliError::Usage(format!(
-            "écriture sur {} impossible : {e} ; {revoked}",
+            "clé non créée sur {} : {e} ; {revoked}",
             to.display()
         )));
     }
@@ -655,9 +716,24 @@ fn vpn_key_create(
         let s = serde_json::to_string_pretty(&v).map_err(|e| CliError::Usage(e.to_string()))?;
         writeln!(io.out, "{s}")?;
     } else {
+        let what = match (kind, once) {
+            (VpnKeyKind::Guest, _) => {
+                "Clé invité : l'ordinateur où on la branche navigue à travers ce Mac, sans accès au Mac ni \
+                 au réseau local.\nSon trafic sort en votre nom : par le VPN s'il est connecté, sinon par \
+                 votre connexion.\nUne seule connexion : la première la consomme."
+            }
+            (VpnKeyKind::Exit, true) => {
+                "Clé de sortie : l'ordinateur où on la branche devient la sortie Internet de ce Mac.\n\
+                 Une seule connexion : la première la consomme."
+            }
+            (VpnKeyKind::Exit, false) => {
+                "Clé de sortie : l'ordinateur où on la branche devient la sortie Internet de ce Mac."
+            }
+        };
         writeln!(
             io.out,
-            "Clé « {} » ({}) écrite dans {}, valable jusqu'au {}.\n\n\
+            "Clé « {} » ({}) écrite dans {}, valable jusqu'au {}.\n\
+             {what}\n\n\
              Code de la clé : {}\n\
              Notez-le maintenant : il n'est conservé nulle part et ne sera plus affiché.\n\
              Transmettez-le séparément de la clé.\n\n\
@@ -1120,11 +1196,135 @@ pub fn breaches(l: &[BreachFinding]) -> String {
                 format!("{}{}", if b.new { "* " } else { "" }, b.email),
                 b.breach.clone(),
                 b.breach_date.clone().unwrap_or_default(),
+                if b.handled_at.is_some() {
+                    "oui".into()
+                } else {
+                    String::new()
+                },
                 b.data_classes.join(", "),
             ]
         })
         .collect();
-    table(&["ADRESSE", "FUITE", "DATE", "DONNÉES EXPOSÉES"], &rows)
+    table(
+        &["ADRESSE", "FUITE", "DATE", "RÉGLÉE", "DONNÉES EXPOSÉES"],
+        &rows,
+    )
+}
+
+fn breach_request(check: bool, done: Option<&str>, undo: Option<&str>, email: &str) -> Request {
+    match done.or(undo) {
+        Some(breach) => Request::BreachSetHandled {
+            email: email.into(),
+            breach: breach.into(),
+            handled: done.is_some(),
+        },
+        None if check => Request::BreachCheckNow,
+        None => Request::BreachList,
+    }
+}
+
+fn visibility_action(k: VisibilityActionKind) -> &'static str {
+    match k {
+        VisibilityActionKind::ChangePasswords => {
+            "mot(s) de passe à changer, sur le site et partout où il a resservi"
+        }
+        VisibilityActionKind::WatchLastingData => {
+            "fuite(s) de données qui ne se changent pas (téléphone, adresse…) : méfiez-vous des messages qui les citent"
+        }
+        VisibilityActionKind::Complain => "organisme(s) sans réponse dans les délais : relance ou plainte CNIL",
+        VisibilityActionKind::AnswerBrokers => "organisme(s) qui attendent une action de votre part ou refusent",
+        VisibilityActionKind::SendRequests => "demande(s) d'effacement à envoyer",
+        VisibilityActionKind::AddAddress => "adresse e-mail à ajouter dans les réglages, pour chercher les fuites",
+        VisibilityActionKind::CheckAddresses => {
+            "adresse(s) e-mail jamais cherchées dans les fuites, ou depuis trop longtemps"
+        }
+        VisibilityActionKind::ContactBrokers => "courtier(s) en données jamais contactés, ou à recontacter",
+        VisibilityActionKind::ReviewAccounts => "ancien(s) compte(s) à fermer s'ils ne servent plus",
+    }
+}
+
+/// What to fix first, then the score (docs/VISIBILITY.md).
+pub fn visibility(r: &VisibilityReport) -> String {
+    let mut s = String::from("À faire, le plus grave en premier\n");
+    if r.actions.is_empty() {
+        s.push_str("  Rien à faire dans ce que Parabellum a pu vérifier.\n");
+    }
+    for (i, a) in r.actions.iter().enumerate() {
+        s.push_str(&format!(
+            "  {}. {} {}\n",
+            i + 1,
+            a.count,
+            visibility_action(a.kind)
+        ));
+        if !a.names.is_empty() {
+            // Names come from outside: no control character may reach the terminal.
+            let names: Vec<String> = a
+                .names
+                .iter()
+                .map(|n| n.chars().filter(|c| !c.is_control()).collect())
+                .collect();
+            let more = if a.count as usize > names.len() {
+                "…"
+            } else {
+                ""
+            };
+            s.push_str(&format!("     {}{more}\n", names.join(", ")));
+        }
+    }
+    s.push_str("\nVisibilité : ");
+    s.push_str(&match (r.low, r.high) {
+        (Some(l), Some(h)) if l == h => format!("{l} sur 100"),
+        (Some(l), Some(h)) => format!("entre {l} et {h} sur 100"),
+        _ => "pas encore mesurable, rien n'a été vérifié".into(),
+    });
+    s.push_str(" (plus c'est haut, plus vous êtes exposé)\n");
+    if r.low != r.high {
+        s.push_str("L'écart vient de ce que Parabellum n'a pas pu vérifier.\n");
+    }
+    let rows: Vec<Vec<String>> = r
+        .areas
+        .iter()
+        .map(|a| {
+            vec![
+                match a.kind {
+                    VisibilityAreaKind::Leaks => "Fuites de données",
+                    VisibilityAreaKind::Accounts => "Comptes exposés",
+                    VisibilityAreaKind::Brokers => "Courtiers en données",
+                }
+                .into(),
+                if a.low == a.high {
+                    format!("{} / {}", a.low, a.max)
+                } else {
+                    format!("{} à {} / {}", a.low, a.high, a.max)
+                },
+                match a.state {
+                    VisibilityState::Unknown => "inconnu",
+                    VisibilityState::Partial => "vérifié en partie",
+                    VisibilityState::Known => "vérifié",
+                }
+                .into(),
+                format!("{} sur {}", a.checked, a.total),
+                match a.source {
+                    VisibilitySource::XposedOrNot => "XposedOrNot",
+                    VisibilitySource::Hibp => "Have I Been Pwned",
+                    VisibilitySource::ErasureRequests => "vos demandes d'effacement",
+                }
+                .into(),
+            ]
+        })
+        .collect();
+    if !rows.is_empty() {
+        s.push('\n');
+        s.push_str(&table(
+            &["DOMAINE", "POINTS", "ÉTAT", "VÉRIFIÉS", "SERVICE ACTUEL"],
+            &rows,
+        ));
+    }
+    s.push_str(
+        "\nUn score bas ne prouve pas que rien n'est trouvable : les réseaux sociaux, les moteurs de recherche\n\
+         et les fuites non publiées ne sont pas couverts.\n",
+    );
+    s
 }
 
 pub fn aliases(l: &[EmailAlias]) -> String {
@@ -1387,12 +1587,22 @@ pub fn privacy(
                 )?;
             }
         }
-        PrivacyCmd::Breaches { check } => {
-            let l: Vec<BreachFinding> = if *check {
-                c.call(Request::BreachCheckNow)?
-            } else {
-                c.call(Request::BreachList)?
-            };
+        PrivacyCmd::Visibility => {
+            let r: VisibilityReport = c.call(Request::VisibilityReport)?;
+            emit(cli, io, &r, visibility)?;
+        }
+        PrivacyCmd::Breaches {
+            check,
+            done,
+            undo,
+            email,
+        } => {
+            let l: Vec<BreachFinding> = c.call(breach_request(
+                *check,
+                done.as_deref(),
+                undo.as_deref(),
+                email.as_deref().unwrap_or_default(),
+            ))?;
             emit(cli, io, &l, |l| breaches(l))?;
             if l.iter().any(|b| b.new) {
                 return Ok(EXIT_THREATS);
@@ -1580,6 +1790,80 @@ pub fn local(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pb_core::ipc::{encode_line, RequestEnvelope, ResponseEnvelope};
+
+    #[test]
+    fn visibility_says_unknown_and_never_anonymous() {
+        let area = |low, high, state| VisibilityArea {
+            kind: VisibilityAreaKind::Leaks,
+            state,
+            max: 50,
+            low,
+            high,
+            total: 2,
+            checked: 1,
+            found: 1,
+            checked_at: None,
+            source: VisibilitySource::XposedOrNot,
+        };
+        let full = visibility(&VisibilityReport {
+            low: Some(15),
+            high: Some(68),
+            areas: vec![area(15, 33, VisibilityState::Partial)],
+            actions: vec![VisibilityAction {
+                kind: VisibilityActionKind::ChangePasswords,
+                severity: Severity::High,
+                count: 2,
+                names: vec!["Shop\u{1b}[2J".into()],
+            }],
+            ..Default::default()
+        });
+        assert!(full.contains("entre 15 et 68 sur 100"), "{full}");
+        assert!(full.contains("15 à 33 / 50") && full.contains("vérifié en partie"));
+        assert!(full.contains("Shop[2J…") && !full.contains('\u{1b}'));
+        assert!(full.find("À faire").unwrap() < full.find("Visibilité :").unwrap());
+        let none = visibility(&VisibilityReport::default());
+        assert!(none.contains("pas encore mesurable") && !none.contains("sur 100"));
+        for t in [&full, &none] {
+            let l = t.to_lowercase();
+            assert!(!l.contains("anonyme") && !l.contains("invisible"), "{t}");
+            assert!(t.contains("ne prouve pas"));
+        }
+    }
+
+    #[test]
+    fn breaches_arguments() {
+        use clap::Parser;
+        let parse = |a: &[&str]| {
+            Cli::try_parse_from(
+                ["parabellum", "privacy", "breaches"]
+                    .iter()
+                    .chain(a)
+                    .copied(),
+            )
+        };
+        assert!(parse(&["--done", "Shop", "--email", "a@example.com"]).is_ok());
+        for bad in [
+            &["--done", "Shop"][..],
+            &["--undo", "Shop"],
+            &["--done", "A", "--undo", "B", "--email", "a@example.com"],
+            &["--check", "--done", "A", "--email", "a@example.com"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            breach_request(false, None, Some("Shop"), "a@example.com"),
+            Request::BreachSetHandled {
+                email: "a@example.com".into(),
+                breach: "Shop".into(),
+                handled: false
+            }
+        );
+        assert_eq!(
+            breach_request(true, None, None, ""),
+            Request::BreachCheckNow
+        );
+    }
 
     #[test]
     fn vpn_key_files_are_written() {
@@ -1636,6 +1920,124 @@ mod tests {
         assert!(write_key_files(d.path(), &twice).is_err());
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
         assert!(check_key_destination(&d.path().join("absent")).is_err());
+    }
+
+    /// Daemon that answers `VpnKeyCreate` with a key of the given kind (used up when listed) and records
+    /// the requests of one connection.
+    fn key_service(sock: &Path, kind: VpnKeyKind) -> std::thread::JoinHandle<Vec<Request>> {
+        use std::io::{BufRead, BufReader};
+        let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let mut w = s.try_clone().unwrap();
+            let key = VpnKeyInfo {
+                id: "0123abcd".into(),
+                label: "Ami".into(),
+                expires_at: 4_000_000_000,
+                kind,
+                once: kind == VpnKeyKind::Guest,
+                ..Default::default()
+            };
+            let mut seen = Vec::new();
+            for line in BufReader::new(s).lines() {
+                let env: RequestEnvelope = serde_json::from_str(&line.unwrap()).unwrap();
+                let resp = match &env.request {
+                    Request::VpnKeyStatus => {
+                        let used_at = Some(1);
+                        let status = VpnKeyStatus {
+                            listening: true,
+                            listen_port: 8822,
+                            message: None,
+                            keys: vec![VpnKeyInfo {
+                                used_at,
+                                ..key.clone()
+                            }],
+                        };
+                        ResponseEnvelope::ok(env.id, &status)
+                    }
+                    Request::VpnKeyCreate { .. } => ResponseEnvelope::ok(
+                        env.id,
+                        &VpnKeyBundle {
+                            key: key.clone(),
+                            passphrase: "code".into(),
+                            addresses: vec!["192.0.2.1:8822".into()],
+                            files: vec![VpnKeyFile {
+                                path: "Cle-VPN/LISEZMOI.txt".into(),
+                                content: "x".into(),
+                                executable: false,
+                            }],
+                        },
+                    ),
+                    _ => ResponseEnvelope::ok_empty(env.id),
+                };
+                seen.push(env.request);
+                w.write_all(&encode_line(&resp).unwrap()).unwrap();
+            }
+            seen
+        })
+    }
+
+    fn run_key(sock: &Path, args: &[&str]) -> (i32, String) {
+        let head = ["parabellum", "--socket", sock.to_str().unwrap(), "vpn"];
+        let cli = Cli::try_parse_args(head.iter().chain(args).copied()).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::commands::run(
+            &cli,
+            &mut Output {
+                out: &mut out,
+                err: &mut err,
+                progress: false,
+                is_root: true,
+            },
+        );
+        (code, String::from_utf8([out, err].concat()).unwrap())
+    }
+
+    #[test]
+    fn guest_key_is_created_and_listed() {
+        let d = tempfile::tempdir().unwrap();
+        let (sock, usb) = (d.path().join("s.sock"), d.path().join("usb"));
+        std::fs::create_dir(&usb).unwrap();
+        let create = ["key", "create", "Ami", "--guest", "--to"];
+        let create: Vec<&str> = create.into_iter().chain(usb.to_str()).collect();
+
+        // A daemon that does not know guest keys makes an exit key: revoked, nothing written.
+        let h = key_service(&sock, VpnKeyKind::Exit);
+        let (code, text) = run_key(&sock, &create);
+        assert_ne!(code, EXIT_OK, "{text}");
+        assert!(text.contains("trop ancien"), "{text}");
+        assert!(matches!(
+            h.join().unwrap().last(),
+            Some(Request::VpnKeyRevoke { .. })
+        ));
+        assert!(!usb.join(KEY_DIR).exists());
+
+        std::fs::remove_file(&sock).unwrap();
+        let h = key_service(&sock, VpnKeyKind::Guest);
+        let (code, text) = run_key(&sock, &create);
+        assert_eq!(code, EXIT_OK, "{text}");
+        assert!(text.contains("en votre nom"), "{text}");
+        assert!(usb.join("Cle-VPN/LISEZMOI.txt").is_file());
+        assert!(matches!(
+            h.join().unwrap().get(1),
+            Some(Request::VpnKeyCreate {
+                kind: VpnKeyKind::Guest,
+                once: true,
+                expires_days: None,
+                ..
+            })
+        ));
+
+        std::fs::remove_file(&sock).unwrap();
+        let h = key_service(&sock, VpnKeyKind::Guest);
+        let (code, text) = run_key(&sock, &["key"]);
+        h.join().unwrap();
+        assert_eq!(code, EXIT_OK, "{text}");
+        assert!(
+            text.contains("SORTE") && text.contains("invité") && text.contains("utilisée"),
+            "{text}"
+        );
+        assert!(!text.contains("127.0.0.1:0"), "{text}");
     }
 
     #[test]

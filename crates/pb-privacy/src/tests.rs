@@ -1141,3 +1141,131 @@ async fn web_form_problems_raise_alerts() {
     e.svc.resume_forms().await.unwrap();
     e.svc.form_check(&id("two")).await.unwrap();
 }
+
+/// XposedOrNot double: `leaky@` was leaked, `down@` fails, everything else is clean.
+async fn fake_xon() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let line = head.lines().next().unwrap_or_default();
+            let (status, body) = if line.contains("down") {
+                ("500 Internal Server Error", "")
+            } else if line.contains("leaky") {
+                (
+                    "200 OK",
+                    r#"{"ExposedBreaches":{"breaches_details":[{"breach":"Shop","xposed_data":"Passwords"}]}}"#,
+                )
+            } else {
+                ("200 OK", r#"{"ExposedBreaches":null}"#)
+            };
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(answer.as_bytes()).await;
+        }
+    });
+    base
+}
+
+/// Each address remembers its own lookup, so one failure leaves only the others verified; settling a leak
+/// lowers the score, survives a restart and is refused when it cannot be saved.
+#[tokio::test]
+async fn visibility_follows_lookups_and_settled_leaks() {
+    use pb_core::model::VisibilityState;
+    let e = env();
+    let mut svc = PrivacyService::build(e.paths.clone(), e.hooks.clone(), e.smtp.clone());
+    svc.endpoints.xposedornot = fake_xon().await;
+    let mut c = Config::default();
+    c.breach.emails = vec!["Leaky@example.com".into(), "down@example.com".into()];
+
+    let r = svc.visibility(&c).await;
+    assert_eq!((r.low, r.high), (None, None));
+
+    svc.state.lock().await.breaches.checked.insert(
+        "gone@example.com".into(),
+        LeakCheck {
+            at: 5,
+            provider: c.breach.provider,
+        },
+    );
+    let found = svc.check_breaches(&c).await.unwrap();
+    assert_eq!(found.len(), 1);
+    {
+        let st = svc.state.lock().await;
+        let checked: Vec<_> = st.breaches.checked.keys().cloned().collect();
+        assert_eq!(checked, ["leaky@example.com"]);
+        assert_eq!(st.breaches.last_check, 0, "the check was incomplete");
+    }
+    let r = svc.visibility(&c).await;
+    assert_eq!(r.areas[0].state, VisibilityState::Partial);
+    assert_eq!((r.areas[0].checked, r.areas[0].total), (1, 2));
+    assert_eq!(r.areas[2].total, 3, "brokers of the configured regions");
+    assert_eq!(r.low, Some(18));
+
+    assert!(matches!(
+        svc.set_breach_handled("leaky@example.com", "Other", true)
+            .await,
+        Err(PrivacyError::NotFound(_))
+    ));
+    let l = svc
+        .set_breach_handled("leaky@example.com", "Shop", true)
+        .await
+        .unwrap();
+    assert!(l[0].handled_at.is_some() && !l[0].new);
+    assert_eq!(svc.visibility(&c).await.low, Some(0));
+    // A new check finds the same leak: still settled.
+    assert!(svc.check_breaches(&c).await.unwrap()[0]
+        .handled_at
+        .is_some());
+
+    let again = PrivacyService::build(e.paths.clone(), e.hooks.clone(), e.smtp.clone());
+    assert!(again.breaches().await[0].handled_at.is_some());
+    // The file cannot be replaced: refused, nothing changed in memory.
+    let file = again.file(BREACHES_FILE);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("x")).unwrap();
+    assert!(matches!(
+        again
+            .set_breach_handled("leaky@example.com", "Shop", false)
+            .await,
+        Err(PrivacyError::Failed(_))
+    ));
+    assert!(again.breaches().await[0].handled_at.is_some());
+}
+
+#[test]
+fn old_breaches_file_and_late_contents() {
+    let old: BreachesFile = serde_json::from_str(
+        r#"{"format":1,"last_check":1790000000,"findings":[
+            {"email":"a@example.com","breach":"Shop","first_seen":1,"new":false}]}"#,
+    )
+    .unwrap();
+    assert!(old.checked.is_empty() && old.findings[0].handled_at.is_none());
+
+    // Settled before the rest was known: harmless contents keep the mark, serious ones remove it, even
+    // when some contents were already known.
+    for (known, class, kept) in [
+        (None, "Usernames", true),
+        (None, "Passwords", false),
+        (Some("Usernames"), "Phone numbers", false),
+        (Some("Passwords"), "passwords", true),
+        (Some("Passwords"), "Phone numbers", false),
+    ] {
+        let mut l = old.findings.clone();
+        l[0].data_classes = known.iter().map(|c| c.to_string()).collect();
+        l[0].handled_at = Some(2);
+        let hit = breach::Hit {
+            breach: "Shop".into(),
+            date: None,
+            data_classes: vec![class.into()],
+        };
+        merge_findings(&mut l, &[("a@example.com".into(), vec![hit])], 3);
+        assert_eq!(l[0].handled_at.is_some(), kept, "{known:?} + {class}");
+    }
+}

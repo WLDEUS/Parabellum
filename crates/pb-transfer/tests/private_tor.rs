@@ -1,17 +1,19 @@
-//! A whole direct transfer over a real, private Tor network. Run by `scripts/test-transfer-tor.sh`, which starts
-//! the network and names its folder in `PB_TEST_TOR_NET`.
+//! A whole direct transfer, and the SOCKS proxy, over a real, private Tor network. Run by
+//! `scripts/test-transfer-tor.sh`, which starts the network and names its folder in `PB_TEST_TOR_NET`.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use arti_client::config::TorClientConfigBuilder;
 use pb_transfer::{
-    fetch, open, seal, serve, CancellationToken, ExposeSecret, FetchEvent, Limits, Outcome,
-    ServeEvent, ServeOptions, Source, TorConfig, TransferLink,
+    fetch, open, proxy, seal, serve, CancellationToken, ExposeSecret, FetchEvent, Limits, Outcome,
+    ProxyStatus, ServeEvent, ServeOptions, Source, TorConfig, TransferLink,
 };
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
@@ -223,4 +225,113 @@ async fn transfer_over_a_private_tor_network() {
     assert!(!seen
         .iter()
         .any(|e| matches!(e, FetchEvent::Progress { .. })));
+}
+
+/// Sends one `CONNECT` as `user`. Returns the code of the reply, and the connection.
+async fn socks(port: u16, user: &str, host: &str, to: u16) -> (u8, TcpStream) {
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut bytes = vec![5, 1, 2, 1, user.len() as u8];
+    bytes.extend(user.as_bytes());
+    bytes.extend([1, b'x', 5, 1, 0, 3, host.len() as u8]);
+    bytes.extend(host.as_bytes());
+    bytes.extend(to.to_be_bytes());
+    client.write_all(&bytes).await.unwrap();
+    let mut answer = [0; 14];
+    client.read_exact(&mut answer).await.unwrap();
+    assert_eq!(answer[..5], [5, 2, 1, 0, 5]);
+    (answer[5], client)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a private Tor network: scripts/test-transfer-tor.sh"]
+async fn proxy_over_a_private_tor_network() {
+    let begun = Instant::now();
+    let step = |what: &str| println!("{:>5.1} s  {what}", begun.elapsed().as_secs_f32());
+    let net = PathBuf::from(std::env::var_os("PB_TEST_TOR_NET").expect("PB_TEST_TOR_NET"));
+    let work = tempfile::tempdir().unwrap();
+    let state = work.path().join("tor");
+
+    // The destination: the onion service of a transfer.
+    let mut sealed = tempfile::tempfile().unwrap();
+    let file = work.path().join("note.txt");
+    fs::write(&file, "bonjour").unwrap();
+    seal(&[file], None, &mut sealed).unwrap();
+    let (ready, address) = oneshot::channel();
+    let ready = Mutex::new(Some(ready));
+    let send_config = private(&net, &state, "send");
+    let stop_sender = CancellationToken::new();
+    let sender = tokio::spawn({
+        let stop = stop_sender.clone();
+        async move {
+            let options = ServeOptions {
+                lifetime: Duration::from_secs(600),
+            };
+            let events = |event: ServeEvent| {
+                if let ServeEvent::Ready { onion } = event {
+                    ready.lock().unwrap().take().unwrap().send(onion).unwrap();
+                }
+            };
+            serve(&send_config, sealed, options, &events, &stop).await
+        }
+    });
+    let onion = timeout(Duration::from_secs(200), address)
+        .await
+        .unwrap()
+        .unwrap();
+    step("onion service answers");
+
+    // The second start finds the directory of the network in the cache.
+    for start in ["first start", "second start"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let last = Arc::new(Mutex::new(None::<ProxyStatus>));
+        let stop = CancellationToken::new();
+        let server = tokio::spawn({
+            let (config, last, stop) = (private(&net, &state, "apps"), last.clone(), stop.clone());
+            async move {
+                let publish = |status: &ProxyStatus| *last.lock().unwrap() = Some(status.clone());
+                proxy::run(&config, listener, publish, &stop).await
+            }
+        });
+        let ready = async {
+            while !last.lock().unwrap().as_ref().is_some_and(|s| s.ready) {
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        timeout(Duration::from_secs(120), ready).await.unwrap();
+        assert_eq!(last.lock().unwrap().as_ref().unwrap().percent, 100);
+        step(start);
+
+        for user in ["app-1", "app-2"] {
+            let (code, mut stream) = socks(port, user, &onion, 80).await;
+            assert_eq!(code, 0);
+            let request = format!("HEAD / HTTP/1.1\r\nHost: {onion}\r\n\r\n");
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = [0; 15];
+            stream.read_exact(&mut answer).await.unwrap();
+            assert_eq!(&answer, b"HTTP/1.1 200 OK");
+            step(user);
+        }
+
+        // Neither this machine nor, without any exit relay, the rest of the world.
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_port = local.local_addr().unwrap().port();
+        for host in ["127.0.0.1", "localhost", "example.com"] {
+            let (code, _) = socks(port, "app-1", host, local_port).await;
+            assert_ne!(code, 0, "{host}");
+        }
+        let direct = timeout(Duration::from_millis(100), local.accept()).await;
+        assert!(direct.is_err(), "connected without Tor");
+        step("no other way out");
+
+        stop.cancel();
+        timeout(Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    }
+    stop_sender.cancel();
+    let _ = sender.await.unwrap();
 }
