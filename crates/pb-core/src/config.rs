@@ -674,6 +674,9 @@ pub struct DevicesConfig {
     pub alert_new_hid: bool,
     /// Best-effort: seize (block input of) unknown keyboards until approved in the app. Off by default.
     pub block_new_hid: bool,
+    /// Unmount unapproved external volumes (USB keys, disks, SD cards; never disk images or network shares)
+    /// as soon as they are mounted, until approved in the app. Off by default.
+    pub block_new_volumes: bool,
     pub alert_bluetooth: bool,
     pub alert_network_interfaces: bool,
     pub alert_thunderbolt: bool,
@@ -688,6 +691,7 @@ impl Default for DevicesConfig {
             scan_volumes: true,
             alert_new_hid: true,
             block_new_hid: false,
+            block_new_volumes: false,
             alert_bluetooth: true,
             alert_network_interfaces: true,
             alert_thunderbolt: true,

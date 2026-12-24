@@ -7,7 +7,7 @@ import ParabellumKit
 /// State and actions of the "Mode Voyage" feature. Owned by AppModel (`model.*`), survives section switches.
 ///
 /// The daemon (root) handles VPN, kill switch, DNS and the firewall. The per-user part (AirDrop, Bluetooth) is
-/// done here, as the user, whenever `StatusInfo.travelActive` changes — also when the daemon enabled travel
+/// done here, as the user, whenever `StatusInfo.travelActive` or `highRisk` changes — also when the daemon enabled travel
 /// mode by itself on an untrusted network, or while the app was not running (snapshot kept in UserDefaults).
 @MainActor
 final class TravelStore: ObservableObject {
@@ -16,17 +16,39 @@ final class TravelStore: ObservableObject {
     @Published private(set) var status: TravelStatus?
     /// Outcome of the per-user part (French), shown under the toggle.
     @Published private(set) var localMessage: String?
+    /// Part of the per-user settings could not be changed (`localMessage` says which).
+    @Published private(set) var localFailed = false
+    /// The last reading failed: `status` may be out of date.
+    @Published private(set) var loadFailed = false
 
     private var lastLoad: Date?
+    /// Last time the high-risk level was applied here: failures are retried at most every
+    /// `airdropRetryInterval`.
+    private var lastHighRiskAttempt: Date?
     private var activeSubscription: AnyCancellable?
+    private var statusSubscription: AnyCancellable?
+    /// A reading is planned for when `reloadInterval` has passed.
+    private var reloadPending = false
+    private var connectionSubscription: AnyCancellable?
     private static let snapshotKey = "travelLocalSnapshot"
     private static let reloadInterval: TimeInterval = 5
+    /// Each try restarts `sharingd` (AirDrop, Handoff): not in a loop when a configuration profile forces AirDrop on.
+    private static let airdropRetryInterval: TimeInterval = 300
 
     init(model: AppModel) {
         self.model = model
     }
 
     var isActive: Bool { status?.active ?? model.status?.travelActive ?? false }
+
+    /// The stricter level is on.
+    var isHighRisk: Bool { status.map { $0.active && $0.highRisk } ?? model.status?.highRisk ?? false }
+
+    /// `status` when it can be trusted: nil before the first reading, when the last one failed, or when the
+    /// service is unreachable. The cards then say that the state is unknown.
+    var knownStatus: TravelStatus? {
+        loadFailed || model.connection != .connected ? nil : status
+    }
 
     /// The Mac is on a network that is not trusted (from the VPN status, refreshed live).
     var onUntrustedNetwork: Bool {
@@ -38,14 +60,28 @@ final class TravelStore: ObservableObject {
 
     var isBusy: Bool { model.isBusy("travel") }
 
-    /// Follow `StatusInfo.travelActive` (called once from `AppModel.start()`).
+    /// Follow `StatusInfo.travelActive` / `highRisk` and reconnections (called once from `AppModel.start()`).
     func activate() {
         guard activeSubscription == nil else { return }
         activeSubscription = model.statusPublisher
-            .map { $0?.travelActive }
+            .map { info -> [Bool]? in info.map { [$0.travelActive, $0.highRisk] } }
             .removeDuplicates()
-            .sink { [weak self] active in
-                guard let self, active != nil else { return }
+            .sink { [weak self] level in
+                guard let self, level != nil else { return }
+                Task { await self.load(force: true) }
+            }
+        // While a level is on, what is in force can change without it changing: a protection turned off, for
+        // example. Reading the travel state does not change the status, so this cannot loop.
+        statusSubscription = model.statusPublisher
+            .filter { $0?.travelActive == true }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { await self.loadWhenDue() }
+            }
+        connectionSubscription = model.connectionPublisher
+            .filter { $0 == .connected }
+            .sink { [weak self] _ in
+                guard let self else { return }
                 Task { await self.load(force: true) }
             }
     }
@@ -53,6 +89,21 @@ final class TravelStore: ObservableObject {
     /// Called when the section is shown and after (re)connection; returns at once when data is fresh.
     func load() async {
         await load(force: false)
+    }
+
+    /// Reads the state again now, or once `reloadInterval` has passed since the last reading: a change that comes
+    /// in between is not lost, and several give one reading.
+    private func loadWhenDue() async {
+        guard !reloadPending else { return }
+        reloadPending = true
+        if let lastLoad {
+            let wait = min(Self.reloadInterval - Date().timeIntervalSince(lastLoad), Self.reloadInterval)
+            if wait > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            }
+        }
+        reloadPending = false
+        await load(force: true)
     }
 
     func load(force: Bool) async {
@@ -64,9 +115,17 @@ final class TravelStore: ObservableObject {
             try await self.model.call(.travelStatus, as: TravelStatus.self)
         }
         if let loaded {
-            status = loaded
-            reconcileLocal()
+            apply(loaded)
+        } else {
+            loadFailed = true
         }
+    }
+
+    private func apply(_ s: TravelStatus, again: Bool = false) {
+        status = s
+        lastLoad = Date()
+        loadFailed = false
+        reconcileLocal(again: again)
     }
 
     func toggle() async {
@@ -82,24 +141,42 @@ final class TravelStore: ObservableObject {
             try await self.model.call(.travelEnable, as: TravelStatus.self, timeout: 60)
         }
         guard let result else { return }
-        status = result
-        lastLoad = Date()
-        reconcileLocal()
-        var parts = [String(localized: "Mode Voyage activé.")]
+        apply(result)
+        // No-op in the daemon when a level is already on: name the one in force.
+        var parts = [result.highRisk ? String(localized: "Mode Haut risque activé.") : String(localized: "Mode Voyage activé.")]
         parts.append(contentsOf: result.warnings)
         model.banner = Banner(message: parts.joined(separator: " "), isError: false)
         await model.refreshStatus()
     }
 
+    /// Turn high-risk mode on, or apply it again. Only raises protection: no administrator password.
+    func enableHighRisk() async {
+        let result = await model.perform("travel") {
+            try await self.model.call(.highRiskEnable, as: TravelStatus.self, timeout: 60)
+        }
+        guard let result else { return }
+        apply(result, again: true)
+        var parts = [String(localized: "Mode Haut risque activé.")]
+        parts.append(contentsOf: result.warnings)
+        if let localMessage {
+            parts.append(localMessage)
+        }
+        model.banner = Banner(message: parts.joined(separator: " "), isError: false)
+        await model.refreshStatus()
+    }
+
+    /// Turns everything off, whichever level is on.
     func disable() async {
+        let wasHighRisk = isHighRisk
         let result = await model.perform("travel") {
             try await self.model.call(.travelDisable, as: TravelStatus.self, timeout: 60)
         }
         guard let result else { return }
-        status = result
-        lastLoad = Date()
-        reconcileLocal()
-        let message = [String(localized: "Mode Voyage désactivé : réglages précédents rétablis."), result.message, localMessage]
+        apply(result)
+        let done = wasHighRisk
+            ? String(localized: "Mode Haut risque désactivé : réglages précédents rétablis.")
+            : String(localized: "Mode Voyage désactivé : réglages précédents rétablis.")
+        let message = [done, result.message, localMessage]
             .compactMap { $0 }
             .joined(separator: " ")
         model.banner = Banner(message: message, isError: false)
@@ -124,35 +201,59 @@ final class TravelStore: ObservableObject {
         }
     }
 
-    /// Apply (travel on, no snapshot for this session yet) or restore (travel off, snapshot present).
-    private func reconcileLocal() {
+    /// Apply (travel on, this level not applied yet for this session) or restore (travel off, snapshot present).
+    /// `again`: the user asked to apply the mode again, even if this level was already applied.
+    private func reconcileLocal(again: Bool = false) {
         guard let status else { return }
         if status.active {
             let session = status.since ?? 0
-            if let saved = savedSnapshot, saved.session == session {
+            let saved = savedSnapshot.flatMap { $0.session == session ? $0 : nil }
+            let step = saved.map { TravelLocalPlan.step(saved: $0, highRisk: status.highRisk, again: again) } ?? .apply
+            if step == .nothing {
                 return
             }
+            if step == .retryAirdrop, let last = lastHighRiskAttempt, Date().timeIntervalSince(last) < Self.airdropRetryInterval {
+                return
+            }
+            if status.highRisk {
+                lastHighRiskAttempt = Date()
+            }
             let config = self.config
-            let current = TravelLocal.read(includeBluetooth: config.bluetoothOff)
-            let target = TravelLocalPlan.enable(current: current, config: config)
-            // Saved before changing anything.
-            savedSnapshot = TravelLocalSnapshot(session: session, before: current, applied: target)
-            let failures = TravelLocal.apply(from: current, to: target)
-            let achieved = TravelLocal.read(includeBluetooth: config.bluetoothOff || current.bluetoothOn != nil)
+            let bluetoothChanged = saved.map { $0.before.bluetoothOn != $0.applied.bluetoothOn } ?? false
+            let current = TravelLocal.read(includeBluetooth: config.bluetoothOff || bluetoothChanged)
+            var target = TravelLocalPlan.enable(current: current, config: config, highRisk: status.highRisk)
+            if step == .retryAirdrop {
+                target.bluetoothOn = current.bluetoothOn
+            }
+            var before = current
             var applied = target
-            if achieved.airdropMode != target.airdropMode {
-                applied.airdropMode = current.airdropMode
+            if let saved {
+                // Same session: disabling must still restore the values from before the first level.
+                (before, applied) = TravelLocalPlan.upgrade(saved: saved, current: current, target: target)
             }
-            if achieved.bluetoothOn != target.bluetoothOn {
-                applied.bluetoothOn = current.bluetoothOn
+            // Saved before changing anything; the level is only marked once AirDrop was read back.
+            savedSnapshot = TravelLocalSnapshot(session: session, before: before, applied: applied)
+            var failures = TravelLocal.apply(from: current, to: target)
+            let achieved = TravelLocal.read(includeBluetooth: config.bluetoothOff || current.bluetoothOn != nil)
+            let airdropFailure = TravelLocal.airdropFailure
+            if target.airdropMode != nil, achieved.airdropMode != target.airdropMode, !failures.contains(airdropFailure) {
+                // Written, but another value is in force (set by a configuration profile, for example).
+                failures.append(airdropFailure)
             }
-            savedSnapshot = TravelLocalSnapshot(session: session, before: current, applied: applied)
+            savedSnapshot = TravelLocalSnapshot(
+                session: session,
+                before: before,
+                applied: TravelLocalPlan.settle(applied: applied, current: current, target: target, achieved: achieved),
+                highRisk: TravelLocalPlan.highRiskMark(highRisk: status.highRisk, achieved: achieved)
+            )
+            localFailed = !failures.isEmpty
             localMessage = failures.isEmpty ? nil : failures.joined(separator: String(localized: " ; ", comment: "List separator"))
         } else if let saved = savedSnapshot {
             let current = TravelLocal.read(includeBluetooth: saved.before.bluetoothOn != saved.applied.bluetoothOn)
             let plan = TravelLocalPlan.restore(before: saved.before, applied: saved.applied, current: current)
             let failures = TravelLocal.apply(from: current, to: plan.target)
             savedSnapshot = nil
+            localFailed = !failures.isEmpty
             var parts: [String] = []
             if !plan.kept.isEmpty {
                 parts.append(String(localized: "Modifiés entre-temps, conservés : \(plan.kept.joined(separator: ", "))."))
@@ -163,12 +264,28 @@ final class TravelStore: ObservableObject {
     }
 }
 
+/// Apple's Lockdown Mode, as the user's macOS settings report it.
+enum LockdownMode {
+    /// Undocumented key that any program of the user can write: only a hint, never a proof of protection.
+    static func isReportedOn() -> Bool {
+        CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        let value = CFPreferencesCopyValue(
+            "LDMGlobalEnabled" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        )
+        return (value as? Bool) ?? false
+    }
+}
+
 /// AirDrop and Bluetooth, read and written as the logged-in user.
 enum TravelLocal {
     static let sharingDomain = "com.apple.sharingd" as CFString
     static let discoverableKey = "DiscoverableMode" as CFString
     /// macOS default when the key was never written.
     static let airdropDefault = "Contacts Only"
+    static var airdropFailure: String { String(localized: "AirDrop n'a pas pu être modifié") }
 
     static func read(includeBluetooth: Bool) -> TravelLocalSettings {
         CFPreferencesAppSynchronize(sharingDomain)
@@ -188,7 +305,9 @@ enum TravelLocal {
                 // sharingd only reads the preference at launch: restart it (launchd relaunches it on demand).
                 runTool("/usr/bin/killall", ["sharingd"])
             } else {
-                failures.append(String(localized: "AirDrop n'a pas pu être modifié"))
+                // Not saved: forget it here too, or the next reading would return a value that is not in force.
+                CFPreferencesSetAppValue(discoverableKey, current.airdropMode as CFString?, sharingDomain)
+                failures.append(airdropFailure)
             }
         }
         if let on = target.bluetoothOn, on != current.bluetoothOn {

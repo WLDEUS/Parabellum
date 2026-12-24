@@ -150,10 +150,15 @@ pub fn check_config(cfg: &Config) -> Result<(), IpcError> {
 
 /// The VPN stays off with the Tor mode, also when only its rules are left.
 pub fn refuse_vpn(ctx: &Ctx) -> Result<(), IpcError> {
-    if ctx.config().tor.enabled || guard_armed(ctx) {
+    if excludes_vpn(ctx) {
         return Err(bad(MSG_NO_VPN));
     }
     Ok(())
+}
+
+/// The Tor mode is on, or its rules are left without the configuration that goes with them.
+pub fn excludes_vpn(ctx: &Ctx) -> bool {
+    ctx.config().tor.enabled || guard_armed(ctx)
 }
 
 /// The rules of the Tor mode are in force, or will be again at the next start.
@@ -456,7 +461,7 @@ fn check_start(ctx: &Ctx) -> Result<(), IpcError> {
     }
     if cfg.vpn.mode != VpnMode::Off {
         return Err(bad(if ctx.travel.is_active() {
-            "le VPN est activé par le mode Voyage : désactivez-le d'abord, le mode Tor et le VPN s'excluent"
+            "le VPN est activé par le mode Voyage ou Haut risque : désactivez ce mode d'abord, le mode Tor et le VPN s'excluent"
         } else {
             "le VPN est activé : mettez-le sur « désactivé » d'abord, le mode Tor et le VPN s'excluent"
         }));

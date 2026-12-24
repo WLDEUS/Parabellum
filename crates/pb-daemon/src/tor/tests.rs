@@ -930,6 +930,18 @@ async fn rules_without_configuration_stay() {
     assert_eq!((s.enabled, s.state), (true, TorState::Error));
     refused(enable(&rig.ctx).await, "désactivez-le");
     refused(crate::vpn::connect(&rig.ctx).await, "mode Tor");
+    // Nor by travel mode, even with a VPN that could be used.
+    crate::router::update_config_saved_only(&rig.ctx, |c| {
+        c.vpn.backend = pb_core::config::VpnBackend::External;
+        c.vpn.external_service = Some("Bureau".into());
+    })
+    .await
+    .unwrap();
+    let s = crate::travel::enable_high_risk(&rig.ctx).await.unwrap();
+    assert!(s.warnings.iter().any(|w| w.contains("mode Tor")));
+    let vpn = rig.ctx.config().vpn.clone();
+    assert!(vpn.mode == VpnMode::Off && !vpn.kill_switch);
+    crate::travel::disable(&rig.ctx).await.unwrap();
     assert!(rig.mac.closed());
     disable(&rig.ctx).await.unwrap();
     rig.assert_open();
@@ -971,7 +983,14 @@ async fn travel_mode_leaves_vpn_and_dns_alone() {
                 .any(|w| w.contains("mode Tor") || w.contains("Mode Tor"))
     );
     assert_eq!(rig.ctx.config().vpn.mode, VpnMode::Off);
+    // Same for the stricter level, which sets its own protections.
+    let s = crate::travel::enable_high_risk(&rig.ctx).await.unwrap();
+    assert!(s.high_risk && s.warnings.iter().any(|w| w.contains("mode Tor")));
+    let cfg = rig.ctx.config();
+    assert!(cfg.vpn.mode == VpnMode::Off && !cfg.vpn.kill_switch && cfg.devices.block_new_volumes);
+    rig.assert_enabled(true);
     crate::travel::disable(&rig.ctx).await.unwrap();
+    assert!(!rig.ctx.config().devices.block_new_volumes);
     rig.assert_enabled(true);
     disable(&rig.ctx).await.unwrap();
 

@@ -468,7 +468,11 @@ impl Monitors for MonitorsAdapter {
         self.hid
             .block(&device.id)
             .map(|n| tracing::warn!(device = %device.id, interfaces = n, "HID device blocked"))
-            .map_err(|e| BackendError::Unavailable(e.to_string()))
+            .map_err(|e| match e {
+                // Only built-in interfaces under this id.
+                pb_monitor::MonitorError::Refused(_) => BackendError::Invalid(e.to_string()),
+                e => BackendError::Unavailable(e.to_string()),
+            })
     }
 
     fn unblock_hid(&self, device_id: &str) -> Result<(), BackendError> {
@@ -476,6 +480,24 @@ impl Monitors for MonitorsAdapter {
             tracing::info!(device = device_id, "HID device unblocked");
         }
         Ok(())
+    }
+
+    fn volume_id(&self, mount: &MountEntry) -> Option<String> {
+        pb_monitor::devices::volume_id(mount)
+    }
+
+    fn mount_gone(&self, mount_from: &str, fsid: &str) {
+        pb_monitor::devices::volume_gone(mount_from, fsid);
+    }
+
+    async fn unmount_volume(&self, mount: &MountEntry) -> Result<(), String> {
+        // The same volume mounted again, there or elsewhere, must be noticed.
+        pb_monitor::devices::volume_unmounting(mount);
+        let target = pb_monitor::devices::parse::disk_node(mount)
+            .unwrap_or_else(|| mount.mount_point.to_string_lossy().into_owned());
+        let r = crate::system::diskutil_unmount_force(&target).await;
+        pb_monitor::devices::volume_unmount_done(mount, r.is_ok());
+        r
     }
 
     async fn run_osquery_pack(

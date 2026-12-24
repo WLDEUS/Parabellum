@@ -2,6 +2,7 @@
   "active": false,
   "automatic": false,
   "changes": [],
+  "high_risk": false,
   "untrusted_network": false,
   "warnings": []
 }

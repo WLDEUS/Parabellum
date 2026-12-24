@@ -149,8 +149,11 @@ pub fn usb_interface_classes(d: &Dictionary) -> Vec<u8> {
     out
 }
 
+/// A serial number that reads like a location gets a prefix that no other id has: a device must not pass for
+/// one that is known by its port.
 fn serial_or_location(serial: Option<&str>, location: Option<u64>) -> String {
     match (serial, location) {
+        (Some(s), _) if s.starts_with("loc-") => format!("={}", id_part(s)),
         (Some(s), _) => id_part(s),
         (None, Some(l)) => format!("loc-{l:x}"),
         (None, None) => "0".into(),
@@ -213,27 +216,34 @@ pub fn usb_from_props(d: &Dictionary) -> Option<DeviceInfo> {
 /// HID transports that are always built into the Mac.
 pub const BUILT_IN_HID_TRANSPORTS: &[&str] = &["SPI", "FIFO"];
 
-fn usage_pairs(d: &Dictionary) -> Vec<(i64, i64)> {
+/// Registry property: every (page, usage) of a HID device.
+pub(crate) const USAGE_PAIRS: &str = "DeviceUsagePairs";
+/// Added by us next to it when it could not be read in full.
+pub(crate) const USAGE_PAIRS_TRUNCATED: &str = "PBUsagePairsTruncated";
+
+/// The usages of a HID device, and whether all of them could be read.
+fn usage_pairs(d: &Dictionary) -> (Vec<(i64, i64)>, bool) {
+    let mut complete = !d.contains_key(USAGE_PAIRS_TRUNCATED);
     let mut v = Vec::new();
     if let (Some(p), Some(u)) = (get_i64(d, "PrimaryUsagePage"), get_i64(d, "PrimaryUsage")) {
         v.push((p, u));
     }
-    if let Some(arr) = d.get("DeviceUsagePairs").and_then(Value::as_array) {
-        for e in arr.iter().take(32) {
-            if let Some(ed) = e.as_dictionary() {
-                if let (Some(p), Some(u)) =
-                    (get_i64(ed, "DeviceUsagePage"), get_i64(ed, "DeviceUsage"))
-                {
-                    v.push((p, u));
-                }
-            }
+    if let Some(list) = d.get(USAGE_PAIRS) {
+        let list = list.as_array();
+        complete &= list.is_some();
+        for e in list.into_iter().flatten() {
+            let pair = e
+                .as_dictionary()
+                .and_then(|e| Some((get_i64(e, "DeviceUsagePage")?, get_i64(e, "DeviceUsage")?)));
+            complete &= pair.is_some();
+            v.extend(pair);
         }
     }
-    v
+    (v, complete)
 }
 
 /// HID device (`IOHIDDevice`). `details.is_keyboard` = generic desktop page (1) usage keyboard (6)
-/// or keypad (7) in the primary usage or `DeviceUsagePairs`; `details.built_in` = `Built-In` flag
+/// or keypad (7) in the primary usage or `DeviceUsagePairs`, or usages that could not all be read; `details.built_in` = `Built-In` flag
 /// or SPI / FIFO transport.
 pub fn hid_from_props(d: &Dictionary) -> Option<DeviceInfo> {
     let vid = get_u64(d, "VendorID").unwrap_or(0);
@@ -261,8 +271,8 @@ pub fn hid_from_props(d: &Dictionary) -> Option<DeviceInfo> {
     dev.vendor_id = u32::try_from(vid).ok().filter(|v| *v != 0);
     dev.product_id = u32::try_from(pid).ok().filter(|v| *v != 0);
     dev.serial = serial;
-    let pairs = usage_pairs(d);
-    let is_keyboard = pairs.iter().any(|(p, u)| *p == 1 && (*u == 6 || *u == 7));
+    let (pairs, complete) = usage_pairs(d);
+    let is_keyboard = !complete || pairs.iter().any(|(p, u)| *p == 1 && (*u == 6 || *u == 7));
     let built_in = get_bool(d, "Built-In").unwrap_or(false)
         || transport
             .as_deref()
@@ -396,24 +406,59 @@ const SYSTEM_VOLUME_NAMES: &[&str] = &[
     "iSCPreboot",
 ];
 
-/// Mounts that may be reported: under one of `roots` (`/Volumes` on macOS), not hidden, not a
-/// Time Machine snapshot, not `-nobrowse`, not under our own root.
+/// `details.fsid`.
+pub fn fsid_text(m: &MountEntry) -> String {
+    format!("{}:{}", m.fsid[0], m.fsid[1])
+}
+
+/// The file system sits on a local disk, maybe an external one: `/dev/disk4s1`, or `msdos://disk4s1/LABEL` for
+/// macOS's user-space file systems. Not a network share, nor a Time Machine snapshot
+/// (`com.apple.TimeMachine.…@/dev/disk3s5`, whose disk has its own mount).
+pub fn is_disk_source(mount_from: &str) -> bool {
+    mount_from.starts_with("/dev/")
+        || mount_from
+            .split_once("://disk")
+            .is_some_and(|(scheme, rest)| {
+                scheme.chars().all(|c| c.is_ascii_alphanumeric())
+                    && rest.starts_with(|c: char| c.is_ascii_digit())
+            })
+}
+
+/// Hidden from the Finder: `-nobrowse`, or a system-looking name. The label of a USB key can do that too.
+fn is_hidden(m: &MountEntry) -> bool {
+    m.flags & MNT_DONTBROWSE != 0
+        || m.mount_point.components().any(|c| {
+            let c = c.as_os_str().to_string_lossy();
+            c.starts_with('.') || c.starts_with("com.apple.")
+        })
+}
+
+/// Mounts that may be reported: under one of `roots` (`/Volumes` on macOS), not under our own root. The hidden
+/// ones are skipped only when they are not on a disk: a disk is judged on what `diskutil` says of it
+/// ([`volume_from_diskutil`]), never on its label.
 pub fn is_reportable_mount(m: &MountEntry, roots: &[&str], own_root: &Path) -> bool {
-    if !roots
+    roots
         .iter()
         .any(|r| m.mount_point.starts_with(r) && m.mount_point != Path::new(r))
-    {
-        return false;
+        && !m.mount_point.starts_with(own_root)
+        && (is_disk_source(&m.mount_from) || !is_hidden(m))
+}
+
+/// Other mounts (network shares…) followed at most.
+const MAX_OTHER_MOUNTS: usize = 256;
+
+/// The mounts to report. Those on a disk are all kept, and come first.
+pub fn select_mounts(mounts: Vec<MountEntry>, roots: &[&str], own_root: &Path) -> Vec<MountEntry> {
+    let (mut disks, mut others): (Vec<_>, Vec<_>) = mounts
+        .into_iter()
+        .filter(|m| is_reportable_mount(m, roots, own_root))
+        .partition(|m| is_disk_source(&m.mount_from));
+    if others.len() > MAX_OTHER_MOUNTS {
+        tracing::warn!(ignored = others.len() - MAX_OTHER_MOUNTS, "too many mounts");
+        others.truncate(MAX_OTHER_MOUNTS);
     }
-    if m.mount_point.starts_with(own_root) || m.flags & MNT_DONTBROWSE != 0 {
-        return false;
-    }
-    let name = m
-        .mount_point
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    !(name.is_empty() || name.starts_with('.') || name.starts_with("com.apple."))
+    disks.append(&mut others);
+    disks
 }
 
 /// Parses `diskutil info -plist <mountpoint>`.
@@ -424,7 +469,9 @@ pub fn parse_diskutil_info(bytes: &[u8]) -> Result<Dictionary, MonitorError> {
         .ok_or_else(|| MonitorError::Parse("diskutil output is not a dictionary".into()))
 }
 
-/// Volume from the mount table only (network shares, or when diskutil fails).
+/// Volume from the mount table only (network shares, or when diskutil fails). What the mount table does not
+/// say is not claimed: without diskutil, `described` = `false` and neither `internal` nor `disk_image` is set
+/// (the id differs from the usual one too, so a known volume is not recognized).
 pub fn volume_from_mount(m: &MountEntry) -> DeviceInfo {
     let name = m
         .mount_point
@@ -445,34 +492,66 @@ pub fn volume_from_mount(m: &MountEntry) -> DeviceInfo {
     );
     dev.details
         .insert("mount_from".into(), m.mount_from.clone());
+    dev.details.insert("fsid".into(), fsid_text(m));
     dev.details.insert("filesystem".into(), m.fstype.clone());
-    dev.details.insert("disk_image".into(), "false".into());
+    if !network {
+        dev.details.insert("described".into(), "false".into());
+        dev.details.insert("stable_id".into(), "false".into());
+    }
     dev
 }
 
-/// Volume from `diskutil info -plist` + the mount entry. `None` for internal system volumes.
+/// Reads back [`fsid_text`].
+pub fn fsid_from_text(s: &str) -> Option<[i32; 2]> {
+    let (a, b) = s.split_once(':')?;
+    Some([a.parse().ok()?, b.parse().ok()?])
+}
+
+/// File systems of macOS that sit on a disk. For the others (FUSE, network), the source is only a text chosen by
+/// whoever mounted it.
+const DISK_FILE_SYSTEMS: &[&str] = &["apfs", "hfs", "msdos", "exfat", "ntfs", "udf", "cd9660"];
+
+/// Device node of a mount on a disk (`/dev/disk4s1`).
+pub fn disk_node(m: &MountEntry) -> Option<String> {
+    let mount_from = m.mount_from.as_str();
+    if !is_disk_source(mount_from) || !DISK_FILE_SYSTEMS.contains(&m.fstype.as_str()) {
+        return None;
+    }
+    if mount_from.starts_with("/dev/") {
+        return Some(mount_from.to_string());
+    }
+    let (_, rest) = mount_from.split_once("://")?;
+    Some(format!("/dev/{}", rest.split('/').next()?))
+}
+
+/// Volume from `diskutil info -plist` + the mount entry. `None` for what macOS mounts for itself: system or
+/// hidden volumes of an internal fixed disk, hidden disk images. Without a volume UUID, `stable_id` = `false`:
+/// another volume can get the same id.
 pub fn volume_from_diskutil(d: &Dictionary, m: &MountEntry) -> Option<DeviceInfo> {
-    let internal = get_bool(d, "Internal").unwrap_or(false);
+    let internal = get_bool(d, "Internal");
     let protocol = get_str(d, "BusProtocol");
     let media = get_str(d, "MediaName");
-    let disk_image = protocol.as_deref() == Some("Disk Image")
-        || get_bool(d, "DiskImage").unwrap_or(false)
-        || media
-            .as_deref()
-            .map(|n| n.contains("Disk Image"))
-            .unwrap_or(false);
+    // `MediaName` is what the device says of itself: never trusted here. The bus is read by macOS and wins.
+    let disk_image = match protocol.as_deref() {
+        Some("Disk Image") => true,
+        None | Some("Virtual Interface") => get_bool(d, "DiskImage").unwrap_or(false),
+        Some(_) => false,
+    };
+    let removable = [get_bool(d, "RemovableMedia"), get_bool(d, "Removable")]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| a || b);
     let fs = get_str(d, "FilesystemType")
         .or_else(|| get_str(d, "FilesystemName"))
         .unwrap_or_else(|| m.fstype.clone());
     let vol_name = get_str(d, "VolumeName");
-    if internal
-        && !disk_image
-        && fs == "apfs"
+    // A card in the built-in reader is internal too, but removable.
+    let internal_fixed = internal == Some(true) && !disk_image && removable != Some(true);
+    let system_volume = fs == "apfs"
         && vol_name
             .as_deref()
-            .map(|n| SYSTEM_VOLUME_NAMES.contains(&n))
-            .unwrap_or(false)
-    {
+            .is_some_and(|n| SYSTEM_VOLUME_NAMES.contains(&n));
+    if (internal_fixed && (system_volume || is_hidden(m))) || (disk_image && is_hidden(m)) {
         return None;
     }
     let name = vol_name
@@ -484,7 +563,9 @@ pub fn volume_from_diskutil(d: &Dictionary, m: &MountEntry) -> Option<DeviceInfo
         })
         .unwrap_or_default();
     let ident = get_str(d, "DeviceIdentifier");
-    let id = match get_str(d, "VolumeUUID").or_else(|| get_str(d, "DiskUUID")) {
+    let uuid = get_str(d, "VolumeUUID").or_else(|| get_str(d, "DiskUUID"));
+    let stable_id = uuid.is_some();
+    let id = match uuid {
         Some(u) => format!("vol:{}", id_part(&u)),
         None => format!(
             "vol:{}:{}",
@@ -507,8 +588,17 @@ pub fn volume_from_diskutil(d: &Dictionary, m: &MountEntry) -> Option<DeviceInfo
     );
     det.insert("mount_from".into(), m.mount_from.clone());
     det.insert("filesystem".into(), fs);
-    det.insert("internal".into(), bool_str(internal));
+    det.insert("fsid".into(), fsid_text(m));
+    match internal {
+        Some(i) if disk_image || protocol.is_some() => det.insert("internal".into(), bool_str(i)),
+        _ if disk_image => None,
+        // Unknown bus or place: not claimed to be external, it may be a disk image.
+        _ => det.insert("described".into(), "false".into()),
+    };
     det.insert("disk_image".into(), bool_str(disk_image));
+    if !stable_id {
+        det.insert("stable_id".into(), "false".into());
+    }
     if let Some(p) = protocol {
         det.insert("protocol".into(), p);
     }
@@ -518,7 +608,6 @@ pub fn volume_from_diskutil(d: &Dictionary, m: &MountEntry) -> Option<DeviceInfo
     if let Some(n) = media {
         det.insert("media_name".into(), n);
     }
-    let removable = get_bool(d, "RemovableMedia").or_else(|| get_bool(d, "Removable"));
     if let Some(r) = removable {
         det.insert("removable".into(), bool_str(r));
     }
@@ -853,6 +942,7 @@ mod tests {
             mount_from: "/dev/disk4s1".into(),
             fstype: "msdos".into(),
             flags: 0,
+            fsid: [0; 2],
         };
         let d = parse_diskutil_info(&fx("diskutil_usb.plist")).unwrap();
         let v = volume_from_diskutil(&d, &m).unwrap();
@@ -870,6 +960,7 @@ mod tests {
             mount_from: "/dev/disk5s1".into(),
             fstype: "apfs".into(),
             flags: 0,
+            fsid: [0; 2],
         };
         let v2 = volume_from_diskutil(&dmg, &m2).unwrap();
         assert_eq!(v2.transport.as_deref(), Some("Virtual"));
@@ -877,21 +968,6 @@ mod tests {
 
         let own = Path::new("/Library/Application Support/Parabellum");
         assert!(is_reportable_mount(&m, &["/Volumes"], own));
-        let hidden = MountEntry {
-            mount_point: PathBuf::from("/Volumes/.timemachine"),
-            ..m.clone()
-        };
-        assert!(!is_reportable_mount(&hidden, &["/Volumes"], own));
-        let snap = MountEntry {
-            mount_point: PathBuf::from("/Volumes/com.apple.TimeMachine.localsnapshots"),
-            ..m.clone()
-        };
-        assert!(!is_reportable_mount(&snap, &["/Volumes"], own));
-        let nobrowse = MountEntry {
-            flags: MNT_DONTBROWSE,
-            ..m.clone()
-        };
-        assert!(!is_reportable_mount(&nobrowse, &["/Volumes"], own));
         let root = MountEntry {
             mount_point: PathBuf::from("/"),
             ..m.clone()
@@ -902,10 +978,260 @@ mod tests {
             mount_from: "//q@nas/share".into(),
             fstype: "smbfs".into(),
             flags: 0,
+            fsid: [0; 2],
         };
         let s = volume_from_mount(&smb);
         assert_eq!(s.transport.as_deref(), Some("Network"));
         assert_eq!(s.id, "vol:net:__q_nas_share");
+        assert!(!s.details.contains_key("described"));
+        let raw = volume_from_mount(&m);
+        assert_eq!(raw.details["described"], "false");
+        assert_eq!(raw.details["mount_from"], "/dev/disk4s1");
+        assert!(!raw.details.contains_key("disk_image") && !raw.details.contains_key("internal"));
+    }
+
+    fn at(mount_point: &str, mount_from: &str, flags: u32) -> MountEntry {
+        MountEntry {
+            mount_point: PathBuf::from(mount_point),
+            mount_from: mount_from.into(),
+            fstype: "apfs".into(),
+            flags,
+            fsid: [0; 2],
+        }
+    }
+
+    fn info(pairs: &[(&str, Value)]) -> Dictionary {
+        let mut d = Dictionary::new();
+        for (k, v) in pairs {
+            d.insert(k.to_string(), v.clone());
+        }
+        d
+    }
+
+    #[test]
+    fn a_usb_key_cannot_pass_for_a_disk_image() {
+        let m = at("/Volumes/X", "/dev/disk4s1", 0);
+        let volume = |pairs: &[(&str, Value)]| volume_from_diskutil(&info(pairs), &m).unwrap();
+        let media = ("MediaName", Value::from("Apple Disk Image Media"));
+        let external = ("Internal", Value::from(false));
+        for bus in ["USB", "Thunderbolt", "Secure Digital"] {
+            let v = volume(&[
+                ("BusProtocol", bus.into()),
+                ("DiskImage", true.into()),
+                media.clone(),
+                external.clone(),
+            ]);
+            assert_eq!(v.details["disk_image"], "false", "{bus}");
+            assert_eq!(v.transport.as_deref(), Some(bus));
+        }
+        let v = volume(&[media.clone(), external.clone()]);
+        assert_eq!(v.details["disk_image"], "false", "its name proves nothing");
+        for image in [
+            ("BusProtocol", Value::from("Disk Image")),
+            ("DiskImage", Value::from(true)),
+        ] {
+            let v = volume(&[image, external.clone()]);
+            assert_eq!(v.details["disk_image"], "true");
+        }
+        // Neither internal nor external as far as diskutil says, or bus unknown: not claimed.
+        for pairs in [
+            vec![("BusProtocol", Value::from("USB"))],
+            vec![external.clone()],
+            vec![external.clone(), media.clone()],
+        ] {
+            let v = volume(&pairs);
+            assert!(!v.details.contains_key("internal") && v.details["described"] == "false");
+        }
+    }
+
+    #[test]
+    fn a_serial_cannot_pass_for_a_location() {
+        let hid = |more: (&str, Value)| {
+            let d = info(&[("VendorID", 0x05ac.into()), ("ProductID", 1.into()), more]);
+            hid_from_props(&d).unwrap().id
+        };
+        let port = hid(("LocationID", 0x1100000.into()));
+        assert_eq!(port, "hid:05ac:0001:loc-1100000");
+        let fake = hid(("SerialNumber", "loc-1100000".into()));
+        assert_eq!(fake, "hid:05ac:0001:=loc-1100000");
+        // A serial cannot produce the prefix either, and every other id is as before.
+        assert_eq!(
+            hid(("SerialNumber", "=loc-1".into())),
+            "hid:05ac:0001:_loc-1"
+        );
+        assert_eq!(
+            hid(("SerialNumber", "LOC 1/a".into())),
+            "hid:05ac:0001:LOC_1_a"
+        );
+        let usb = info(&[
+            ("idVendor", 1.into()),
+            ("USB Serial Number", "loc-2".into()),
+        ]);
+        assert_eq!(usb_from_props(&usb).unwrap().id, "usb:0001:0000:=loc-2");
+    }
+
+    #[test]
+    fn a_keyboard_usage_is_found_wherever_it_is() {
+        let pair = |page: i64, usage: i64| {
+            Value::Dictionary(info(&[
+                ("DeviceUsagePage", page.into()),
+                ("DeviceUsage", usage.into()),
+            ]))
+        };
+        let typing = |list: Vec<Value>, more: Option<(&str, Value)>| {
+            let mut d = info(&[("VendorID", 1.into()), (USAGE_PAIRS, Value::Array(list))]);
+            if let Some((k, v)) = more {
+                d.insert(k.into(), v);
+            }
+            hid_from_props(&d).unwrap().details["is_keyboard"] == "true"
+        };
+        let mice = |n| vec![pair(1, 2); n];
+        assert!(!typing(mice(5000), None));
+        let mut late = mice(5000);
+        late.push(pair(1, 6));
+        assert!(typing(late, None));
+        // Not read in full: assumed to type.
+        assert!(typing(mice(1), Some((USAGE_PAIRS_TRUNCATED, true.into()))));
+        assert!(typing(vec![pair(1, 2), Value::from("?")], None));
+    }
+
+    #[test]
+    fn file_system_id_is_read_back() {
+        let mut m = at("/Volumes/X", "/dev/disk4s1", 0);
+        m.fsid = [-16_777_190, i32::MAX];
+        assert_eq!(fsid_from_text(&fsid_text(&m)), Some(m.fsid));
+        assert_eq!(fsid_from_text("12"), None);
+    }
+
+    #[test]
+    fn disk_nodes() {
+        let node = |fstype: &str, from: &str| {
+            let mut m = at("/Volumes/X", from, 0);
+            m.fstype = fstype.into();
+            disk_node(&m)
+        };
+        let disk = Some("/dev/disk4s1".to_string());
+        assert_eq!(node("apfs", "/dev/disk4s1"), disk);
+        assert_eq!(node("msdos", "msdos://disk4s1/A/B"), disk);
+        assert_eq!(node("smbfs", "//nas/partage"), None);
+        // The source is what the program that mounted it says.
+        assert_eq!(node("macfuse", "/dev/disk4s1"), None);
+        assert_eq!(node("nfs", "x://disk4s1/a"), None);
+    }
+
+    #[test]
+    fn stable_ids_come_from_the_volume() {
+        let m = at("/Volumes/X", "/dev/disk4s1", 0);
+        let v = volume_from_diskutil(&info(&[("Internal", false.into())]), &m).unwrap();
+        assert_eq!(v.details["stable_id"], "false");
+        let d = info(&[("Internal", false.into()), ("VolumeUUID", "A-B".into())]);
+        let v = volume_from_diskutil(&d, &m).unwrap();
+        assert!(v.id == "vol:A-B" && !v.details.contains_key("stable_id"));
+        assert_eq!(volume_from_mount(&m).details["stable_id"], "false");
+    }
+
+    #[test]
+    fn a_label_does_not_hide_an_external_disk() {
+        let own = Path::new("/Library/Application Support/Parabellum");
+        let reported = |m: &MountEntry| is_reportable_mount(m, &["/Volumes"], own);
+        let usb = info(&[
+            ("BusProtocol", "USB".into()),
+            ("Internal", false.into()),
+            ("VolumeName", "Recovery".into()),
+        ]);
+        let card = info(&[
+            ("BusProtocol", "Secure Digital".into()),
+            ("Internal", true.into()),
+            ("RemovableMedia", true.into()),
+            ("VolumeName", "Preboot".into()),
+        ]);
+        for m in [
+            at("/Volumes/.cle", "/dev/disk4s1", 0),
+            at("/Volumes/com.apple.cle", "/dev/disk4s1", 0),
+            at("/Volumes/CLE", "/dev/disk4s1", MNT_DONTBROWSE),
+            at("/Volumes/.cle", "msdos://disk4s1/.cle", 0),
+        ] {
+            assert!(reported(&m), "{m:?}");
+            assert!(volume_from_diskutil(&usb, &m).is_some());
+            assert!(volume_from_diskutil(&card, &m).is_some());
+        }
+    }
+
+    #[test]
+    fn system_mounts_stay_silent() {
+        let own = Path::new("/Library/Application Support/Parabellum");
+        let hide = MNT_DONTBROWSE;
+        for m in [
+            at("/", "/dev/disk3s1s1", 0),
+            at("/System/Volumes/Data", "/dev/disk3s5", hide),
+            at("/System/Volumes/Preboot", "/dev/disk3s2", hide),
+            at("/System/Volumes/Update", "/dev/disk3s4", hide),
+            at("/private/preboot/Cryptexes/OS", "/dev/disk5s1", hide),
+            at(
+                "/Library/Developer/CoreSimulator/Volumes/iOS_23A343",
+                "/dev/disk7s1",
+                hide,
+            ),
+            at(
+                "/Volumes/com.apple.TimeMachine.localsnapshots/Backups.backupdb/mac/2026/Data",
+                "com.apple.TimeMachine.2026-10-25-101112.local@/dev/disk3s5",
+                0,
+            ),
+            at(
+                "/Volumes/.timemachine/AAAA/2026-10-25-101112.backup",
+                "com.apple.TimeMachine.2026-10-25-101112.backup@/dev/disk6s1",
+                hide,
+            ),
+            at("/Volumes/.partage", "//moi@nas/partage", 0),
+        ] {
+            assert!(!is_reportable_mount(&m, &["/Volumes"], own), "{m:?}");
+        }
+        // Under /Volumes on an internal fixed disk or in a disk image: dropped once described.
+        let internal = |name: &str| {
+            info(&[
+                ("BusProtocol", "Apple Fabric".into()),
+                ("Internal", true.into()),
+                ("RemovableMedia", false.into()),
+                ("FilesystemType", "apfs".into()),
+                ("VolumeName", name.into()),
+            ])
+        };
+        for name in ["Recovery", "Preboot", "Update"] {
+            let m = at(&format!("/Volumes/{name}"), "/dev/disk3s3", 0);
+            assert!(volume_from_diskutil(&internal(name), &m).is_none());
+        }
+        let m = at("/Volumes/com.apple.x", "/dev/disk3s9", 0);
+        assert!(volume_from_diskutil(&internal("com.apple.x"), &m).is_none());
+        let m = at("/Volumes/Simulateur", "/dev/disk9s1", hide);
+        let image = info(&[
+            ("BusProtocol", "Disk Image".into()),
+            ("Internal", false.into()),
+        ]);
+        assert!(volume_from_diskutil(&image, &m).is_none());
+        // A visible second internal volume is still listed.
+        let m = at("/Volumes/Donnees", "/dev/disk3s8", 0);
+        assert_eq!(
+            volume_from_diskutil(&internal("Donnees"), &m)
+                .unwrap()
+                .details["internal"],
+            "true"
+        );
+    }
+
+    #[test]
+    fn disks_are_never_dropped() {
+        let own = Path::new("/nowhere");
+        let mut all: Vec<MountEntry> = (0..400)
+            .map(|i| {
+                let mut m = at(&format!("/Volumes/share{i}"), "//nas/share", 0);
+                m.fstype = "smbfs".into();
+                m
+            })
+            .collect();
+        all.extend((0..300).map(|i| at(&format!("/Volumes/d{i}"), "/dev/disk4s1", 0)));
+        let kept = select_mounts(all, &["/Volumes"], own);
+        assert_eq!(kept.len(), 300 + MAX_OTHER_MOUNTS);
+        assert!(kept[..300].iter().all(|m| is_disk_source(&m.mount_from)));
     }
 
     #[test]

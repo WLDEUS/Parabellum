@@ -469,6 +469,7 @@ async fn monitor_events_realtime_devices_persistence() {
     tx.send(MonitorEvent::Device(DeviceEvent {
         device: kb.clone(),
         change: DeviceChange::Connected,
+        initial: false,
     }))
     .await
     .unwrap();
@@ -512,6 +513,7 @@ async fn monitor_events_realtime_devices_persistence() {
     tx.send(MonitorEvent::Device(DeviceEvent {
         device: vol,
         change: DeviceChange::Connected,
+        initial: false,
     }))
     .await
     .unwrap();
@@ -606,6 +608,7 @@ async fn first_run_baseline_is_silent() {
     tx.send(MonitorEvent::Device(DeviceEvent {
         device: dev,
         change: DeviceChange::Connected,
+        initial: false,
     }))
     .await
     .unwrap();

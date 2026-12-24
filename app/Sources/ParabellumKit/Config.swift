@@ -418,6 +418,8 @@ public struct DevicesConfig: Codable, Sendable, Hashable {
     public var alertNewHid: Bool = true
     /// Best-effort: block input of unknown keyboards until approved.
     public var blockNewHid: Bool = false
+    /// Unmount unapproved external volumes as soon as they are mounted, until approved.
+    public var blockNewVolumes: Bool = false
     public var alertBluetooth: Bool = true
     public var alertNetworkInterfaces: Bool = true
     public var alertThunderbolt: Bool = true
@@ -430,6 +432,7 @@ public struct DevicesConfig: Codable, Sendable, Hashable {
         case scanVolumes = "scan_volumes"
         case alertNewHid = "alert_new_hid"
         case blockNewHid = "block_new_hid"
+        case blockNewVolumes = "block_new_volumes"
         case alertBluetooth = "alert_bluetooth"
         case alertNetworkInterfaces = "alert_network_interfaces"
         case alertThunderbolt = "alert_thunderbolt"
@@ -443,6 +446,7 @@ public struct DevicesConfig: Codable, Sendable, Hashable {
         scanVolumes = try c.decodeOr(.scanVolumes, scanVolumes)
         alertNewHid = try c.decodeOr(.alertNewHid, alertNewHid)
         blockNewHid = try c.decodeOr(.blockNewHid, blockNewHid)
+        blockNewVolumes = try c.decodeOr(.blockNewVolumes, blockNewVolumes)
         alertBluetooth = try c.decodeOr(.alertBluetooth, alertBluetooth)
         alertNetworkInterfaces = try c.decodeOr(.alertNetworkInterfaces, alertNetworkInterfaces)
         alertThunderbolt = try c.decodeOr(.alertThunderbolt, alertThunderbolt)

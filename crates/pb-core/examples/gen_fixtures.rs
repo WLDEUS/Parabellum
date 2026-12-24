@@ -250,6 +250,7 @@ fn status() -> StatusInfo {
         rss_bytes: 58_000_000,
         // ----- Travel mode -----
         travel_active: true,
+        high_risk: true,
         warnings: vec![
             "Signatures ClamAV : pas de mise à jour réussie depuis plus de 3 jours".into(),
         ],
@@ -282,6 +283,7 @@ fn status() -> StatusInfo {
 fn travel_status() -> TravelStatus {
     TravelStatus {
         active: true,
+        high_risk: false,
         since: Some(1_793_000_200),
         automatic: false,
         network: Some("Gare-WiFi-Gratuit".into()),
@@ -298,6 +300,24 @@ fn travel_status() -> TravelStatus {
         warnings: vec!["Blocage DNS indisponible : dnscrypt-proxy absent".into()],
         message: None,
         untrusted_network: true,
+    }
+}
+
+/// Stricter level ("Mode Haut risque").
+fn travel_status_high_risk() -> TravelStatus {
+    let item = |id: &str, label: &str| TravelItem {
+        id: id.into(),
+        label: label.into(),
+    };
+    TravelStatus {
+        high_risk: true,
+        changes: vec![
+            item("block_all", "Toutes les connexions entrantes bloquées"),
+            item("block_new_volumes", "Nouveaux volumes externes démontés"),
+        ],
+        warnings: vec!["Blocage des nouveaux claviers non activé : clavier non approuvé".into()],
+        untrusted_network: false,
+        ..travel_status()
     }
 }
 
@@ -707,6 +727,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     w(
         "travel_status_default",
         serde_json::to_value(TravelStatus::default())?,
+    )?;
+    w(
+        "travel_status_high_risk",
+        serde_json::to_value(travel_status_high_risk())?,
     )?;
     // ----- Tor mode -----
     w("tor_status", serde_json::to_value(tor_status())?)?;
@@ -1169,6 +1193,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         DaemonEvent::Device(DeviceEvent {
             device: device(DeviceKind::Hid),
             change: DeviceChange::New,
+            initial: false,
         }),
         DaemonEvent::UpdateFinished(UpdateResult {
             target: UpdateTarget::All,
@@ -1786,6 +1811,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             quiet_bonjour: true,
         },
         Request::IdentityRestore,
+        // ----- High-risk mode -----
+        Request::HighRiskEnable,
     ];
     // Which commands need administrator approval (`auth` or root), same order/ids as requests.jsonl.
     let admin: Vec<String> = reqs

@@ -444,6 +444,7 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
         rss_bytes: crate::system::rss_bytes(),
         // ----- Travel mode -----
         travel_active: ctx.travel.is_active(),
+        high_risk: ctx.travel.is_high_risk(),
         warnings,
         open_threats,
         update_sources,
@@ -464,13 +465,15 @@ fn significant(s: &StatusInfo) -> StatusInfo {
 /// Recompute and push `status_changed` if it differs from the last push. Returns the status.
 pub async fn refresh(ctx: &Arc<Ctx>) -> StatusInfo {
     let s = compute(ctx).await;
+    let travel_news = crate::travel::has_news(ctx);
     let changed = {
         let mut st = ctx.state();
         let differs = st
             .last_status
             .as_ref()
             .map(|l| significant(l) != significant(&s))
-            .unwrap_or(true);
+            .unwrap_or(true)
+            || travel_news;
         if differs {
             st.last_status = Some(s.clone());
         }

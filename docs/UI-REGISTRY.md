@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
+Compteurs : action 295, ipc 108, screen 21, sheet 13, tab 19, view 196
 
 ## Écrans (ordre de la barre latérale)
 
@@ -17,7 +17,7 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `screen:behavior` | `view:GuardView` | app/Sources/Parabellum/Views/GuardView.swift:5 | 4 | — | createSnapshot, listSnapshots, report, resolveAlert, scan |
 | `screen:intelligence` | `view:IntelligenceView` | app/Sources/Parabellum/Views/IntelligenceView.swift:5 | 8 | — | intelAllowDomain, intelMarkNormal, intelResetBaseline, intelScoreDomain, intelStatus |
 | `screen:network` | `view:NetworkView` | app/Sources/Parabellum/Views/NetworkView.swift:4 | 3 | — | report, scan, setDns |
-| `screen:vpn` | `view:VpnView` | app/Sources/Parabellum/Views/VpnView.swift:5 | 9 | VpnImportSheet | listNetworks, report, scan, setNetworkTrust, travelStatus, vpnConnect, vpnDisconnect, vpnImportProfile, vpnKeyCreate, vpnKeyRevoke, vpnKeyStatus, vpnKeyUse … |
+| `screen:vpn` | `view:VpnView` | app/Sources/Parabellum/Views/VpnView.swift:5 | 10 | VpnImportSheet | highRiskEnable, listNetworks, posture, report, scan, setNetworkTrust, travelDisable, travelStatus, vpnConnect, vpnDisconnect, vpnImportProfile, vpnKeyCreate … |
 | `screen:tor` | `view:TorView` | app/Sources/Parabellum/Views/TorView.swift:7 | 5 | — | torAddApp, torDisable, torEnable, torRemoveApp |
 | `screen:lan` | `view:LanView` | app/Sources/Parabellum/Views/LanView.swift:6 | 5 | LanDeviceSheet | lanForgetDevice, lanPorts, lanScan, lanSetDevice, lanStatus |
 | `screen:persistence` | `view:PersistenceView` | app/Sources/Parabellum/Views/PersistenceView.swift:4 | 3 | — | report, scan, setPersistenceStatus |
@@ -77,7 +77,7 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:ExtensionRow` | app/Sources/Parabellum/Views/PermissionsView.swift:352 | `view:PermissionsView` | SeverityBadge, Pill |
 | `view:FileVaultCard` | app/Sources/Parabellum/Views/VaultView.swift:623 | `view:VaultView` | Card |
 | `view:FinderActionsRoot` | app/Sources/Parabellum/Views/FinderActionsViews.swift:6 | `—` | EncryptFolderView, UnlockCoffreView |
-| `view:FinderExtensionStatusView` | app/Sources/Parabellum/Views/SettingsView.swift:886 | `view:SettingsView` | — |
+| `view:FinderExtensionStatusView` | app/Sources/Parabellum/Views/SettingsView.swift:887 | `view:SettingsView` | — |
 | `view:FindingRow` | app/Sources/Parabellum/Views/ScanView.swift:338 | `view:FindingsList` | VerdictBadge, DetectionList |
 | `view:FindingsList` | app/Sources/Parabellum/Views/ScanView.swift:302 | `view:ScanView` | FindingRow |
 | `view:FlaggedDomainsCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:243 | `view:IntelligenceView` | Card, Pill |
@@ -85,6 +85,7 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:GrantRow` | app/Sources/Parabellum/Views/PermissionsView.swift:244 | `view:PermissionGroupCard` | SeverityBadge, Pill |
 | `view:GuardStatusCard` | app/Sources/Parabellum/Views/GuardView.swift:39 | `view:GuardView` | Card, InfoRow |
 | `view:GuardView` | app/Sources/Parabellum/Views/GuardView.swift:5 | `screen:behavior` | GuardStatusCard, SuspendedCard, SnapshotsCard, RefreshButton |
+| `view:HighRiskCard` | app/Sources/Parabellum/Views/TravelViews.swift:185 | `view:VpnView` | Card, Pill |
 | `view:HoldersSheet` | app/Sources/Parabellum/Views/VaultView.swift:840 | `view:VaultView` | — |
 | `view:IdentityBullet` | app/Sources/Parabellum/Views/IdentityView.swift:336 | `view:IdentityLimitsCard` | — |
 | `view:IdentityCard` | app/Sources/Parabellum/Views/PrivacyView.swift:274 | `view:RemovalTab` | Card, InfoRow, IdentityEditor |
@@ -108,7 +109,7 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:LanHeaderCard` | app/Sources/Parabellum/Views/LanView.swift:163 | `view:LanView` | Pill, RouterAdminButton, StatTile |
 | `view:LanView` | app/Sources/Parabellum/Views/LanView.swift:6 | `screen:lan` | LanHeaderCard, LanDeviceCard, DataUnavailableView, RefreshButton, LanDeviceSheet |
 | `view:LanguageSettingsSection` | app/Sources/Parabellum/Views/LanguageSettingsSection.swift:6 | `view:SettingsView` | — |
-| `view:LeakTestCard` | app/Sources/Parabellum/Views/VpnView.swift:277 | `view:VpnView` | Card, InfoRow |
+| `view:LeakTestCard` | app/Sources/Parabellum/Views/VpnView.swift:278 | `view:VpnView` | Card, InfoRow |
 | `view:MailAgentCard` | app/Sources/Parabellum/Views/PrivacyView.swift:603 | `view:RemovalTab` | Card, Pill |
 | `view:MainWindowView` | app/Sources/Parabellum/Views/MainWindowView.swift:6 | `view:ParabellumApp` | BrandWordmark, SidebarRow, BannerView, OnboardingView, DisconnectedBar, UnreachableView, DashboardView, ScanView, AlertsView, QuarantineView, PersistenceView, DevicesView, NetworkView, VpnView, TorView, GuardView, PrivacyView, ComponentsView, ReportView, SettingsView, IntelligenceView, LanView, PermissionsView, CleaningView, VaultView, TransferView, IdentityView |
 | `view:MenuActionButton` | app/Sources/Parabellum/Views/MenuBarContentView.swift:341 | `view:MenuBarContentView` | — |
@@ -117,10 +118,10 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:MenuBarLabel` | app/Sources/Parabellum/ParabellumApp.swift:48 | `view:ParabellumApp` | — |
 | `view:MenuToggleRow` | app/Sources/Parabellum/Views/MenuBarContentView.swift:321 | `view:MenuBarContentView` | — |
 | `view:ModelsCard` | app/Sources/Parabellum/Views/IntelligenceView.swift:380 | `view:IntelligenceView` | Card, Pill |
-| `view:NetworkRow` | app/Sources/Parabellum/Views/VpnView.swift:357 | `view:NetworksCard` | Pill |
+| `view:NetworkRow` | app/Sources/Parabellum/Views/VpnView.swift:358 | `view:NetworksCard` | Pill |
 | `view:NetworkSummary` | app/Sources/Parabellum/Views/ReportCharts.swift:196 | `view:ReportView` | — |
 | `view:NetworkView` | app/Sources/Parabellum/Views/NetworkView.swift:4 | `screen:network` | Card, RefreshButton, InfoRow |
-| `view:NetworksCard` | app/Sources/Parabellum/Views/VpnView.swift:328 | `view:VpnView` | Card, DataUnavailableRow, NetworkRow |
+| `view:NetworksCard` | app/Sources/Parabellum/Views/VpnView.swift:329 | `view:VpnView` | Card, DataUnavailableRow, NetworkRow |
 | `view:OnboardingView` | app/Sources/Parabellum/Views/OnboardingView.swift:6 | `view:MainWindowView` | — |
 | `view:PanicHoldButton` | app/Sources/Parabellum/Views/PanicViews.swift:32 | `view:PanicMenuRow` | — |
 | `view:PanicMenuRow` | app/Sources/Parabellum/Views/PanicViews.swift:8 | `view:MenuBarContentView` | PanicResultCard, PanicHoldButton |
@@ -163,7 +164,7 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:SeverityBadge` | app/Sources/Parabellum/Views/CommonViews.swift:34 | `view:AlertDetailView` | Pill |
 | `view:SeverityChip` | app/Sources/Parabellum/Views/AlertsView.swift:292 | `view:AlertsView` | — |
 | `view:SeverityHeader` | app/Sources/Parabellum/Views/AlertsView.swift:279 | `view:AlertsView` | — |
-| `view:ShortcutsSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:182 | `view:SettingsView` | — |
+| `view:ShortcutsSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:414 | `view:SettingsView` | — |
 | `view:ShredCard` | app/Sources/Parabellum/Views/VaultView.swift:434 | `view:VaultView` | Card, VaultDropZone, ShredReportRow |
 | `view:ShredConfirmSheet` | app/Sources/Parabellum/Views/VaultView.swift:520 | `view:VaultView` | ShredReportRow |
 | `view:ShredReportRow` | app/Sources/Parabellum/Views/VaultView.swift:476 | `view:ShredCard` | — |
@@ -203,10 +204,10 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:TransferSendSection` | app/Sources/Parabellum/Views/TransferView.swift:39 | `view:TransferView` | TransferFilesCard, TransferOptionsCard, TransferSendProgressCard, TransferPackedCard, TransferOutcomeCard |
 | `view:TransferStopButton` | app/Sources/Parabellum/Views/TransferView.swift:755 | `view:TransferPasswordCard` | — |
 | `view:TransferView` | app/Sources/Parabellum/Views/TransferView.swift:8 | `screen:transfer` | TransferSendSection, TransferReceiveSection |
-| `view:TravelCard` | app/Sources/Parabellum/Views/TravelViews.swift:92 | `view:VpnView` | Card, Pill |
-| `view:TravelDashboardTile` | app/Sources/Parabellum/Views/TravelViews.swift:70 | `view:DashboardView` | StatTile |
+| `view:TravelCard` | app/Sources/Parabellum/Views/TravelViews.swift:104 | `view:VpnView` | Card, Pill |
+| `view:TravelDashboardTile` | app/Sources/Parabellum/Views/TravelViews.swift:73 | `view:DashboardView` | StatTile |
 | `view:TravelMenuCard` | app/Sources/Parabellum/Views/TravelViews.swift:8 | `view:MenuBarContentView` | — |
-| `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:163 | `view:SettingsView` | — |
+| `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:395 | `view:SettingsView` | — |
 | `view:UnlockCoffreView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:131 | `view:FinderActionsRoot` | — |
 | `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:176 | `view:MainWindowView` | StatusRing |
 | `view:VaultDashboardTile` | app/Sources/Parabellum/Views/VaultView.swift:1006 | `view:DashboardView` | StatTile |
@@ -223,14 +224,14 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `view:VisibilityLimitsCard` | app/Sources/Parabellum/Views/VisibilityView.swift:305 | `view:VisibilityTab` | Card |
 | `view:VisibilityScoreCard` | app/Sources/Parabellum/Views/VisibilityView.swift:162 | `view:VisibilityTab` | Card, VisibilityBar, VisibilityAreaRow |
 | `view:VisibilityTab` | app/Sources/Parabellum/Views/VisibilityView.swift:6 | `view:PrivacyView` | Card, DataUnavailableRow, VisibilityActionsCard, VisibilityScoreCard, VisibilityLimitsCard |
-| `view:VpnExternalCard` | app/Sources/Parabellum/Views/VpnView.swift:235 | `view:VpnView` | Card, InfoRow |
-| `view:VpnImportSheet` | app/Sources/Parabellum/Views/VpnView.swift:393 | `view:VpnView` | — |
+| `view:VpnExternalCard` | app/Sources/Parabellum/Views/VpnView.swift:236 | `view:VpnView` | Card, InfoRow |
+| `view:VpnImportSheet` | app/Sources/Parabellum/Views/VpnView.swift:394 | `view:VpnView` | — |
 | `view:VpnKeyCreateSheet` | app/Sources/Parabellum/Views/VpnKeyView.swift:195 | `view:VpnKeySection` | — |
 | `view:VpnKeyRow` | app/Sources/Parabellum/Views/VpnKeyView.swift:97 | `view:VpnKeySection` | Pill |
 | `view:VpnKeySection` | app/Sources/Parabellum/Views/VpnKeyView.swift:7 | `view:VpnView` | Card, VpnKeyCreateSheet, VpnKeyRow |
-| `view:VpnProfileCard` | app/Sources/Parabellum/Views/VpnView.swift:168 | `view:VpnView` | Card, InfoRow |
-| `view:VpnStatusCard` | app/Sources/Parabellum/Views/VpnView.swift:50 | `view:VpnView` | Card, Pill, InfoRow |
-| `view:VpnView` | app/Sources/Parabellum/Views/VpnView.swift:5 | `screen:vpn` | TravelCard, VpnStatusCard, VpnProfileCard, VpnExternalCard, LeakTestCard, VpnKeySection, NetworksCard, RefreshButton, VpnImportSheet |
+| `view:VpnProfileCard` | app/Sources/Parabellum/Views/VpnView.swift:169 | `view:VpnView` | Card, InfoRow |
+| `view:VpnStatusCard` | app/Sources/Parabellum/Views/VpnView.swift:51 | `view:VpnView` | Card, Pill, InfoRow |
+| `view:VpnView` | app/Sources/Parabellum/Views/VpnView.swift:5 | `screen:vpn` | TravelCard, HighRiskCard, VpnStatusCard, VpnProfileCard, VpnExternalCard, LeakTestCard, VpnKeySection, NetworksCard, RefreshButton, VpnImportSheet |
 
 ## Commandes daemon → actions de l'app
 
@@ -254,9 +255,10 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `getDns` | Request.swift:52 | — |
 | `getJob` | Request.swift:20 | AppModel.loadJobDetail |
 | `guardStatus` | Request.swift:135 | AppModel.loadGuardStatus |
-| `identityMask` | Request.swift:254 | IdentityStore.mask |
-| `identityRestore` | Request.swift:256 | IdentityStore.restore |
-| `identityStatus` | Request.swift:251 | IdentityStore.refresh |
+| `highRiskEnable` | Request.swift:228 | TravelStore.enableHighRisk |
+| `identityMask` | Request.swift:257 | IdentityStore.mask |
+| `identityRestore` | Request.swift:259 | IdentityStore.restore |
+| `identityStatus` | Request.swift:254 | IdentityStore.refresh |
 | `installComponent` | Request.swift:48 | AppModel.installComponent |
 | `intelAllowDomain` | Request.swift:200 | IntelligenceStore.allow |
 | `intelMarkNormal` | Request.swift:202 | IntelligenceStore.markNormal |
@@ -282,9 +284,9 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `mailAgentRun` | Request.swift:178 | AppModel.runMailAgentNow |
 | `mailAgentRunNow` | Request.swift:180 | AppModel.runMailAgentImmediately |
 | `mailAgentStatus` | Request.swift:176 | AppModel.loadPrivacy, AppModel.runMailAgentImmediately |
-| `panicCutNetwork` | Request.swift:233 | PanicStore.cutNetwork |
-| `panicRestoreNetwork` | Request.swift:235 | PanicStore.restore |
-| `panicStatus` | Request.swift:231 | PanicStore.refresh |
+| `panicCutNetwork` | Request.swift:236 | PanicStore.cutNetwork |
+| `panicRestoreNetwork` | Request.swift:238 | PanicStore.restore |
+| `panicStatus` | Request.swift:234 | PanicStore.refresh |
 | `permissionsAudit` | Request.swift:219 | PermissionsStore.refreshAudit |
 | `ping` | Request.swift:10 | — |
 | `posture` | Request.swift:96 | AppModel.loadPosture |
@@ -304,7 +306,7 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `privacyUpdateRequest` | Request.swift:159 | AppModel.updateRequest |
 | `purgeSnapshots` | Request.swift:94 | VaultStore.purgeLocalSnapshots |
 | `quarantinePath` | Request.swift:28 | AppModel.quarantineFile |
-| `report` | Request.swift:261 | AppModel.refresh, AppModel.openSectionLink |
+| `report` | Request.swift:264 | AppModel.refresh, AppModel.openSectionLink |
 | `reportFalsePositive` | Request.swift:34 | AppModel.reportFalsePositive |
 | `resolveAlert` | Request.swift:24 | AppModel.resolve, AppModel.resolveMany, BulkAlertsView, AlertDetailView |
 | `restore` | Request.swift:30 | AppModel.restore |
@@ -321,12 +323,12 @@ Compteurs : action 292, ipc 107, screen 21, sheet 13, tab 19, view 195
 | `spywareScan` | Request.swift:82 | AppModel.spywareScan |
 | `status` | Request.swift:12 | AppModel.refreshStatus |
 | `subscribe` | Request.swift:98 | — |
-| `torAddApp` | Request.swift:245 | TorStore.pickAndAdd |
-| `torDisable` | Request.swift:243 | TorStore.disable |
-| `torEnable` | Request.swift:241 | TorStore.enable |
-| `torRemoveApp` | Request.swift:247 | TorStore.remove |
-| `torStatus` | Request.swift:239 | TorStore.refresh |
-| `travelDisable` | Request.swift:227 | TravelStore.disable |
+| `torAddApp` | Request.swift:248 | TorStore.pickAndAdd |
+| `torDisable` | Request.swift:246 | TorStore.disable |
+| `torEnable` | Request.swift:244 | TorStore.enable |
+| `torRemoveApp` | Request.swift:250 | TorStore.remove |
+| `torStatus` | Request.swift:242 | TorStore.refresh |
+| `travelDisable` | Request.swift:230 | TravelStore.disable |
 | `travelEnable` | Request.swift:225 | TravelStore.enable |
 | `travelStatus` | Request.swift:223 | TravelStore.load |
 | `updateNow` | Request.swift:44 | AppModel.updateNow |

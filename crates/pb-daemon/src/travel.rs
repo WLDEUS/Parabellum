@@ -7,6 +7,10 @@
 //! `travel.block_all_incoming`). Disabling puts back only what travel mode changed: a setting you modified
 //! meanwhile keeps your value ([`plan_restore`]).
 //!
+//! High-risk mode ("Mode Haut risque", docs/HIGH-RISK.md) is a stricter level of the same mode, with the same
+//! snapshot: it also refuses every incoming connection and turns on the strict device protections. Going from
+//! travel to high risk keeps the values from before travel mode ([`plan_upgrade`]).
+//!
 //! AirDrop and Bluetooth are per-user / hardware settings: the app applies them as the user when it sees
 //! `StatusInfo::travel_active` change (see `TravelStore.swift`).
 //!
@@ -14,11 +18,13 @@
 //! DNS supervisor, pb-vpn, `socketfilterfw`) or fakes in tests.
 
 use crate::ctx::Ctx;
+use crate::devices::ConnectedKeyboards;
 use async_trait::async_trait;
-use pb_core::config::{Config, TravelConfig, VpnBackend, VpnMode};
+use pb_core::config::{Config, DevicesConfig, TravelConfig, VpnBackend, VpnMode};
 use pb_core::ipc::{ErrorCode, IpcError};
 use pb_core::model::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -35,8 +41,10 @@ pub const SUGGEST_DEDUPE_SECS: i64 = 86_400;
 // Settings & pure planning
 // ---------------------------------------------------------------------------------------------
 
-/// The settings travel mode touches. Firewall values are `None` when they could not be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The settings travel mode touches. `None` = not known: firewall values that could not be read, or device
+/// settings in a `travel.json` written before high-risk mode existed. An unknown value is never recorded as a
+/// change and never written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Settings {
     pub vpn_mode: VpnMode,
     pub kill_switch: bool,
@@ -44,6 +52,21 @@ pub struct Settings {
     pub firewall: Option<bool>,
     pub stealth: Option<bool>,
     pub block_all: Option<bool>,
+    // `[devices]`, only changed by high-risk mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_new_hid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_new_volumes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scan_volumes: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_new_hid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_other_usb: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_thunderbolt: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_network_interfaces: Option<bool>,
 }
 
 /// One setting.
@@ -55,6 +78,13 @@ pub enum Field {
     Firewall,
     Stealth,
     BlockAll,
+    BlockNewHid,
+    BlockNewVolumes,
+    ScanVolumes,
+    AlertNewHid,
+    AlertOtherUsb,
+    AlertThunderbolt,
+    AlertNetworkInterfaces,
 }
 
 /// Value of one setting (for generic comparisons).
@@ -65,13 +95,31 @@ pub enum Value {
 }
 
 impl Field {
-    pub const ALL: [Field; 6] = [
+    /// Device settings, only touched by high-risk mode.
+    pub const DEVICES: [Field; 7] = [
+        Field::BlockNewHid,
+        Field::BlockNewVolumes,
+        Field::ScanVolumes,
+        Field::AlertNewHid,
+        Field::AlertOtherUsb,
+        Field::AlertThunderbolt,
+        Field::AlertNetworkInterfaces,
+    ];
+
+    pub const ALL: [Field; 13] = [
         Field::VpnMode,
         Field::KillSwitch,
         Field::Dns,
         Field::Firewall,
         Field::Stealth,
         Field::BlockAll,
+        Field::BlockNewHid,
+        Field::BlockNewVolumes,
+        Field::ScanVolumes,
+        Field::AlertNewHid,
+        Field::AlertOtherUsb,
+        Field::AlertThunderbolt,
+        Field::AlertNetworkInterfaces,
     ];
 
     pub fn id(self) -> &'static str {
@@ -82,6 +130,13 @@ impl Field {
             Field::Firewall => "firewall",
             Field::Stealth => "stealth",
             Field::BlockAll => "block_all",
+            Field::BlockNewHid => "block_new_hid",
+            Field::BlockNewVolumes => "block_new_volumes",
+            Field::ScanVolumes => "scan_volumes",
+            Field::AlertNewHid => "alert_new_hid",
+            Field::AlertOtherUsb => "alert_other_usb",
+            Field::AlertThunderbolt => "alert_thunderbolt",
+            Field::AlertNetworkInterfaces => "alert_network_interfaces",
         }
     }
 
@@ -94,11 +149,77 @@ impl Field {
             Field::Firewall => "Coupe-feu de macOS activé",
             Field::Stealth => "Mode furtif du coupe-feu",
             Field::BlockAll => "Toutes les connexions entrantes bloquées",
+            Field::BlockNewHid => "Nouveaux claviers bloqués jusqu'à votre accord",
+            Field::BlockNewVolumes => "Nouveaux volumes externes démontés jusqu'à votre accord",
+            Field::ScanVolumes => "Analyse des volumes branchés",
+            Field::AlertNewHid => "Alerte pour chaque nouveau clavier ou périphérique de saisie",
+            Field::AlertOtherUsb => "Alerte pour chaque nouveau périphérique USB",
+            Field::AlertThunderbolt => "Alerte pour chaque nouveau périphérique Thunderbolt",
+            Field::AlertNetworkInterfaces => "Alerte pour chaque nouvelle interface réseau",
         }
     }
 }
 
+/// The `[devices]` option behind a field, if it is one.
+fn device_flag(c: &mut DevicesConfig, f: Field) -> Option<&mut bool> {
+    match f {
+        Field::BlockNewHid => Some(&mut c.block_new_hid),
+        Field::BlockNewVolumes => Some(&mut c.block_new_volumes),
+        Field::ScanVolumes => Some(&mut c.scan_volumes),
+        Field::AlertNewHid => Some(&mut c.alert_new_hid),
+        Field::AlertOtherUsb => Some(&mut c.alert_other_usb),
+        Field::AlertThunderbolt => Some(&mut c.alert_thunderbolt),
+        Field::AlertNetworkInterfaces => Some(&mut c.alert_network_interfaces),
+        Field::VpnMode
+        | Field::KillSwitch
+        | Field::Dns
+        | Field::Firewall
+        | Field::Stealth
+        | Field::BlockAll => None,
+    }
+}
+
 impl Settings {
+    /// Settings held by the configuration; the firewall ones are unknown.
+    pub fn from_config(cfg: &Config) -> Self {
+        let d = &cfg.devices;
+        Settings {
+            vpn_mode: cfg.vpn.mode,
+            kill_switch: cfg.vpn.kill_switch,
+            dns: cfg.dns.enabled,
+            firewall: None,
+            stealth: None,
+            block_all: None,
+            block_new_hid: Some(d.block_new_hid),
+            block_new_volumes: Some(d.block_new_volumes),
+            scan_volumes: Some(d.scan_volumes),
+            alert_new_hid: Some(d.alert_new_hid),
+            alert_other_usb: Some(d.alert_other_usb),
+            alert_thunderbolt: Some(d.alert_thunderbolt),
+            alert_network_interfaces: Some(d.alert_network_interfaces),
+        }
+    }
+
+    /// Turn an option on, unless its current value is unknown.
+    fn turn_on(&mut self, f: Field) {
+        let flag = match f {
+            Field::Firewall => &mut self.firewall,
+            Field::Stealth => &mut self.stealth,
+            Field::BlockAll => &mut self.block_all,
+            Field::BlockNewHid => &mut self.block_new_hid,
+            Field::BlockNewVolumes => &mut self.block_new_volumes,
+            Field::ScanVolumes => &mut self.scan_volumes,
+            Field::AlertNewHid => &mut self.alert_new_hid,
+            Field::AlertOtherUsb => &mut self.alert_other_usb,
+            Field::AlertThunderbolt => &mut self.alert_thunderbolt,
+            Field::AlertNetworkInterfaces => &mut self.alert_network_interfaces,
+            Field::KillSwitch => return self.kill_switch = true,
+            Field::Dns => return self.dns = true,
+            Field::VpnMode => return self.vpn_mode = VpnMode::Always,
+        };
+        *flag = flag.map(|_| true);
+    }
+
     pub fn get(&self, f: Field) -> Value {
         match f {
             Field::VpnMode => Value::Mode(self.vpn_mode),
@@ -107,6 +228,13 @@ impl Settings {
             Field::Firewall => Value::Flag(self.firewall),
             Field::Stealth => Value::Flag(self.stealth),
             Field::BlockAll => Value::Flag(self.block_all),
+            Field::BlockNewHid => Value::Flag(self.block_new_hid),
+            Field::BlockNewVolumes => Value::Flag(self.block_new_volumes),
+            Field::ScanVolumes => Value::Flag(self.scan_volumes),
+            Field::AlertNewHid => Value::Flag(self.alert_new_hid),
+            Field::AlertOtherUsb => Value::Flag(self.alert_other_usb),
+            Field::AlertThunderbolt => Value::Flag(self.alert_thunderbolt),
+            Field::AlertNetworkInterfaces => Value::Flag(self.alert_network_interfaces),
         }
     }
 
@@ -119,20 +247,40 @@ impl Settings {
             Field::Firewall => self.firewall = other.firewall,
             Field::Stealth => self.stealth = other.stealth,
             Field::BlockAll => self.block_all = other.block_all,
+            Field::BlockNewHid => self.block_new_hid = other.block_new_hid,
+            Field::BlockNewVolumes => self.block_new_volumes = other.block_new_volumes,
+            Field::ScanVolumes => self.scan_volumes = other.scan_volumes,
+            Field::AlertNewHid => self.alert_new_hid = other.alert_new_hid,
+            Field::AlertOtherUsb => self.alert_other_usb = other.alert_other_usb,
+            Field::AlertThunderbolt => self.alert_thunderbolt = other.alert_thunderbolt,
+            Field::AlertNetworkInterfaces => {
+                self.alert_network_interfaces = other.alert_network_interfaces
+            }
         }
     }
 
-    /// Settings that differ from `other`.
+    /// Settings that must change to become `other`; what `other` does not know is not a difference.
     pub fn diff(&self, other: &Settings) -> Vec<Field> {
         Field::ALL
             .into_iter()
-            .filter(|f| self.get(*f) != other.get(*f))
+            .filter(|f| self.get(*f) != other.get(*f) && other.get(*f) != Value::Flag(None))
             .collect()
     }
 }
 
+/// What high-risk mode must know before cutting something the user relies on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HighRiskInputs {
+    /// A VPN key (docs/VPN-KEY.md) is the VPN exit: it connects *to* this Mac.
+    pub vpn_key_exit: bool,
+    /// `None` = the device list could not be read.
+    pub keyboards: Option<ConnectedKeyboards>,
+    /// Unapproved external volumes mounted now: left alone, only named. `None` = could not be read.
+    pub mounted_volumes: Option<Vec<String>>,
+}
+
 /// Inputs of [`plan_enable`] that do not come from the current settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EnableOptions {
     /// A VPN is configured (profile imported, or a macOS VPN chosen for the external backend).
     pub vpn_usable: bool,
@@ -142,15 +290,117 @@ pub struct EnableOptions {
     /// armed later ([`Travel::arm`]) — DNS once Internet answers (after a captive portal login), the kill
     /// switch once the VPN has connected — so a portal page never becomes unreachable.
     pub defer_blocking: bool,
+    /// `Some` = high-risk mode.
+    pub high_risk: Option<HighRiskInputs>,
     /// The Tor mode is on: it excludes the VPN and needs DNS blocking, neither is touched.
     pub tor: bool,
 }
 
 pub const WARN_NO_VPN: &str = "VPN non configuré : importez un profil (ou choisissez un VPN de macOS) pour chiffrer le trafic. Le coupe-circuit n'a pas été activé pour ne pas couper Internet.";
-pub const WARN_TOR: &str = "Mode Tor actif : le VPN n'a pas été activé, les deux s'excluent.";
+pub const WARN_TOR: &str = "VPN non activé : le mode Tor était actif et les deux s'excluent. Si vous arrêtez le mode Tor, désactivez puis réactivez ce mode pour activer le VPN.";
 pub const WARN_FIREWALL_UNKNOWN: &str =
     "État du coupe-feu de macOS illisible : il n'a pas été modifié.";
 pub const WARN_DEFERRED: &str = "Blocage DNS activé dès qu'Internet répond (après l'éventuel portail de connexion du Wi-Fi), coupe-circuit dès que le VPN est connecté.";
+pub const WARN_BLOCK_ALL_UNKNOWN: &str = "Blocage de toutes les connexions entrantes non activé : son état est illisible dans le coupe-feu de macOS.";
+pub const WARN_VPN_KEY: &str = "Les connexions entrantes restent permises : la clé VPN choisie comme sortie doit pouvoir joindre ce Mac. Le coupe-feu et le mode furtif restent actifs.";
+pub const WARN_VPN_KEY_BLOCKED: &str = "Toutes les connexions entrantes étaient déjà bloquées et le restent : la clé VPN choisie comme sortie ne peut pas joindre ce Mac. Pour l'utiliser, désactivez ce mode (et « bloquer toutes les connexions entrantes »), puis réactivez-le.";
+pub const WARN_KEYBOARDS_UNKNOWN: &str = "Blocage des nouveaux claviers non activé : la liste des claviers branchés est illisible, vous risqueriez de ne plus pouvoir taper votre mot de passe.";
+pub const WARN_KEYBOARDS_UNKNOWN_ON: &str = "Blocage des nouveaux claviers déjà actif, il le reste, mais la liste des claviers branchés est illisible : vérifiez dans « Périphériques » que votre clavier est approuvé.";
+pub const WARN_NO_KEYBOARD: &str = "Blocage des nouveaux claviers non activé : ce Mac n'a pas de clavier intégré et aucun clavier approuvé n'est connecté. Connectez votre clavier (allumez-le s'il est sans fil), approuvez-le dans « Périphériques », puis activez de nouveau le mode Haut risque.";
+pub const WARN_NO_KEYBOARD_ON: &str = "Blocage des nouveaux claviers déjà actif, il le reste, mais aucun clavier approuvé n'est connecté : connectez le vôtre et approuvez-le dans « Périphériques ».";
+/// The last attempt to block these keyboards failed (names follow).
+const WARN_KEYBOARD_NOT_BLOCKED: &str =
+    "Clavier non approuvé que Parabellum n'a pas pu bloquer, il reste utilisable :";
+pub const WARN_VOLUMES_UNKNOWN: &str =
+    "Liste des volumes branchés illisible : un volume non approuvé déjà monté reste accessible.";
+
+/// Device names quoted in a warning at most: they come from the devices.
+const MAX_NAMED: usize = 3;
+
+fn quoted_names(names: &[String]) -> String {
+    let mut s = names
+        .iter()
+        .take(MAX_NAMED)
+        .map(|n| format!("« {n} »"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > MAX_NAMED {
+        s.push_str(&format!(" et {} autre(s)", names.len() - MAX_NAMED));
+    }
+    s
+}
+
+/// The strict part of high-risk mode. An option already on is never turned off here: enabling needs no
+/// administrator approval, so it must not lower anything; the warning then says what it implies.
+fn plan_high_risk(t: &mut Settings, warnings: &mut Vec<String>, inputs: &HighRiskInputs) {
+    if t.firewall.is_some() {
+        let already = t.block_all == Some(true);
+        match (inputs.vpn_key_exit, already) {
+            (true, true) => warnings.push(WARN_VPN_KEY_BLOCKED.to_string()),
+            (true, false) => warnings.push(WARN_VPN_KEY.to_string()),
+            (false, _) if t.block_all.is_none() => {
+                warnings.push(WARN_BLOCK_ALL_UNKNOWN.to_string())
+            }
+            (false, _) => t.turn_on(Field::BlockAll),
+        }
+    }
+    // The Mac must not end up without a keyboard that types: after a restart, the only one of a desktop Mac
+    // would be blocked before the password is entered.
+    let hid_on = t.block_new_hid == Some(true);
+    let block_hid = match &inputs.keyboards {
+        None => {
+            let w = if hid_on {
+                WARN_KEYBOARDS_UNKNOWN_ON
+            } else {
+                WARN_KEYBOARDS_UNKNOWN
+            };
+            warnings.push(w.to_string());
+            false
+        }
+        Some(k) if k.unapproved.is_empty() => {
+            if !k.built_in && !k.approved_names.is_empty() {
+                warnings.push(format!(
+                    "Ce Mac n'a pas de clavier intégré : pour taper, vous dépendez de {}, déjà approuvé. Vérifiez que c'est bien votre clavier (certaines souris se présentent aussi comme un clavier) : tant qu'il est connecté, les nouveaux claviers sont bloqués.",
+                    quoted_names(&k.approved_names)
+                ));
+            }
+            // "Nothing unapproved" may only mean that the user's keyboard is asleep.
+            if !k.can_type() {
+                let w = if hid_on {
+                    WARN_NO_KEYBOARD_ON
+                } else {
+                    WARN_NO_KEYBOARD
+                };
+                warnings.push(w.to_string());
+            }
+            k.can_type()
+        }
+        Some(k) => {
+            let names = quoted_names(&k.unapproved);
+            warnings.push(if k.built_in {
+                format!("Clavier non approuvé : {names}. Sans votre accord dans « Périphériques », il sera bloqué à sa prochaine connexion ou au redémarrage du Mac.")
+            } else if hid_on {
+                format!("Blocage des nouveaux claviers déjà actif, il le reste : {names} n'est pas approuvé et peut être bloqué à sa prochaine connexion si un autre clavier est connecté. Approuvez votre clavier dans « Périphériques ».")
+            } else {
+                format!("Blocage des nouveaux claviers non activé : ce Mac n'a pas de clavier intégré et {names} n'est pas approuvé, vous ne pourriez plus taper votre mot de passe après un redémarrage. Approuvez votre clavier dans « Périphériques », puis activez de nouveau le mode Haut risque.")
+            });
+            k.built_in
+        }
+    };
+    for f in Field::DEVICES {
+        if f != Field::BlockNewHid || block_hid {
+            t.turn_on(f);
+        }
+    }
+    match &inputs.mounted_volumes {
+        None => warnings.push(WARN_VOLUMES_UNKNOWN.to_string()),
+        Some(v) if v.is_empty() => {}
+        Some(v) => warnings.push(format!(
+            "Déjà monté et non approuvé, resté accessible : {}. Éjectez ce que vous ne connaissez pas.",
+            quoted_names(v)
+        )),
+    }
+}
 
 /// Target settings of travel mode, with French warnings for what is left out.
 pub fn plan_enable(current: &Settings, opts: &EnableOptions) -> (Settings, Vec<String>) {
@@ -170,17 +420,46 @@ pub fn plan_enable(current: &Settings, opts: &EnableOptions) -> (Settings, Vec<S
         warnings.push(WARN_DEFERRED.to_string());
     }
     if current.firewall.is_some() {
-        t.firewall = Some(true);
-        if current.stealth.is_some() {
-            t.stealth = Some(true);
-        }
-        if opts.block_all && current.block_all.is_some() {
-            t.block_all = Some(true);
+        t.turn_on(Field::Firewall);
+        t.turn_on(Field::Stealth);
+        // High-risk mode decides by itself (it has an exception).
+        if opts.block_all && opts.high_risk.is_none() {
+            t.turn_on(Field::BlockAll);
         }
     } else {
         warnings.push(WARN_FIREWALL_UNKNOWN.to_string());
     }
+    if let Some(inputs) = &opts.high_risk {
+        plan_high_risk(&mut t, &mut warnings, inputs);
+    }
     (t, warnings)
+}
+
+/// `before` / `applied` to record when enabling over a mode that is already on (`old_before`, `old_applied`),
+/// so that disabling restores what the user had before the *first* one. A setting still as the mode left it
+/// keeps its original value; one the mode had not changed, or that was changed by hand since, starts again from
+/// its current value. An unreadable current value counts as unchanged, as in [`plan_restore`].
+///
+/// Saved before anything is applied, the result is right at any point if the daemon dies: a field is then
+/// either already at `applied` (goes back to `before`) or still at its current value, which is either `before`
+/// (nothing to do) or the previous `applied`, equal to `target` because a target never lowers what is on.
+pub fn plan_upgrade(
+    old_before: &Settings,
+    old_applied: &Settings,
+    current: &Settings,
+    target: &Settings,
+) -> (Settings, Settings) {
+    let (mut before, mut applied) = (*current, *target);
+    for f in old_before.diff(old_applied) {
+        let c = current.get(f);
+        if c == Value::Flag(None) {
+            before.take(f, old_before);
+            applied.take(f, old_applied);
+        } else if c == old_applied.get(f) {
+            before.take(f, old_before);
+        }
+    }
+    (before, applied)
 }
 
 /// What disabling must set: for every setting travel mode changed, the value from before, unless it was
@@ -196,8 +475,9 @@ pub fn plan_restore(
     let mut kept = Vec::new();
     for f in Field::ALL {
         let (b, a, c) = (before.get(f), applied.get(f), current.get(f));
-        if b == a || c == b {
-            // Not changed by travel mode, or already back to its previous value.
+        let unknown = Value::Flag(None);
+        if b == a || c == b || b == unknown || a == unknown {
+            // Not changed by travel mode, already back to its previous value, or never known.
             continue;
         }
         let for_tor = tor && matches!(f, Field::VpnMode | Field::KillSwitch | Field::Dns);
@@ -227,6 +507,72 @@ pub fn not_in_force(before: &Settings, applied: &Settings, now: &Settings) -> Ve
         .into_iter()
         .filter(|f| now.get(*f) != applied.get(*f) && now.get(*f) != Value::Flag(None))
         .collect()
+}
+
+impl Settings {
+    /// The setting is as high-risk mode wants it.
+    fn is_strict(&self, f: Field) -> bool {
+        matches!(
+            self.get(f),
+            Value::Mode(VpnMode::Always) | Value::Flag(Some(true))
+        )
+    }
+}
+
+/// What high-risk mode deliberately leaves out, each time with a warning. A setting that could not be read is
+/// not one: once readable, it is expected to be on.
+fn announced_exceptions(opts: &EnableOptions, target: &Settings) -> Vec<Field> {
+    let Some(inputs) = &opts.high_risk else {
+        return Vec::new();
+    };
+    let mut v = Vec::new();
+    if !opts.vpn_usable || opts.tor {
+        v.extend([Field::VpnMode, Field::KillSwitch]);
+    }
+    if inputs.vpn_key_exit {
+        v.push(Field::BlockAll);
+    }
+    if !target.is_strict(Field::BlockNewHid) {
+        v.push(Field::BlockNewHid);
+    }
+    v
+}
+
+/// Difference between what a mode promises and what is in force.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Gaps {
+    /// Off, or changed.
+    pub off: Vec<Field>,
+    /// Cannot be read: neither on nor off is known.
+    pub unknown: Vec<Field>,
+}
+
+/// Travel mode answers for what it changed; high-risk mode for its whole strict target, even what was already
+/// on before, except what it announced it leaves out. `observed`: the system has been read since the last
+/// change; until then, an unknown value means nothing.
+pub fn gaps(snap: &Snapshot, now: &Settings, observed: bool) -> Gaps {
+    let changed = not_in_force(&snap.before, &snap.applied, now);
+    if !snap.high_risk {
+        return Gaps {
+            off: changed,
+            unknown: Vec::new(),
+        };
+    }
+    let mut g = Gaps::default();
+    for f in Field::ALL {
+        if snap.is_exception(f) {
+            if changed.contains(&f) {
+                g.off.push(f);
+            }
+        } else if now.get(f) == Value::Flag(None) {
+            if observed {
+                g.unknown.push(f);
+            }
+        } else if !now.is_strict(f) {
+            g.off.push(f);
+        }
+    }
+    g
 }
 
 /// What to do when the current network changes.
@@ -270,6 +616,9 @@ pub struct Snapshot {
     pub since: i64,
     #[serde(default)]
     pub automatic: bool,
+    /// The stricter level is on.
+    #[serde(default)]
+    pub high_risk: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -284,6 +633,25 @@ pub struct Snapshot {
     pub pending_dns: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending_kill_switch: bool,
+    /// Ids of the settings that high-risk mode left out on purpose (see [`announced_exceptions`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Vec<String>>,
+}
+
+impl Snapshot {
+    /// High-risk mode said it does not (yet) turn this one on.
+    fn is_exception(&self, f: Field) -> bool {
+        match f {
+            Field::Dns if self.pending_dns => return true,
+            Field::KillSwitch if self.pending_kill_switch => return true,
+            _ => {}
+        }
+        match &self.exceptions {
+            Some(ids) => ids.iter().any(|id| id == f.id()),
+            // Written before exceptions were recorded.
+            None => !self.applied.is_strict(f),
+        }
+    }
 }
 
 /// A network as seen in the VPN status.
@@ -301,6 +669,8 @@ pub trait TravelBackend: Send + Sync {
     async fn read(&self) -> Settings;
     /// A VPN is configured.
     async fn vpn_usable(&self) -> bool;
+    /// What high-risk mode must know (read when enabling it).
+    async fn high_risk_inputs(&self) -> HighRiskInputs;
     /// The Tor mode is on.
     async fn tor_active(&self) -> bool {
         false
@@ -320,6 +690,10 @@ pub struct Travel {
     network: Mutex<Option<SeenNetwork>>,
     message: Mutex<Option<String>>,
     observation: Mutex<Observation>,
+    /// Unapproved keyboards that could not be blocked: id, name.
+    unblocked_keyboards: Mutex<BTreeMap<String, String>>,
+    /// State at the last status push.
+    pushed: Mutex<TravelStatus>,
 }
 
 /// Last [`Observed`] and when the firewall was read. `generation` changes with every enable / arm /
@@ -352,6 +726,8 @@ impl Travel {
             network: Mutex::new(None),
             message: Mutex::new(None),
             observation: Mutex::default(),
+            unblocked_keyboards: Mutex::default(),
+            pushed: Mutex::default(),
         }
     }
 
@@ -369,23 +745,43 @@ impl Travel {
         }
     }
 
-    /// [`Travel::status`] corrected with the settings in force now: what is no longer applied leaves
-    /// `changes` and becomes a warning. The snapshot (what disabling restores) is not touched.
-    pub fn status_now(&self, now: &Settings) -> TravelStatus {
+    /// Outcome of the last attempt to block a keyboard: `failed` = its name, `None` = blocked, approved or gone.
+    /// Returns whether that is news.
+    pub fn note_keyboard_block(&self, id: &str, failed: Option<String>) -> bool {
+        let mut m = lock(&self.unblocked_keyboards);
+        match failed {
+            Some(name) => m.insert(id.to_string(), name.clone()) != Some(name),
+            None => m.remove(id).is_some(),
+        }
+    }
+
+    /// [`Travel::status`] corrected with the settings in force now (`observed`: see [`gaps`]): what is no longer
+    /// applied, or cannot be checked, leaves `changes` and becomes a warning. The snapshot (what disabling
+    /// restores) is not touched.
+    pub fn status_now(&self, now: &Settings, observed: bool) -> TravelStatus {
         let mut st = self.status();
         // Being changed right now: `now` is neither the old state nor the new one.
         if self.op.try_lock().is_err() {
             return st;
         }
-        let Some((before, applied)) = lock(&self.snapshot).as_ref().map(|s| (s.before, s.applied))
+        let Some(g) = lock(&self.snapshot)
+            .as_ref()
+            .map(|s| gaps(s, now, observed))
         else {
             return st;
         };
-        for f in not_in_force(&before, &applied, now) {
-            st.changes.retain(|c| c.id != f.id());
-            st.warnings.push(format!("Plus en vigueur : {}", f.label()));
+        for (fields, what) in [(g.off, "Plus en vigueur"), (g.unknown, "Non vérifiable")] {
+            for f in fields {
+                st.changes.retain(|c| c.id != f.id());
+                st.warnings.push(format!("{what} : {}", f.label()));
+            }
         }
         st
+    }
+
+    /// The stricter level is on.
+    pub fn is_high_risk(&self) -> bool {
+        lock(&self.snapshot).as_ref().is_some_and(|s| s.high_risk)
     }
 
     pub fn is_active(&self) -> bool {
@@ -399,9 +795,11 @@ impl Travel {
     pub fn status(&self) -> TravelStatus {
         let untrusted_network = lock(&self.network).as_ref().is_some_and(|n| !n.trusted);
         let message = lock(&self.message).clone();
+        let unblocked: Vec<String> = lock(&self.unblocked_keyboards).values().cloned().collect();
         match lock(&self.snapshot).as_ref() {
             Some(s) => TravelStatus {
                 active: true,
+                high_risk: s.high_risk,
                 since: Some(s.since),
                 automatic: s.automatic,
                 network: s.network.clone(),
@@ -414,7 +812,16 @@ impl Travel {
                         label: f.label().into(),
                     })
                     .collect(),
-                warnings: s.warnings.clone(),
+                warnings: {
+                    let mut w = s.warnings.clone();
+                    if s.high_risk && !unblocked.is_empty() {
+                        w.push(format!(
+                            "{WARN_KEYBOARD_NOT_BLOCKED} {}. Débranchez-le s'il n'est pas à vous.",
+                            quoted_names(&unblocked)
+                        ));
+                    }
+                    w
+                },
                 message,
                 untrusted_network,
             },
@@ -447,7 +854,7 @@ impl Travel {
         }
     }
 
-    /// Enable (no-op when already on).
+    /// Enable travel mode with the default options.
     pub async fn enable(
         &self,
         b: &dyn TravelBackend,
@@ -455,22 +862,10 @@ impl Travel {
         network: Option<SeenNetwork>,
         now: i64,
     ) -> Result<TravelStatus, String> {
-        let _op = self.op.lock().await;
-        if self.is_active() {
-            return Ok(self.status());
-        }
-        let current = b.read().await;
-        let opts = EnableOptions {
-            vpn_usable: b.vpn_usable().await,
-            block_all: false,
-            defer_blocking: automatic,
-            tor: b.tor_active().await,
-        };
-        self.enable_with(b, current, opts, automatic, network, now)
-            .await
+        self.enable_opts(b, false, automatic, network, now).await
     }
 
-    /// Same as [`Travel::enable`] with explicit options (`block_all`).
+    /// Enable travel mode (no-op when already on, in particular at the high-risk level: never lowered here).
     pub async fn enable_opts(
         &self,
         b: &dyn TravelBackend,
@@ -483,33 +878,58 @@ impl Travel {
         if self.is_active() {
             return Ok(self.status());
         }
-        let current = b.read().await;
         let opts = EnableOptions {
             vpn_usable: b.vpn_usable().await,
             block_all,
             defer_blocking: automatic,
             tor: b.tor_active().await,
+            high_risk: None,
         };
-        self.enable_with(b, current, opts, automatic, network, now)
-            .await
+        self.enable_with(b, opts, automatic, network, now).await
     }
 
+    /// Enable high-risk mode, always by hand: from nothing, over travel mode (upgraded in place), or again
+    /// (repairs what is no longer in force, takes into account a keyboard approved since). The boolean says
+    /// whether the level has just changed.
+    pub async fn enable_high_risk(
+        &self,
+        b: &dyn TravelBackend,
+        network: Option<SeenNetwork>,
+        now: i64,
+    ) -> Result<(TravelStatus, bool), String> {
+        let _op = self.op.lock().await;
+        let was_on = self.is_high_risk();
+        let tor = b.tor_active().await;
+        let mut inputs = b.high_risk_inputs().await;
+        // The keys are paused by the Tor mode: nothing to leave open for one.
+        inputs.vpn_key_exit &= !tor;
+        let opts = EnableOptions {
+            vpn_usable: b.vpn_usable().await,
+            tor,
+            high_risk: Some(inputs),
+            ..Default::default()
+        };
+        let status = self.enable_with(b, opts, false, network, now).await?;
+        Ok((status, !was_on))
+    }
+
+    /// Plan, save, apply, record. `op` is held by the caller.
     async fn enable_with(
         &self,
         b: &dyn TravelBackend,
-        current: Settings,
         opts: EnableOptions,
         automatic: bool,
         network: Option<SeenNetwork>,
         now: i64,
     ) -> Result<TravelStatus, String> {
+        let current = b.read().await;
         let (target, mut warnings) = plan_enable(&current, &opts);
-        // Saved first: whatever happens next, disabling knows what to put back.
         let mut snap = Snapshot {
             since: now,
             automatic,
+            high_risk: opts.high_risk.is_some(),
             network_id: network.as_ref().map(|n| n.id.clone()),
-            network: network.as_ref().map(|n| n.name.clone()),
+            network: network.map(|n| n.name),
             before: current,
             applied: target,
             warnings: warnings.clone(),
@@ -518,16 +938,45 @@ impl Travel {
                 && opts.vpn_usable
                 && !opts.tor
                 && !target.kill_switch,
+            exceptions: opts.high_risk.is_some().then(|| {
+                announced_exceptions(&opts, &target)
+                    .into_iter()
+                    .map(|f| f.id().to_string())
+                    .collect()
+            }),
         };
+        let previous = lock(&self.snapshot).clone();
+        if let Some(old) = previous {
+            (snap.before, snap.applied) =
+                plan_upgrade(&old.before, &old.applied, &current, &target);
+            // Still the same episode for the user.
+            snap.since = old.since;
+            if old.network_id.is_some() {
+                (snap.network_id, snap.network) = (old.network_id, old.network);
+            }
+            // Armed now, but still pending until it is known to have worked: `arm` tries again.
+            snap.pending_dns |= old.pending_dns;
+            snap.pending_kill_switch |= old.pending_kill_switch && opts.vpn_usable && !opts.tor;
+        }
+        // Saved first: whatever happens next, disabling knows what to put back.
         self.save(Some(&snap))
             .map_err(|e| format!("enregistrement de l'état du mode Voyage impossible : {e}"))?;
         *lock(&self.snapshot) = Some(snap.clone());
         warnings.extend(b.apply(&current, &target).await);
-        // Record what really changed (a failed step must not be "restored" later).
+        // Record what really changed (a failed step must not be "restored" later). A value that cannot be
+        // read back is not a failure: it stays recorded, to be restored.
         let achieved = b.read().await;
-        for f in current.diff(&target) {
-            if achieved.get(f) != target.get(f) {
+        for f in target.diff(&achieved) {
+            if current.get(f) != target.get(f) {
                 snap.applied.take(f, &achieved);
+            }
+        }
+        snap.pending_dns &= !achieved.dns;
+        snap.pending_kill_switch &= !achieved.kill_switch;
+        if snap.pending_dns || snap.pending_kill_switch {
+            let deferred = WARN_DEFERRED.to_string();
+            if !warnings.contains(&deferred) {
+                warnings.push(deferred);
             }
         }
         snap.warnings = warnings;
@@ -540,7 +989,7 @@ impl Travel {
         if snap.applied.vpn_mode == VpnMode::Always && opts.vpn_usable && !opts.tor {
             b.connect_vpn().await;
         }
-        tracing::info!(automatic, changes = ?snap.before.diff(&snap.applied), "travel mode enabled");
+        tracing::info!(automatic, high_risk = snap.high_risk, changes = ?snap.before.diff(&snap.applied), "travel mode enabled");
         Ok(self.status())
     }
 
@@ -740,6 +1189,11 @@ async fn update_config(ctx: &Arc<Ctx>, f: impl FnOnce(&mut Config)) -> Result<Co
         .map_err(|e| e.message)
 }
 
+/// The VPN exit is this key, and it can still connect: one that expired or was used up stays chosen.
+fn is_live_exit(k: &VpnKeyInfo, now: i64) -> bool {
+    k.in_use && (k.connected || (k.used_at.is_none() && k.expires_at > now))
+}
+
 /// Production backend.
 pub struct DaemonBackend {
     ctx: Weak<Ctx>,
@@ -757,14 +1211,7 @@ impl DaemonBackend {
 impl TravelBackend for DaemonBackend {
     async fn read(&self) -> Settings {
         let Some(ctx) = self.ctx.upgrade() else {
-            return Settings {
-                vpn_mode: VpnMode::Off,
-                kill_switch: false,
-                dns: false,
-                firewall: None,
-                stealth: None,
-                block_all: None,
-            };
+            return Settings::default();
         };
         let cfg = ctx.config();
         let (firewall, stealth, block_all) = tokio::join!(
@@ -773,12 +1220,10 @@ impl TravelBackend for DaemonBackend {
             fw_get(FwSetting::BlockAll)
         );
         Settings {
-            vpn_mode: cfg.vpn.mode,
-            kill_switch: cfg.vpn.kill_switch,
-            dns: cfg.dns.enabled,
             firewall,
             stealth,
             block_all,
+            ..Settings::from_config(&cfg)
         }
     }
 
@@ -796,9 +1241,29 @@ impl TravelBackend for DaemonBackend {
         }
     }
 
+    async fn high_risk_inputs(&self) -> HighRiskInputs {
+        let Some(ctx) = self.ctx.upgrade() else {
+            return HighRiskInputs::default();
+        };
+        let vpn_key_exit = ctx.config().vpn.backend == VpnBackend::SingBox
+            && match crate::vpn::service(&ctx) {
+                Ok(v) => {
+                    let now = pb_core::now_ts();
+                    let keys = v.key_status().await.keys;
+                    keys.iter().any(|k| is_live_exit(k, now))
+                }
+                Err(_) => false,
+            };
+        HighRiskInputs {
+            vpn_key_exit,
+            keyboards: crate::devices::connected_keyboards(&ctx).await,
+            mounted_volumes: crate::devices::unapproved_volumes(&ctx).await,
+        }
+    }
+
     async fn tor_active(&self) -> bool {
         let ctx = self.ctx.upgrade();
-        ctx.is_some_and(|ctx| ctx.config().tor.enabled)
+        ctx.is_some_and(|ctx| crate::tor::excludes_vpn(&ctx))
     }
 
     async fn apply(&self, current: &Settings, target: &Settings) -> Vec<String> {
@@ -810,7 +1275,7 @@ impl TravelBackend for DaemonBackend {
         // The Tor mode may have been turned on since the plan was made: not while DNS and VPN change.
         let exclusion = ctx.tor.exclusion.lock().await;
         let mut target = *target;
-        if ctx.config().tor.enabled
+        if crate::tor::excludes_vpn(&ctx)
             && (target.dns, target.vpn_mode, target.kill_switch)
                 != (current.dns, current.vpn_mode, current.kill_switch)
         {
@@ -832,14 +1297,34 @@ impl TravelBackend for DaemonBackend {
                 Err(e) => warnings.push(format!("Blocage DNS non modifié : {e}")),
             }
         }
-        if (target.vpn_mode, target.kill_switch, dns)
-            != (current.vpn_mode, current.kill_switch, current.dns)
-        {
-            let (mode, ks) = (target.vpn_mode, target.kill_switch);
+        // Only the fields that differ: the others may be edited by the user right now.
+        let devices: Vec<(Field, bool)> = current
+            .diff(&target)
+            .into_iter()
+            .filter_map(|f| match target.get(f) {
+                Value::Flag(Some(on)) if Field::DEVICES.contains(&f) => Some((f, on)),
+                _ => None,
+            })
+            .collect();
+        let mode = (target.vpn_mode != current.vpn_mode).then_some(target.vpn_mode);
+        let kill_switch = (target.kill_switch != current.kill_switch).then_some(target.kill_switch);
+        let dns = (dns != current.dns).then_some(dns);
+        if mode.is_some() || kill_switch.is_some() || dns.is_some() || !devices.is_empty() {
             if let Err(e) = update_config(&ctx, |c| {
-                c.vpn.mode = mode;
-                c.vpn.kill_switch = ks;
-                c.dns.enabled = dns;
+                if let Some(m) = mode {
+                    c.vpn.mode = m;
+                }
+                if let Some(ks) = kill_switch {
+                    c.vpn.kill_switch = ks;
+                }
+                if let Some(on) = dns {
+                    c.dns.enabled = on;
+                }
+                for (f, on) in devices {
+                    if let Some(flag) = device_flag(&mut c.devices, f) {
+                        *flag = on;
+                    }
+                }
             })
             .await
             {
@@ -896,14 +1381,24 @@ pub fn status(ctx: &Ctx) -> TravelStatus {
     // Stealth and "block all" do nothing while the firewall itself is off.
     let fw_off = seen.is_some_and(|o| o.firewall == Some(false));
     let fw = |v: Option<bool>| if fw_off { Some(false) } else { v };
-    ctx.travel.status_now(&Settings {
-        vpn_mode: cfg.vpn.mode,
-        kill_switch: cfg.vpn.kill_switch,
+    let now = Settings {
         dns: cfg.dns.enabled && ctx.dns_paused().is_none() && seen.is_none_or(|o| o.dns_running),
         firewall: seen.and_then(|o| o.firewall),
         stealth: fw(seen.and_then(|o| o.stealth)),
         block_all: fw(seen.and_then(|o| o.block_all)),
-    })
+        ..Settings::from_config(&cfg)
+    };
+    ctx.travel.status_now(&now, seen.is_some())
+}
+
+/// The state to show changed since the last call, for example a protection found off. `StatusInfo` does not hold
+/// it: the app reads it again when a status is pushed.
+pub fn has_news(ctx: &Ctx) -> bool {
+    let now = status(ctx);
+    let mut last = lock(&ctx.travel.pushed);
+    let news = *last != now;
+    *last = now;
+    news
 }
 
 /// The firewall is read again at most this often while travel mode is on.
@@ -950,6 +1445,32 @@ pub async fn enable(ctx: &Arc<Ctx>, automatic: bool) -> Result<TravelStatus, Ipc
         .map_err(internal);
     ctx.status_dirty.notify_one();
     r.map(|_| status(ctx))
+}
+
+/// `high_risk_enable`.
+pub async fn enable_high_risk(ctx: &Arc<Ctx>) -> Result<TravelStatus, IpcError> {
+    let b = DaemonBackend::new(ctx);
+    let net = ctx.travel.current_network();
+    let r = ctx
+        .travel
+        .enable_high_risk(&b, net, pb_core::now_ts())
+        .await
+        .map_err(internal);
+    ctx.status_dirty.notify_one();
+    let (_, raised) = r?;
+    if raised {
+        // The app needs no password for it: the user must know if another program asked.
+        let a = crate::actions::alert(
+            AlertKind::Network,
+            Severity::Medium,
+            "Mode Haut risque activé",
+            "Les connexions entrantes et les nouveaux appareils USB sont restreints. Si ce n'est pas vous qui \
+             l'avez activé, ou pour revenir à vos réglages d'avant, désactivez-le depuis Parabellum (écran VPN) \
+             ou avec « parabellum high-risk off » (mot de passe administrateur demandé).",
+        );
+        crate::actions::raise_alert(ctx, a, None).await;
+    }
+    Ok(status(ctx))
 }
 
 /// `travel_disable`.
@@ -1000,7 +1521,7 @@ pub fn on_vpn_status(ctx: &Arc<Ctx>, status: &VpnStatus) {
             tokio::spawn(async move {
                 match enable(&ctx, true).await {
                     Ok(_) => {
-                        let text = if ctx.config().tor.enabled {
+                        let text = if crate::tor::excludes_vpn(&ctx) {
                             format!(
                                 "Le réseau « {} » n'est pas approuvé : le coupe-feu furtif est actif. Le VPN reste \
                                  coupé, car le mode Tor est activé. Désactivez le mode Voyage depuis Parabellum à \
@@ -1118,7 +1639,7 @@ async fn suggest(ctx: &Arc<Ctx>, net: &SeenNetwork) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     fn home() -> Settings {
         Settings {
@@ -1128,6 +1649,7 @@ mod tests {
             firewall: Some(false),
             stealth: Some(false),
             block_all: Some(false),
+            ..Settings::from_config(&Config::default())
         }
     }
 
@@ -1135,7 +1657,9 @@ mod tests {
     struct Fake {
         s: Mutex<Settings>,
         vpn: bool,
+        inputs: HighRiskInputs,
         fail_dns: bool,
+        tor: AtomicBool,
         connects: AtomicU32,
     }
 
@@ -1144,7 +1668,13 @@ mod tests {
             Self {
                 s: Mutex::new(s),
                 vpn,
+                inputs: HighRiskInputs {
+                    vpn_key_exit: false,
+                    keyboards: keyboards(true, &[]),
+                    mounted_volumes: Some(vec![]),
+                },
                 fail_dns: false,
+                tor: AtomicBool::new(false),
                 connects: AtomicU32::new(0),
             }
         }
@@ -1163,6 +1693,12 @@ mod tests {
         }
         async fn vpn_usable(&self) -> bool {
             self.vpn
+        }
+        async fn high_risk_inputs(&self) -> HighRiskInputs {
+            self.inputs.clone()
+        }
+        async fn tor_active(&self) -> bool {
+            self.tor.load(Ordering::SeqCst)
         }
         async fn apply(&self, current: &Settings, target: &Settings) -> Vec<String> {
             let mut w = vec![];
@@ -1454,14 +1990,14 @@ mod tests {
         let t = Travel::new(d.path());
         let fake = Fake::new(home(), true);
         t.enable(&fake, false, net(), 1).await.unwrap();
-        assert_eq!(t.status_now(&fake.get()), t.status());
+        assert_eq!(t.status_now(&fake.get(), true), t.status());
         let saved = std::fs::read(d.path().join(STATE_FILE)).unwrap();
         // DNS switched off, firewall unreadable, "block all" (never changed by travel mode) different.
         let mut now = fake.get();
         now.dns = false;
         now.firewall = None;
         now.block_all = Some(true);
-        let st = t.status_now(&now);
+        let st = t.status_now(&now, true);
         assert!(st.active);
         assert!(!st.changes.iter().any(|c| c.id == "dns"));
         assert_eq!(st.changes.len(), 4);
@@ -1471,7 +2007,76 @@ mod tests {
         assert_eq!(std::fs::read(d.path().join(STATE_FILE)).unwrap(), saved);
         // Half-way through a change: the snapshot as it is.
         let _op = t.op.lock().await;
-        assert_eq!(t.status_now(&now), t.status());
+        assert_eq!(t.status_now(&now, true), t.status());
+    }
+
+    #[tokio::test]
+    async fn high_risk_answers_for_its_whole_target() {
+        let warnings = |st: &TravelStatus, what: &str| {
+            st.warnings.iter().filter(|w| w.starts_with(what)).count()
+        };
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        // Already strict before: nothing is "changed", all is expected.
+        let mut start = home();
+        start.scan_volumes = Some(true);
+        start.firewall = Some(true);
+        let fake = Fake::new(start, true);
+        t.enable_high_risk(&fake, None, 1).await.unwrap();
+        assert!(t.is_high_risk());
+        assert_eq!(t.status_now(&fake.get(), true), t.status());
+        let mut now = fake.get();
+        now.scan_volumes = Some(false);
+        now.firewall = Some(false);
+        let st = t.status_now(&now, true);
+        assert_eq!(warnings(&st, "Plus en vigueur : "), 2, "{:?}", st.warnings);
+        // Unreadable: said and not ticked, but not before the first reading.
+        let mut now = fake.get();
+        (now.firewall, now.stealth, now.block_all) = (None, None, None);
+        assert_eq!(t.status_now(&now, false), t.status());
+        let st = t.status_now(&now, true);
+        assert_eq!(warnings(&st, "Non vérifiable : "), 3, "{:?}", st.warnings);
+        assert!(!st.changes.iter().any(|c| c.id == "block_all"));
+
+        // Announced exceptions are not repeated; the rest still is.
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut fake = Fake::new(home(), false);
+        fake.inputs.vpn_key_exit = true;
+        fake.inputs.keyboards = keyboards(false, &[]);
+        t.enable_high_risk(&fake, None, 1).await.unwrap();
+        let t = Travel::new(d.path());
+        assert_eq!(t.status_now(&fake.get(), true), t.status());
+        fake.set(|s| s.block_new_volumes = Some(false));
+        let st = t.status_now(&fake.get(), true);
+        assert_eq!(warnings(&st, "Plus en vigueur : "), 1);
+        // Unreadable when enabling, off once readable: not an exception.
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut blind = home();
+        (blind.firewall, blind.stealth, blind.block_all) = (None, None, None);
+        let fake = Fake::new(blind, true);
+        t.enable_high_risk(&fake, None, 1).await.unwrap();
+        fake.set(|s| s.firewall = Some(false));
+        let st = t.status_now(&fake.get(), true);
+        assert_eq!(warnings(&st, "Plus en vigueur : "), 1);
+        assert_eq!(warnings(&st, "Non vérifiable : "), 2);
+    }
+
+    #[tokio::test]
+    async fn keyboard_that_could_not_be_blocked_is_said() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let fake = Fake::new(home(), true);
+        assert!(t.note_keyboard_block("hid:1", Some("Clé".into())));
+        assert!(!t.note_keyboard_block("hid:1", Some("Clé".into())));
+        t.enable(&fake, false, None, 1).await.unwrap();
+        assert!(t.status().warnings.is_empty(), "travel mode blocks none");
+        t.enable_high_risk(&fake, None, 2).await.unwrap();
+        let w = t.status().warnings;
+        assert!(w.len() == 1 && w[0].contains("« Clé »") && w[0].contains("utilisable"));
+        assert!(t.note_keyboard_block("hid:1", None));
+        assert!(t.status().warnings.is_empty());
     }
 
     #[tokio::test]
@@ -1493,6 +2098,484 @@ mod tests {
         let current = lock(&t.observation).generation;
         t.note_observed(current, seen, std::time::Instant::now());
         assert_eq!(lock(&t.observation).last.unwrap().0, seen);
+    }
+
+    /// The strict options once high-risk mode is on, everything else as `plan_enable` sets it.
+    fn assert_strict(s: &Settings) {
+        assert_eq!(s.vpn_mode, VpnMode::Always);
+        assert!(s.kill_switch && s.dns);
+        for f in [Field::Firewall, Field::Stealth, Field::BlockAll] {
+            assert_eq!(s.get(f), Value::Flag(Some(true)), "{f:?}");
+        }
+        for f in Field::DEVICES {
+            assert_eq!(s.get(f), Value::Flag(Some(true)), "{f:?}");
+        }
+    }
+
+    fn keyboards(built_in: bool, unapproved: &[&str]) -> Option<ConnectedKeyboards> {
+        Some(ConnectedKeyboards {
+            built_in,
+            approved: false,
+            approved_names: vec![],
+            unapproved: unapproved.iter().map(|n| n.to_string()).collect(),
+        })
+    }
+
+    #[tokio::test]
+    async fn high_risk_then_disable_restores_exactly() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut start = home();
+        start.alert_other_usb = Some(false);
+        let fake = Fake::new(start, true);
+        let (st, raised) = t.enable_high_risk(&fake, net(), 7).await.unwrap();
+        assert!(raised);
+        assert!(st.active && st.high_risk && !st.automatic);
+        assert_eq!(st.network.as_deref(), Some("Gare-WiFi"));
+        assert!(st.warnings.is_empty(), "{:?}", st.warnings);
+        assert_strict(&fake.get());
+        assert_eq!(fake.connects.load(Ordering::SeqCst), 1);
+        // What was already on is not listed as a change.
+        assert!(st.changes.iter().any(|c| c.id == "alert_other_usb"));
+        assert!(!st.changes.iter().any(|c| c.id == "scan_volumes"));
+        // Travel mode never lowers it, by hand or automatically.
+        for automatic in [false, true] {
+            let same = t.enable(&fake, automatic, None, 8).await.unwrap();
+            assert!(same.high_risk && !same.automatic);
+        }
+        assert_strict(&fake.get());
+        assert_eq!(fake.connects.load(Ordering::SeqCst), 1);
+        // Still on after a restart; disabling puts everything back.
+        let t = Travel::new(d.path());
+        assert!(t.status().high_risk);
+        let st = t.disable(&fake).await.unwrap();
+        assert!(!st.active && !st.high_risk && st.message.is_none());
+        assert_eq!(fake.get(), start);
+    }
+
+    #[tokio::test]
+    async fn high_risk_upgrade_keeps_the_original_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let fake = Fake::new(home(), true);
+        // Automatic travel mode, DNS and kill switch still deferred.
+        t.enable(&fake, true, net(), 100).await.unwrap();
+        assert!(t.arm_pending());
+        assert_eq!(
+            fake.get().block_new_volumes,
+            Some(false),
+            "travel mode never touches it"
+        );
+        let (st, raised) = t.enable_high_risk(&fake, None, 200).await.unwrap();
+        assert!(raised);
+        assert!(st.high_risk && !st.automatic && !t.arm_pending());
+        assert_eq!(st.since, Some(100));
+        assert_eq!(st.network.as_deref(), Some("Gare-WiFi"));
+        assert!(!st.warnings.contains(&WARN_DEFERRED.to_string()));
+        assert_strict(&fake.get());
+        // Again: nothing lost either, and a drift is repaired.
+        fake.set(|s| s.block_all = Some(false));
+        let (_, raised) = t.enable_high_risk(&fake, None, 300).await.unwrap();
+        assert!(!raised, "re-applied, not raised");
+        assert_strict(&fake.get());
+        t.disable(&fake).await.unwrap();
+        assert_eq!(fake.get(), home());
+    }
+
+    #[tokio::test]
+    async fn no_kill_switch_promised_with_the_tor_mode() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut b = Fake::new(home(), true);
+        t.enable(&b, true, None, 1).await.unwrap();
+        assert!(t.arm_pending());
+        // VPN turned off by hand, then the Tor mode on.
+        b.set(|s| (s.vpn_mode, s.dns) = (VpnMode::Off, true));
+        *b.tor.get_mut() = true;
+        let (st, _) = t.enable_high_risk(&b, None, 2).await.unwrap();
+        assert!(!t.arm_pending());
+        assert!(!st.warnings.iter().any(|w| w == WARN_DEFERRED));
+    }
+
+    #[test]
+    fn only_a_live_key_keeps_incoming_connections() {
+        let key = VpnKeyInfo {
+            id: "00c0ffee".into(),
+            label: "Bureau".into(),
+            created_at: 0,
+            expires_at: 100,
+            connected: false,
+            peer_ip: None,
+            last_seen: None,
+            socks_port: 17100,
+            in_use: true,
+            kind: Default::default(),
+            once: false,
+            used_at: None,
+        };
+        assert!(is_live_exit(&key, 99) && !is_live_exit(&key, 100));
+        let used = VpnKeyInfo {
+            used_at: Some(1),
+            ..key.clone()
+        };
+        assert!(!is_live_exit(&used, 50));
+        // The connection in progress goes on.
+        let connected = VpnKeyInfo {
+            connected: true,
+            ..used
+        };
+        assert!(is_live_exit(&connected, 50));
+        let other = VpnKeyInfo {
+            in_use: false,
+            ..key
+        };
+        assert!(!is_live_exit(&other, 50));
+    }
+
+    #[tokio::test]
+    async fn high_risk_with_the_tor_mode() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let start = Settings {
+            dns: true,
+            ..home()
+        };
+        let mut b = Fake::new(start, true);
+        // A key is still chosen as exit, but the Tor mode pauses it.
+        b.inputs.vpn_key_exit = true;
+        b.tor.store(true, Ordering::SeqCst);
+        let (st, _) = t.enable_high_risk(&b, None, 1).await.unwrap();
+        let now = b.get();
+        assert_eq!((now.vpn_mode, now.kill_switch), (start.vpn_mode, false));
+        assert_eq!(now.block_all, Some(true));
+        assert_eq!(b.connects.load(Ordering::SeqCst), 0);
+        assert!(st.warnings.contains(&WARN_TOR.to_string()));
+        assert!(!st.warnings.iter().any(|w| w == WARN_VPN_KEY));
+        // The VPN is an announced exception, the rest is in force.
+        assert_eq!(t.status_now(&now, true).warnings, st.warnings);
+
+        // Tor mode off: enabling again adds the VPN, and disabling still goes back to the start.
+        b.tor.store(false, Ordering::SeqCst);
+        b.inputs.vpn_key_exit = false;
+        let (st, _) = t.enable_high_risk(&b, None, 2).await.unwrap();
+        assert_eq!(b.get().vpn_mode, VpnMode::Always);
+        assert!(b.get().kill_switch && !st.warnings.contains(&WARN_TOR.to_string()));
+        assert_eq!(b.connects.load(Ordering::SeqCst), 1);
+        t.disable(&b).await.unwrap();
+        assert_eq!(b.get(), start);
+    }
+
+    #[tokio::test]
+    async fn high_risk_upgrade_takes_manual_changes_as_new_baseline() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut start = home();
+        start.dns = true;
+        let fake = Fake::new(start, true);
+        t.enable(&fake, false, None, 1).await.unwrap();
+        // Under travel mode, the user picks another VPN mode and turns DNS blocking and an alert off.
+        fake.set(|s| {
+            s.vpn_mode = VpnMode::UntrustedNetworks;
+            s.dns = false;
+            s.alert_thunderbolt = Some(false);
+        });
+        t.enable_high_risk(&fake, None, 2).await.unwrap();
+        assert_strict(&fake.get());
+        t.disable(&fake).await.unwrap();
+        let expected = Settings {
+            vpn_mode: VpnMode::UntrustedNetworks,
+            dns: false,
+            alert_thunderbolt: Some(false),
+            ..start
+        };
+        assert_eq!(fake.get(), expected);
+    }
+
+    /// The snapshot saved before anything is applied restores correctly, whatever part was applied.
+    #[test]
+    fn interrupted_upgrade_restores_the_original_settings() {
+        let before = home();
+        let (travel, _) = plan_enable(
+            &before,
+            &EnableOptions {
+                vpn_usable: true,
+                ..Default::default()
+            },
+        );
+        let opts = EnableOptions {
+            vpn_usable: true,
+            high_risk: Some(HighRiskInputs {
+                vpn_key_exit: false,
+                keyboards: keyboards(true, &[]),
+                mounted_volumes: Some(vec![]),
+            }),
+            ..Default::default()
+        };
+        let (target, _) = plan_enable(&travel, &opts);
+        let (b, a) = plan_upgrade(&before, &travel, &travel, &target);
+        let changed = travel.diff(&target);
+        for applied in 0..=changed.len() {
+            let mut now = travel;
+            for f in &changed[..applied] {
+                now.take(*f, &target);
+            }
+            let (t, kept) = plan_restore(&b, &a, &now, false);
+            assert_eq!(t, before, "after {applied} steps");
+            assert!(kept.is_empty());
+        }
+        // Firewall unreadable at the moment of the upgrade: its original values are not lost.
+        let mut blind = travel;
+        (blind.firewall, blind.stealth, blind.block_all) = (None, None, None);
+        let (target, w) = plan_enable(&blind, &opts);
+        assert_eq!(target.block_all, None);
+        assert!(w.contains(&WARN_FIREWALL_UNKNOWN.to_string()));
+        let (b, a) = plan_upgrade(&before, &travel, &blind, &target);
+        let (t, _) = plan_restore(&b, &a, &travel, false);
+        assert_eq!((t.firewall, t.stealth), (Some(false), Some(false)));
+    }
+
+    #[test]
+    fn high_risk_exceptions() {
+        let plan = |current: &Settings, vpn_key_exit, keyboards| {
+            plan_enable(
+                current,
+                &EnableOptions {
+                    vpn_usable: true,
+                    block_all: true,
+                    high_risk: Some(HighRiskInputs {
+                        vpn_key_exit,
+                        keyboards,
+                        mounted_volumes: Some(vec![]),
+                    }),
+                    ..Default::default()
+                },
+            )
+        };
+        // A VPN key connects to this Mac.
+        let (t, w) = plan(&home(), true, keyboards(true, &[]));
+        assert_eq!(
+            (t.firewall, t.stealth, t.block_all),
+            (Some(true), Some(true), Some(false))
+        );
+        assert_eq!(w, vec![WARN_VPN_KEY.to_string()]);
+        // Already refused before: never lowered, but said.
+        let mut strict = home();
+        strict.block_all = Some(true);
+        let (t, w) = plan(&strict, true, keyboards(true, &[]));
+        assert_eq!(t.block_all, Some(true));
+        assert_eq!(w, vec![WARN_VPN_KEY_BLOCKED.to_string()]);
+        // "Block all" unreadable: said, not claimed.
+        let mut unreadable = home();
+        unreadable.block_all = None;
+        let (t, w) = plan(&unreadable, false, keyboards(true, &[]));
+        assert_eq!(t.block_all, None);
+        assert_eq!(w, vec![WARN_BLOCK_ALL_UNKNOWN.to_string()]);
+
+        // Unapproved keyboard, no built-in one: blocking it would lock the user out.
+        let (t, w) = plan(&home(), false, keyboards(false, &["Keychron K2"]));
+        assert_eq!(t.block_new_hid, Some(false));
+        assert_eq!(t.block_new_volumes, Some(true), "the rest is applied");
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("non activé") && w[0].contains("« Keychron K2 »"));
+        // With a built-in one: blocked, and announced.
+        let (t, w) = plan(&home(), false, keyboards(true, &["Keychron K2"]));
+        assert_eq!(t.block_new_hid, Some(true));
+        assert!(w.len() == 1 && w[0].contains("sera bloqué") && w[0].contains("« Keychron K2 »"));
+        // No built-in one, an approved one connected: named, the user relies on it.
+        let approved = |unapproved: &[&str]| {
+            keyboards(false, unapproved).map(|k| ConnectedKeyboards {
+                approved: true,
+                approved_names: vec!["Magic Keyboard".into()],
+                ..k
+            })
+        };
+        let (t, w) = plan(&home(), false, approved(&[]));
+        assert_eq!(t.block_new_hid, Some(true));
+        assert!(w.len() == 1 && w[0].contains("vous dépendez de « Magic Keyboard »"));
+        // ... with an unapproved one beside it: which one the user types on is not known.
+        let (t, w) = plan(&home(), false, approved(&["Keychron K2"]));
+        assert!(t.block_new_hid == Some(false) && w[0].contains("« Keychron K2 »"));
+        // None connected (asleep): not "every keyboard approved".
+        let (t, w) = plan(&home(), false, keyboards(false, &[]));
+        assert_eq!(t.block_new_hid, Some(false));
+        assert_eq!(w, vec![WARN_NO_KEYBOARD.to_string()]);
+        // Already on: never lowered.
+        let mut on = home();
+        on.block_new_hid = Some(true);
+        let (t, w) = plan(&on, false, keyboards(false, &[]));
+        assert_eq!(t.block_new_hid, Some(true));
+        assert_eq!(w, vec![WARN_NO_KEYBOARD_ON.to_string()]);
+        // List unreadable: the unsafe case.
+        let (t, w) = plan(&home(), false, None);
+        assert_eq!(t.block_new_hid, Some(false));
+        assert_eq!(w, vec![WARN_KEYBOARDS_UNKNOWN.to_string()]);
+        // Many devices: the message stays short.
+        let (_, w) = plan(&home(), false, keyboards(true, &["a", "b", "c", "d", "e"]));
+        assert!(w[0].contains("« c » et 2 autre(s)") && !w[0].contains("« d »"));
+    }
+
+    #[test]
+    fn mounted_volumes_are_named() {
+        let warnings = |mounted_volumes| {
+            let mut w = vec![];
+            let inputs = HighRiskInputs {
+                vpn_key_exit: false,
+                keyboards: keyboards(true, &[]),
+                mounted_volumes,
+            };
+            plan_high_risk(&mut home(), &mut w, &inputs);
+            w
+        };
+        assert!(warnings(Some(vec![])).is_empty());
+        let names = ["A", "B", "C", "D"].map(String::from).to_vec();
+        let w = warnings(Some(names));
+        assert!(w.len() == 1 && w[0].contains("« A », « B », « C » et 1 autre(s)"));
+        assert_eq!(warnings(None), vec![WARN_VOLUMES_UNKNOWN.to_string()]);
+    }
+
+    /// Arming fails during the upgrade of an automatic travel mode: `arm` still tries again later.
+    #[tokio::test]
+    async fn upgrade_keeps_pending_what_could_not_be_armed() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut fake = Fake::new(home(), true);
+        t.enable(&fake, true, net(), 1).await.unwrap();
+        fake.fail_dns = true;
+        let (st, _) = t.enable_high_risk(&fake, None, 2).await.unwrap();
+        assert!(!fake.get().dns && fake.get().kill_switch);
+        assert!(!st.changes.iter().any(|c| c.id == "dns"));
+        assert!(st.warnings.contains(&WARN_DEFERRED.to_string()));
+        assert!(t.arm_pending() && Travel::new(d.path()).arm_pending());
+        fake.fail_dns = false;
+        assert!(!t.arm(&fake, false, true).await.unwrap());
+        assert_strict(&fake.get());
+        assert!(!t.status().warnings.contains(&WARN_DEFERRED.to_string()));
+        t.disable(&fake).await.unwrap();
+        assert_eq!(fake.get(), home());
+    }
+
+    #[tokio::test]
+    async fn high_risk_is_announced_once() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        let st = enable_high_risk(&ctx).await.unwrap();
+        assert!(st.high_risk);
+        // No keyboard is connected in this test.
+        assert!(!ctx.config().devices.block_new_hid && ctx.config().devices.block_new_volumes);
+        enable_high_risk(&ctx).await.unwrap();
+        let alerts = ctx.store.list_alerts(10, true).unwrap();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(
+            (alerts[0].kind, alerts[0].severity),
+            (AlertKind::Network, Severity::Medium)
+        );
+        assert!(alerts[0].message.contains("high-risk off"));
+    }
+
+    /// `travel.json` as written before high-risk mode existed: still on, and still restored.
+    #[tokio::test]
+    async fn snapshot_without_usb_fields_still_loads() {
+        let old = r#"{"since":42,"automatic":false,
+            "before":{"vpn_mode":"off","kill_switch":false,"dns":false,"firewall":false,"stealth":false,"block_all":false},
+            "applied":{"vpn_mode":"always","kill_switch":true,"dns":true,"firewall":true,"stealth":true,"block_all":false},
+            "warnings":[]}"#;
+        let travel = Settings {
+            vpn_mode: VpnMode::Always,
+            kill_switch: true,
+            dns: true,
+            firewall: Some(true),
+            stealth: Some(true),
+            ..home()
+        };
+        for upgrade in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join(STATE_FILE), old).unwrap();
+            let t = Travel::new(d.path());
+            assert!(t.is_active() && !t.status().high_risk);
+            let fake = Fake::new(travel, true);
+            // Unknown is not a difference.
+            let st = t.status_now(&fake.get(), true);
+            assert_eq!(st.changes.len(), 5);
+            assert!(st.warnings.is_empty(), "{:?}", st.warnings);
+            if upgrade {
+                t.enable_high_risk(&fake, None, 50).await.unwrap();
+                assert_strict(&fake.get());
+            }
+            let st = t.disable(&fake).await.unwrap();
+            assert!(st.message.is_none(), "{:?}", st.message);
+            assert_eq!(fake.get(), home());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_protection_found_off_is_pushed_once() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        assert!(!has_news(&ctx));
+        enable_high_risk(&ctx).await.unwrap();
+        assert!(has_news(&ctx) && !has_news(&ctx));
+        update_config(&ctx, |c| c.devices.block_new_volumes = false)
+            .await
+            .unwrap();
+        assert!(has_news(&ctx) && !has_news(&ctx));
+    }
+
+    /// Real backend: device options go to the saved configuration, one by one.
+    #[tokio::test]
+    async fn daemon_backend_writes_only_changed_device_options() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = pb_core::paths::Paths::with_root(d.path());
+        crate::setup::prepare_dirs(&paths, false).unwrap();
+        let ctx = Arc::new(Ctx::new(
+            paths,
+            true,
+            crate::store::Store::open_in_memory().unwrap(),
+            crate::backends::Backends::unavailable(),
+            Config::default(),
+        ));
+        let b = DaemonBackend::new(&ctx);
+        let current = b.read().await;
+        assert_eq!(current.block_new_volumes, Some(false));
+        let mut target = current;
+        target.turn_on(Field::BlockNewVolumes);
+        target.turn_on(Field::BlockNewHid);
+        // Edited by the user between the reading and the writing.
+        update_config(&ctx, |c| {
+            c.vpn.kill_switch = !current.kill_switch;
+            c.devices.scan_volumes = false;
+        })
+        .await
+        .unwrap();
+        assert!(b.apply(&current, &target).await.is_empty());
+        let saved = Config::load(&ctx.paths.config_file()).unwrap();
+        assert!(saved.devices.block_new_volumes && saved.devices.block_new_hid);
+        assert!(!saved.devices.scan_volumes);
+        assert_eq!(saved.vpn.kill_switch, !current.kill_switch);
+        // Unknown target: nothing written.
+        let none = Settings {
+            vpn_mode: ctx.config().vpn.mode,
+            kill_switch: ctx.config().vpn.kill_switch,
+            dns: ctx.config().dns.enabled,
+            ..Settings::default()
+        };
+        assert!(b.apply(&b.read().await, &none).await.is_empty());
+        assert!(ctx.config().devices.block_new_volumes);
     }
 
     #[test]

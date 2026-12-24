@@ -57,6 +57,9 @@ struct TravelMenuCard: View {
         guard let status = store.status, status.active else {
             return String(localized: "VPN, coupe-circuit, DNS et coupe-feu furtif en un clic")
         }
+        if status.highRisk {
+            return String(localized: "Actif · Haut risque")
+        }
         if let network = status.network {
             return status.automatic
                 ? String(localized: "Actif (automatique) · \(network)")
@@ -76,7 +79,7 @@ struct TravelDashboardTile: View {
         } label: {
             StatTile(
                 value: store.isActive ? String(localized: "Actif") : String(localized: "Inactif"),
-                caption: store.isActive ? String(localized: "Mode Voyage · toucher pour rétablir") : String(localized: "Mode Voyage · toucher pour activer"),
+                caption: caption,
                 symbol: "airplane",
                 tint: store.isActive ? Brand.cyan : (store.onUntrustedNetwork ? .orange : Brand.accent)
             )
@@ -85,6 +88,15 @@ struct TravelDashboardTile: View {
         .disabled(store.isBusy)
         .help("Wi-Fi public : VPN permanent avec coupe-circuit, blocage DNS, coupe-feu furtif, AirDrop coupé")
         .task { await store.load() }
+    }
+
+    private var caption: String {
+        if store.isHighRisk {
+            return String(localized: "Mode Haut risque · toucher pour rétablir")
+        }
+        return store.isActive
+            ? String(localized: "Mode Voyage · toucher pour rétablir")
+            : String(localized: "Mode Voyage · toucher pour activer")
     }
 }
 
@@ -102,8 +114,10 @@ struct TravelCard: View {
         Card(title: String(localized: "Mode Voyage"), symbol: "airplane", content: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    if let status = store.status, status.active {
-                        Pill(text: status.automatic ? String(localized: "Actif (automatique)") : String(localized: "Actif"), color: Brand.cyan, symbol: "checkmark.circle.fill")
+                    if store.knownStatus == nil {
+                        Pill(text: String(localized: "État inconnu"), color: .secondary, symbol: "questionmark.circle")
+                    } else if let status = store.knownStatus, status.active {
+                        Pill(text: activeText(status), color: Brand.cyan, symbol: "checkmark.circle.fill")
                         if let since = status.sinceDate {
                             Text("depuis \(sinceText(since))")
                                 .font(.caption)
@@ -122,7 +136,7 @@ struct TravelCard: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(store.isBusy)
                 }
-                if let status = store.status, status.active, !status.changes.isEmpty {
+                if let status = store.knownStatus, status.active, !status.changes.isEmpty {
                     ForEach(status.changes) { change in
                         Label(change.label, systemImage: "checkmark")
                             .font(.callout)
@@ -133,12 +147,12 @@ struct TravelCard: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(store.status?.warnings ?? [], id: \.self) { warning in
+                ForEach(store.knownStatus?.warnings ?? [], id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                if let message = store.status?.message {
+                if let message = store.knownStatus?.message {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
                 if let message = store.localMessage {
@@ -149,6 +163,13 @@ struct TravelCard: View {
         .task { await store.load() }
     }
 
+    private func activeText(_ status: TravelStatus) -> String {
+        if status.highRisk {
+            return String(localized: "Actif · Haut risque")
+        }
+        return status.automatic ? String(localized: "Actif (automatique)") : String(localized: "Actif")
+    }
+
     private var explanation: String {
         let travel = model.config?.travel ?? TravelConfig()
         var items = [String(localized: "VPN permanent avec coupe-circuit"), String(localized: "blocage DNS"), String(localized: "coupe-feu activé et furtif")]
@@ -156,6 +177,217 @@ struct TravelCard: View {
         if travel.airdropOff { items.append(String(localized: "AirDrop coupé")) }
         if travel.bluetoothOff { items.append(String(localized: "Bluetooth coupé")) }
         return String(localized: "Pour les Wi-Fi publics (gare, hôtel, café) : \(items.joined(separator: ", ")). La désactivation rétablit exactement vos réglages d'avant (ceux que vous avez changés entre-temps sont conservés).")
+    }
+}
+
+/// Card of the VPN section: high-risk mode (stricter level of travel mode), and what only the user can do.
+/// The applied changes and the warnings are listed by `TravelCard`, just above.
+struct HighRiskCard: View {
+    @Environment(AppModel.self) private var model
+    @ObservedObject var store: TravelStore
+    @State private var confirmEnable = false
+    @State private var lockdownReportedOn = false
+
+    // The exact anchors of Lockdown Mode and Accessories are not documented: open the pane, the text gives the path.
+    private static let privacySettingsURL = "x-apple.systempreferences:com.apple.preference.security"
+    private static let sharingSettingsURL = "x-apple.systempreferences:com.apple.Sharing-Settings.extension"
+    private static let lockdownHelpURL = "https://support.apple.com/fr-fr/105120"
+
+    var body: some View {
+        Card(title: String(localized: "Mode Haut risque"), symbol: "exclamationmark.shield", content: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    statePill
+                    Spacer()
+                    buttons
+                }
+                if store.isHighRisk, store.localFailed, let message = store.localMessage {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                Text("Pour les personnes visées personnellement : journalistes, militants, élus. Plus strict que le mode Voyage, il refuse les connexions entrantes, coupe AirDrop et bloque les nouveaux claviers et volumes externes jusqu'à votre accord. Les exceptions s'affichent en avertissement. Il ne protège pas d'un logiciel espion déjà installé.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
+                HStack {
+                    Text("À faire vous-même")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        lockdownReportedOn = LockdownMode.isReportedOn()
+                        Task { await model.loadPosture(refresh: true) }
+                    } label: {
+                        Label(model.isBusy("posture") ? "Vérification…" : "Vérifier à nouveau", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isBusy("posture"))
+                    .controlSize(.small)
+                }
+                ForEach(HighRiskSteps.steps(posture: model.posture, lockdownReportedOn: lockdownReportedOn)) { step in
+                    stepRow(step)
+                }
+            }
+        }, tint: Brand.cyan)
+        .task {
+            lockdownReportedOn = LockdownMode.isReportedOn()
+            await store.load()
+            await model.loadPosture()
+        }
+    }
+
+    @ViewBuilder private var statePill: some View {
+        if let status = store.knownStatus {
+            if !status.active || !status.highRisk {
+                Pill(text: String(localized: "Inactif"), color: .secondary)
+            } else if status.warnings.isEmpty && !store.localFailed {
+                Pill(text: String(localized: "Actif"), color: Brand.cyan, symbol: "checkmark.circle.fill")
+            } else {
+                Pill(text: String(localized: "Actif, voir les avertissements"), color: .orange, symbol: "exclamationmark.triangle.fill")
+            }
+        } else {
+            Pill(text: String(localized: "État inconnu"), color: .secondary, symbol: "questionmark.circle")
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if store.isHighRisk {
+            Button("Réappliquer") {
+                Task { await store.enableHighRisk() }
+            }
+            .disabled(store.isBusy)
+            Button("Désactiver et rétablir") {
+                Task { await store.disable() }
+            }
+            .disabled(store.isBusy)
+        } else {
+            Button("Activer") { confirmEnable = true }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isBusy)
+                .confirmationDialog(
+                    "Activer le mode Haut risque ?",
+                    isPresented: $confirmEnable,
+                    titleVisibility: .visible
+                ) {
+                    Button("Activer") {
+                        Task { await store.enableHighRisk() }
+                    }
+                    Button("Annuler", role: .cancel) {}
+                } message: {
+                    Text("Les connexions entrantes seront refusées : le partage de fichiers, le partage d'écran et AirPlay vers ce Mac s'arrêteront. AirDrop sera coupé. Les nouveaux claviers et disques USB seront bloqués jusqu'à votre accord dans « Périphériques ».")
+                }
+        }
+    }
+
+    private func stepRow(_ step: HighRiskStep) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(title(step.kind))
+                    .font(.callout.weight(.semibold))
+                Pill(text: stateText(step), color: stateColor(step.state), symbol: stateSymbol(step.state))
+                Spacer()
+                if step.kind == .lockdownMode {
+                    Button("En savoir plus (Apple)") {
+                        model.open(urlString: Self.lockdownHelpURL)
+                    }
+                    .buttonStyle(.link)
+                }
+                Button("Ouvrir les réglages") {
+                    model.open(urlString: settingsURL(step.kind))
+                }
+                .controlSize(.small)
+            }
+            Text(detail(step.kind))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(path(step.kind))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func title(_ kind: HighRiskStep.Kind) -> String {
+        switch kind {
+        case .lockdownMode: return String(localized: "Mode Isolement d'Apple")
+        case .accessories: return String(localized: "Accessoires : « Toujours demander »")
+        case .fileVault: return String(localized: "FileVault")
+        case .remoteLogin: return String(localized: "Session à distance (SSH)")
+        case .screenSharing: return String(localized: "Partage d'écran")
+        }
+    }
+
+    private func detail(_ kind: HighRiskStep.Kind) -> String {
+        switch kind {
+        case .lockdownMode:
+            return String(localized: "Aucune app ne peut l'activer à votre place. Il redémarre le Mac et bloque la plupart des pièces jointes de Messages, certaines technologies du web et les appels FaceTime d'inconnus. Activez-le aussi sur votre iPhone et votre iPad.")
+        case .accessories:
+            return String(localized: "Sur un Mac portable avec puce Apple, macOS vous demande alors votre accord pour chaque accessoire. Parabellum ne peut pas lire ce réglage.")
+        case .fileVault:
+            return String(localized: "Chiffre le disque : en cas de vol, son contenu reste illisible sans votre mot de passe.")
+        case .remoteLogin:
+            return String(localized: "Permet de se connecter à ce Mac par SSH. À désactiver si vous ne vous en servez pas.")
+        case .screenSharing:
+            return String(localized: "Permet de voir et de contrôler ce Mac à distance. À désactiver si vous ne vous en servez pas.")
+        }
+    }
+
+    private func path(_ kind: HighRiskStep.Kind) -> String {
+        switch kind {
+        case .lockdownMode: return String(localized: "Réglages Système > Confidentialité et sécurité > Mode Isolement")
+        case .accessories: return String(localized: "Réglages Système > Confidentialité et sécurité > Accessoires")
+        case .fileVault: return String(localized: "Réglages Système > Confidentialité et sécurité > FileVault")
+        case .remoteLogin, .screenSharing: return String(localized: "Réglages Système > Général > Partage")
+        }
+    }
+
+    private func settingsURL(_ kind: HighRiskStep.Kind) -> String {
+        switch kind {
+        case .lockdownMode, .accessories, .fileVault: return Self.privacySettingsURL
+        case .remoteLogin, .screenSharing: return Self.sharingSettingsURL
+        }
+    }
+
+    private func stateText(_ step: HighRiskStep) -> String {
+        switch step.kind {
+        case .lockdownMode:
+            return step.state == .detected
+                ? String(localized: "Activé selon les réglages de macOS")
+                : String(localized: "Non détecté")
+        case .accessories:
+            return String(localized: "À vérifier")
+        case .fileVault:
+            switch step.state {
+            case .ok: return String(localized: "Activé")
+            case .todo: return String(localized: "À activer")
+            case .unknown, .detected: return String(localized: "État inconnu")
+            }
+        case .remoteLogin, .screenSharing:
+            switch step.state {
+            case .ok: return step.kind == .remoteLogin ? String(localized: "Désactivée") : String(localized: "Désactivé")
+            case .todo: return String(localized: "À désactiver")
+            case .unknown, .detected: return String(localized: "État inconnu")
+            }
+        }
+    }
+
+    /// Green only for what the daemon checked.
+    private func stateColor(_ state: HighRiskStepState) -> Color {
+        switch state {
+        case .ok: return .green
+        case .todo: return .orange
+        case .unknown, .detected: return .secondary
+        }
+    }
+
+    private func stateSymbol(_ state: HighRiskStepState) -> String {
+        switch state {
+        case .ok: return "checkmark.circle.fill"
+        case .todo: return "exclamationmark.triangle.fill"
+        case .unknown: return "questionmark.circle"
+        case .detected: return "info.circle"
+        }
     }
 }
 
