@@ -25,6 +25,12 @@
 //! - `relay_active` needs the system DNS read back as ours on every enabled service and as the default
 //!   resolver in effect (after each start in Relay mode, then with the 60 s network pass; with every health
 //!   check while it is not).
+//!
+//! Tor mode (`tor.enabled`, docs/TOR-MODE.md): the proxy runs in [`Mode::Tor`], whatever `dns.private_relay`
+//! says, and no relay trial ever runs. Its health probe goes through sing-box: as long as the proxy itself
+//! runs, a failure only means that the tunnel is not ready, and the system DNS stays on us (the original
+//! servers are blocked by pf or taken over by sing-box, restoring them would only lose the lists). The
+//! fail-open above is kept for a proxy which is dead or does not start.
 
 use crate::manager::{our_servers, DnsManager, Mode};
 use crate::packet::probe;
@@ -92,6 +98,9 @@ const RELAY_FALLBACK_AFTER_COLD: u32 = 4;
 const MSG_RELAY_FALLBACK: &str = "Relais DNS injoignables : requêtes chiffrées envoyées directement au résolveur (il voit ton adresse IP), nouvel essai automatique";
 const MSG_RELAY_CHECKING: &str = "Vérification des relais DNS…";
 const MSG_RELAY_PARTIAL: &str = "Relais DNS en marche, mais le Mac n'utilise pas partout le DNS de Parabellum (VPN, réglage manuel) : une partie des requêtes, ou toutes, ne passent pas par le relais";
+const MSG_TOR: &str =
+    "Mode Tor actif : les noms de sites passent par lui, le relais DNS ne sert pas";
+const MSG_TOR_WAITING: &str = "Mode Tor : en attente du tunnel, nouvel essai automatique";
 const MSG_NOT_APPLIED: &str =
     "Impossible de modifier le DNS du système : DNS d'origine utilisés, nouvel essai automatique";
 /// Failures of Direct right after a fallback that mean "the network is down", not "the relays are".
@@ -122,10 +131,11 @@ struct Proc {
     generation: Generation,
 }
 
-fn dns_of<C: Borrow<Config>>(rx: &watch::Receiver<C>) -> DnsConfig {
+/// The `[dns]` section and `tor.enabled`.
+fn settings_of<C: Borrow<Config>>(rx: &watch::Receiver<C>) -> (DnsConfig, bool) {
     let guard = rx.borrow();
     let c: &Config = (*guard).borrow();
-    c.dns.clone()
+    (c.dns.clone(), c.tor.enabled)
 }
 
 async fn wait_child(p: &mut Option<Proc>) -> std::io::Result<std::process::ExitStatus> {
@@ -347,7 +357,16 @@ impl Relay {
     }
 
     fn switch_off(&mut self) {
-        self.mode = Mode::Direct;
+        self.leave_for(Mode::Direct);
+    }
+
+    /// Tor mode: neither relay nor trial, until the next `switch_on` / `switch_off`.
+    fn switch_tor(&mut self) {
+        self.leave_for(Mode::Tor);
+    }
+
+    fn leave_for(&mut self, mode: Mode) {
+        self.mode = mode;
         self.unconfirmed = None;
         self.checking = false;
         self.trial_at = None;
@@ -407,6 +426,7 @@ impl Relay {
     /// Message to show while everything else is fine.
     fn message(&self, wanted: bool) -> Option<String> {
         match (wanted, self.mode, self.checking) {
+            (_, Mode::Tor, _) => Some(MSG_TOR.into()),
             (false, ..) | (_, Mode::Relay, _) => None,
             (true, Mode::Direct, true) => Some(MSG_RELAY_CHECKING.into()),
             (true, Mode::Direct, false) => Some(MSG_RELAY_FALLBACK.into()),
@@ -480,7 +500,7 @@ impl DnsSupervisor {
     {
         let m = self.manager.clone();
         let t = self.timings.clone();
-        let initial = dns_of(&cfg);
+        let (initial, _) = settings_of(&cfg);
         let pidfile = m.pidfile_path();
         // An orphan proxy from a killed daemon would hold :53 and answer our health probes.
         if let Some(pid) = crate::pidfile::kill_stale(&pidfile, &m.proxy_binary()).await {
@@ -495,7 +515,7 @@ impl DnsSupervisor {
             tracing::error!(error = %e, "DNS recovery at startup failed");
         }
         let mut proc_: Option<Proc> = None;
-        let mut running_cfg: Option<DnsConfig> = None;
+        let mut running_cfg: Option<(DnsConfig, bool)> = None;
         let mut rebuild_lists = false; // at the next start of the proxy
         let mut applied = false; // system DNS currently points at us
         let mut verified: Option<bool> = None; // read back as ours everywhere (Relay mode)
@@ -511,7 +531,7 @@ impl DnsSupervisor {
             if *shutdown.borrow() {
                 break;
             }
-            let dns = dns_of(&cfg);
+            let (dns, tor) = settings_of(&cfg);
             // Refuse a non-loopback / non-53 listen address and a missing or untrusted binary.
             let blocked = if !dns.enabled {
                 None
@@ -543,16 +563,19 @@ impl DnsSupervisor {
             } else {
                 // Lists are rebuilt on the first start (custom rules may have changed while stopped) and
                 // whenever something else than the relay switch changed in the [dns] section.
+                // Tor mode alone does not change them either.
                 let mut rebuild = false;
                 match running_cfg.take() {
                     None => {
                         rebuild = true;
                         // After a crash the system DNS may still point at us: as if applied.
-                        if dns.private_relay {
+                        if tor {
+                            relay.switch_tor();
+                        } else if dns.private_relay {
                             relay.switch_on(m.has_saved_dns());
                         }
                     }
-                    Some(old) if old != dns => {
+                    Some((old, old_tor)) if old != dns || old_tor != tor => {
                         rebuild = old
                             != DnsConfig {
                                 private_relay: old.private_relay,
@@ -563,9 +586,11 @@ impl DnsSupervisor {
                             relay.abort_trial(&m).await;
                             relay.trial_at = Some(Instant::now());
                         }
-                        if !dns.private_relay {
+                        if tor {
+                            relay.switch_tor();
+                        } else if !dns.private_relay {
                             relay.switch_off();
-                        } else if !old.private_relay {
+                        } else if !old.private_relay || old_tor {
                             relay.switch_on(applied || m.has_saved_dns());
                         }
                         if rebuild || relay.mode != was {
@@ -583,7 +608,7 @@ impl DnsSupervisor {
                     }
                     Some(_) => {}
                 }
-                running_cfg = Some(dns.clone());
+                running_cfg = Some((dns.clone(), tor));
                 rebuild_lists |= rebuild;
                 if proc_.is_none() && Instant::now() >= next_spawn {
                     last_ok = false;
@@ -676,8 +701,14 @@ impl DnsSupervisor {
                     // listen address must never make us switch the system DNS.
                     let healthy = match (child_alive(&mut proc_), parse_listen(&dns.listen)) {
                         (true, Ok(addr)) => {
-                            matches!(probe(addr, t.probe_timeout).await, Ok(info) if info.is_healthy())
-                                && child_alive(&mut proc_)
+                            let answer = tokio::select! {
+                                r = cfg.changed() => {
+                                    if r.is_err() { break; }
+                                    continue; // applied at once, without waiting for the answer
+                                }
+                                answer = probe(addr, t.probe_timeout) => answer,
+                            };
+                            matches!(answer, Ok(info) if info.is_healthy()) && child_alive(&mut proc_)
                         }
                         _ => false,
                     };
@@ -695,7 +726,7 @@ impl DnsSupervisor {
                         }
                         if relay.mode == Mode::Direct {
                             relay.direct_checked(true, 0);
-                        } else if applied && verified != Some(true) {
+                        } else if relay.mode == Mode::Relay && applied && verified != Some(true) {
                             verified = Some(m.system_dns_is_ours(&dns).await);
                         }
                         let (relay_active, message) = relay.report(dns.private_relay, applied, verified);
@@ -717,7 +748,7 @@ impl DnsSupervisor {
                             next_spawn = Instant::now();
                         }
                         next_health = Instant::now() + match relay.mode {
-                            Mode::Direct => t.health_interval,
+                            Mode::Direct | Mode::Tor => t.health_interval,
                             Mode::Relay => t.relay_health_interval,
                         };
                     } else if relay.mode == Mode::Relay {
@@ -738,6 +769,11 @@ impl DnsSupervisor {
                             }
                         }
                         next_health = Instant::now() + t.relay_health_retry;
+                    } else if relay.mode == Mode::Tor && child_alive(&mut proc_) {
+                        // Not a failure of the proxy: neither counted nor followed by the fail-open.
+                        tracing::warn!("no answer through the Tor mode tunnel yet");
+                        m.set_runtime(|r| r.message = Some(MSG_TOR_WAITING.into()));
+                        next_health = Instant::now() + t.health_retry;
                     } else {
                         failures += 1;
                         tracing::warn!(failures, "dnscrypt-proxy health check failed");
@@ -1025,7 +1061,8 @@ mod tests {
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         let script = r#"#!/bin/sh
 case "$2" in *relay-check.toml) kind=trial ;; *) kind=main ;; esac
-if grep -q '^\[anonymized_dns\]' "$2"; then mode=relay; else mode=direct; fi
+if grep -q '^\[anonymized_dns\]' "$2"; then mode=relay
+elif grep -q '^offline_mode = true' "$2"; then mode=tor; else mode=direct; fi
 port=$(sed -n 's/^listen_addresses = .*:\([0-9]*\)".*/\1/p' "$2")
 echo "$kind $mode" >> starts
 echo "$$ $mode $port" > "$kind.tmp" && mv "$kind.tmp" "$kind"
@@ -1085,7 +1122,7 @@ echo "$$ $mode $port" > "$kind.tmp" && mv "$kind.tmp" "$kind"
                 continue; // the marker of the previous proxy
             }
             let ok =
-                network.load(Ordering::SeqCst) && (mode == "direct" || up.load(Ordering::SeqCst));
+                network.load(Ordering::SeqCst) && (mode != "relay" || up.load(Ordering::SeqCst));
             let resp = make_response(&buf[..n], if ok { 0 } else { 2 });
             let _ = sock.send_to(&resp, peer).await;
         }
@@ -1168,6 +1205,11 @@ echo "$$ $mode $port" > "$kind.tmp" && mv "$kind.tmp" "$kind"
 
         fn set_private_relay(&mut self, on: bool) {
             self.config.dns.private_relay = on;
+            self.cfg_tx.send_replace(self.config.clone());
+        }
+
+        fn set_tor(&mut self, on: bool) {
+            self.config.tor.enabled = on;
             self.cfg_tx.send_replace(self.config.clone());
         }
 
@@ -1546,6 +1588,148 @@ echo "$$ $mode $port" > "$kind.tmp" && mv "$kind.tmp" "$kind"
         rig.wait_status("relay active again", |s| s.relay_active)
             .await;
         assert_eq!(rig.starts()[2..], ["trial relay", "main relay"]);
+        rig.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tor_mode_restarts_the_proxy_both_ways() {
+        let Some(mut rig) = Rig::start(false, false).await else {
+            return;
+        };
+        rig.wait_status("applied", |s| {
+            !s.managed_services.is_empty() && s.message.is_none()
+        })
+        .await;
+        rig.set_tor(true);
+        let st = rig
+            .wait_status("Tor mode", |s| s.message.as_deref() == Some(MSG_TOR))
+            .await;
+        assert!(st.running && !st.relay_active && !st.failed_open);
+        assert_eq!(rig.starts(), ["main direct", "main tor"]);
+        assert_eq!(
+            std::fs::read_to_string(rig.m.dns_dir().join(crate::FORWARDING_RULES_FILE)).unwrap(),
+            ". 127.0.0.1:17053\n"
+        );
+        rig.set_tor(false);
+        rig.wait_status("direct again", |s| s.running && s.message.is_none())
+            .await;
+        assert_eq!(rig.starts(), ["main direct", "main tor", "main direct"]);
+        rig.assert_dns_never_left();
+        rig.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tor_mode_never_tries_the_relays() {
+        // Enabled while a trial is running, the relay being asked for.
+        let Some(mut rig) = Rig::start(false, false).await else {
+            return;
+        };
+        rig.wait_status("applied", |s| !s.managed_services.is_empty())
+            .await;
+        let dir = rig.m.dns_dir();
+        rig.set_private_relay(true);
+        rig.wait_status("a trial runs", |_| marker(&dir, "trial").is_some())
+            .await;
+        let (trial, _, _) = marker(&dir, "trial").unwrap();
+        rig.set_tor(true);
+        rig.wait_status("Tor mode", |s| s.message.as_deref() == Some(MSG_TOR))
+            .await;
+        assert_dies(trial).await;
+        rig.set_relays(true);
+        let starts = rig.starts();
+        assert_eq!(starts.last().unwrap(), "main tor");
+        // The relay switch changes nothing meanwhile, well past every trial delay.
+        rig.set_private_relay(false);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        rig.set_private_relay(true);
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let st = rig.status().await;
+        assert!(st.running && st.private_relay && !st.relay_active);
+        assert_eq!(st.message.as_deref(), Some(MSG_TOR));
+        assert_eq!(rig.starts(), starts);
+
+        // Back to normal: Direct, a trial, then the relay.
+        rig.set_tor(false);
+        rig.wait_status("relay active", |s| s.relay_active).await;
+        assert_eq!(
+            rig.starts()[starts.len()..],
+            ["main direct", "trial relay", "main relay"]
+        );
+        rig.assert_dns_never_left();
+        rig.shutdown().await;
+    }
+
+    /// sing-box not ready yet: the proxy is left alone, and used as soon as it answers.
+    #[tokio::test]
+    async fn tor_mode_waits_for_sing_box_without_restarting() {
+        let Some(mut rig) = Rig::start(true, true).await else {
+            return;
+        };
+        rig.wait_status("relay active", |s| s.relay_active).await;
+        rig.set_network(false);
+        rig.set_tor(true);
+        rig.wait_status("waiting", |s| s.message.as_deref() == Some(MSG_TOR_WAITING))
+            .await;
+        // Many more failed probes than `FAIL_OPEN_AFTER`: the system DNS stays on us.
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let st = rig.status().await;
+        assert!(!st.failed_open);
+        assert_eq!(st.message.as_deref(), Some(MSG_TOR_WAITING));
+        rig.assert_dns_never_left();
+        rig.set_network(true);
+        rig.wait_status("Tor mode", |s| s.message.as_deref() == Some(MSG_TOR))
+            .await;
+        assert_eq!(rig.starts(), ["main relay", "main tor"]);
+        rig.assert_dns_never_left();
+        rig.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn tor_mode_fails_open_when_the_proxy_is_dead() {
+        let Some(mut rig) = Rig::start(false, false).await else {
+            return;
+        };
+        rig.set_tor(true);
+        rig.wait_status("Tor mode", |s| s.message.as_deref() == Some(MSG_TOR))
+            .await;
+        assert!(rig.applied());
+        std::fs::remove_file(rig.m.proxy_binary()).unwrap();
+        install_fake_proxy(&rig.m, "exit 1");
+        let (pid, _, _) = marker(&rig.m.dns_dir(), "main").unwrap();
+        // SAFETY: plain signal to our own fake proxy.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        rig.wait_status("fail-open", |s| s.failed_open).await;
+        assert!(!rig.applied());
+
+        std::fs::remove_file(rig.m.proxy_binary()).unwrap();
+        install_fake_proxy(&rig.m, "exec sleep 60");
+        rig.wait_status("Tor mode again", |s| {
+            !s.failed_open && s.message.as_deref() == Some(MSG_TOR)
+        })
+        .await;
+        assert!(rig.applied());
+        rig.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn config_change_interrupts_a_silent_probe() {
+        let timings = Timings {
+            probe_timeout: Duration::from_secs(600),
+            ..fast()
+        };
+        let Some(mut rig) = Rig::start_with(false, false, true, timings, |_, _| ()).await else {
+            return;
+        };
+        rig.wait_status("applied", |s| !s.managed_services.is_empty())
+            .await;
+        // Without its marker the fake proxy says nothing: the next probe hangs.
+        std::fs::remove_file(rig.m.dns_dir().join("main")).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        rig.set_tor(true);
+        let tor = rig.wait_status("Tor mode", |s| s.message.as_deref() == Some(MSG_TOR));
+        tokio::time::timeout(Duration::from_secs(20), tor)
+            .await
+            .unwrap();
         rig.shutdown().await;
     }
 

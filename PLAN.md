@@ -324,7 +324,7 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: opus
   - Security review: oui
 
-- [ ] **T102 · Noms de sites pendant le mode Tor (`pb-dns`)**
+- [x] **T102 · Noms de sites pendant le mode Tor (`pb-dns`)**
   - Goal: Pendant le mode Tor, dnscrypt-proxy garde les listes de blocage, renvoie tout à sing-box, ne contacte aucun résolveur et n'écrit aucun nom.
   - Files: `crates/pb-dns/src/lib.rs`, `crates/pb-dns/src/proxy_config.rs`, `crates/pb-dns/src/manager.rs`, `crates/pb-dns/src/supervisor.rs`
   - Done test: `cargo test -p pb-dns --lib proxy_config::tests::tor_mode_contacts_no_resolver -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
