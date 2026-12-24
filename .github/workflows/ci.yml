@@ -215,14 +215,17 @@ jobs:
             PB_TOR_CLIENT="$PWD/target/aarch64-apple-darwin/release/parabellum" \
             CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="sudo -E" \
             cargo test --locked --release --target aarch64-apple-darwin -p pb-vpn --test tor_apps 2>&1 | tee ci-logs/tor-apps.log
+          # Without its variable the test passes without doing anything.
+          grep -q 'test result: 2 passed; 0 failed' ci-logs/tor-apps.log
       # The test gives the network back itself; this is for the case where it was killed.
       - name: Tor mode test, network given back
         if: always()
         run: |
+          sudo pkill -9 -f '/tor_apps-' || true
+          sudo pkill -9 -f '^/private/var/db/pb tor ' || true
           for anchor in com.apple/240.ParabellumTor com.apple/230.ParabellumTorTest; do
             sudo pfctl -a "$anchor" -F rules || true
           done
-          sudo pkill -9 -f '^/private/var/db/pb tor ' || true
           networksetup -listallnetworkservices | tail -n +2 | while read -r service; do
             if [[ "$(networksetup -getdnsservers "$service")" == 127.0.0.1 ]]; then
               sudo networksetup -setdnsservers "$service" empty

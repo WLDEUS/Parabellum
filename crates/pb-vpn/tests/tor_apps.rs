@@ -38,6 +38,7 @@ const TEST_ANCHOR: &str = "com.apple/230.ParabellumTorTest";
 /// Site of the chosen application; the fake Tor client knows its address beforehand and never asks for it.
 const CHOSEN_HOST: &str = "example.com";
 const OTHER_HOST: &str = "github.com";
+const LOCAL_HOST: &str = "box.lan";
 /// Answers on port 80, but the fake Tor client refuses it: once the mode is on, a packet to it on the network card is a
 /// leak.
 const SENTINEL: &str = "1.0.0.1";
@@ -270,6 +271,9 @@ impl Machine {
     }
 
     fn restore(&self) {
+        // Whatever still runs from our own folder: sing-box, the clients, the probes. First: the rules hold them.
+        let ours = format!("{}/", self.dir.path().display());
+        tool("/usr/bin/pkill", &["-9", "-f", &ours]);
         for anchor in [ANCHOR, TEST_ANCHOR] {
             tool(PFCTL, &["-a", anchor, "-F", "rules"]);
         }
@@ -278,9 +282,6 @@ impl Machine {
             tool(PFCTL, &["-X", token]);
         }
         self.restore_dns();
-        // Whatever still runs from our own folder: sing-box, the clients, the probes.
-        let ours = format!("{}/", self.dir.path().display());
-        tool("/usr/bin/pkill", &["-9", "-f", &ours]);
     }
 
     fn restore_dns(&self) {
@@ -612,7 +613,13 @@ impl Capture {
 
     async fn assert_no_leak(&self, from: usize, when: &str) {
         // Address followed by the port, name in a DNS question.
-        for what in [&format!(" {SENTINEL}."), CHOSEN_HOST] {
+        // IPv6 is not covered: the runners have none.
+        for what in [
+            &format!(" {SENTINEL}."),
+            CHOSEN_HOST,
+            OTHER_HOST,
+            LOCAL_HOST,
+        ] {
             let leaks = self.since(from, what).await;
             assert!(leaks.is_empty(), "leak, {when}: {leaks:#?}");
         }
@@ -728,7 +735,8 @@ impl App {
     async fn send_udp(&self) {
         let to = format!("{SENTINEL}:4433");
         let program = self.program("probe");
-        run_as_nobody(&program.to_string_lossy(), &["probe-udp", &to]).await;
+        let sent = run_as_nobody(&program.to_string_lossy(), &["probe-udp", &to]).await;
+        assert!(sent.stdout.contains("udp "), "the probe did not run");
     }
 
     /// Connects to `ip` several times per second until stopped.
@@ -912,7 +920,7 @@ async fn chosen_app_only_leaves_through_tor(machine: &Arc<Machine>) {
     step("names, even with a DNS server written in a program");
     let answer = dig(CHOSEN_HOST).await;
     assert!(answer.contains("\t198.19."), "{answer}");
-    let answer = dig("box.lan").await;
+    let answer = dig(LOCAL_HOST).await;
     assert!(answer.contains("status: NXDOMAIN"), "{answer}");
     capture.assert_no_leak(mark, "mode on").await;
 
