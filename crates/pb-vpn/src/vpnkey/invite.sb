@@ -1,0 +1,51 @@
+; Seatbelt profile of the proxy of the guest keys (sing-box). To try it by hand, as an ordinary user:
+;   sandbox-exec -f invite.sb -D ENGINE=<path of sing-box> -D DIR=<folder of sing-box.json> \
+;     <path of sing-box> --disable-color run -c <DIR>/sing-box.json -D <DIR>
+; Both parameters are real paths (/private/var, not /var). In this language the last matching rule wins.
+; Seatbelt only tells "localhost" from the rest: the local network is refused by the configuration of sing-box.
+(version 1)
+(deny default)
+(import "system.sb")
+
+(deny process-fork)
+(deny process-exec*)
+(allow process-exec (literal (param "ENGINE")))
+(allow signal (target self))
+(allow process-info* (target self))
+(allow sysctl-read)
+
+(deny file-write*)
+(allow file-write-data (literal "/dev/null"))
+(allow file-read-metadata)
+(allow file-map-executable (literal (param "ENGINE")))
+(allow file-read*
+    (literal "/")
+    (literal (param "ENGINE"))
+    (subpath (param "DIR"))
+    (literal "/private/etc/hosts")
+    (literal "/private/etc/protocols")
+    (literal "/private/etc/resolv.conf")
+    (literal "/private/etc/services")
+    (literal "/private/var/run/resolv.conf")
+    (subpath "/private/etc/resolver")
+    (subpath "/private/var/db/timezone")
+    (subpath "/usr/share/zoneinfo"))
+
+; Changes of network interfaces (read only without root).
+(allow system-socket (socket-domain AF_ROUTE))
+
+(deny network*)
+(allow network-bind network-inbound (local tcp "localhost:17090"))
+(allow network-outbound (remote tcp "*:*") (remote udp "*:53"))
+(deny network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote tcp "localhost:53") (remote udp "localhost:53"))
+(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+
+; Name resolution of the system.
+(allow mach-lookup
+    (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+    (global-name "com.apple.SystemConfiguration.configd")
+    (global-name "com.apple.dnssd.service")
+    (global-name "com.apple.system.notification_center")
+    (global-name "com.apple.system.opendirectoryd.libinfo"))
+(deny appleevent-send)

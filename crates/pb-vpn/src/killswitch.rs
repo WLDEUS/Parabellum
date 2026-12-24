@@ -16,6 +16,9 @@
 //! the listener port towards the current remote computer, for a session opened before the rules were loaded.
 //! Both only match sockets of the `sshd` account (`user`): another program holding the port gets nothing.
 //!
+//! Guest key ([`render_guest_rules`]): the same two rules, whatever the exit is; the guest's traffic itself leaves
+//! like any other, through the tunnel or not at all.
+//!
 //! DHCP (audit VPN-1): "any address, port 67" let any program that binds port 68 talk to an Internet host
 //! outside the tunnel. Renewal by unicast reaches a server on a private, link-local or CGNAT address; with
 //! a server on a public address that unicast is refused and the client rebinds by broadcast before the
@@ -103,12 +106,21 @@ pub struct KeyRules {
 
 /// Render the anchor rules (pure).
 pub fn render_rules(r: &KillSwitchRules) -> String {
-    render(r, None)
+    render(r, None, &[])
 }
 
 /// Same for a VPN key (pure): `r.server_ips` and `r.server_ports` are ignored.
 pub fn render_key_rules(r: &KillSwitchRules, key: KeyRules) -> String {
-    render(r, Some(key))
+    render(r, Some(key), &[])
+}
+
+/// [`render_key_rules`] or, without `key`, [`render_rules`], plus what the session of each guest key needs (pure).
+pub fn render_guest_rules(
+    r: &KillSwitchRules,
+    key: Option<KeyRules>,
+    guests: &[KeyRules],
+) -> String {
+    render(r, key, guests)
 }
 
 fn push_key_rules(out: &mut String, key: KeyRules) {
@@ -125,7 +137,7 @@ fn push_key_rules(out: &mut String, key: KeyRules) {
     }
 }
 
-fn render(r: &KillSwitchRules, key: Option<KeyRules>) -> String {
+fn render(r: &KillSwitchRules, key: Option<KeyRules>, guests: &[KeyRules]) -> String {
     let mut out = String::from(
         "# Parabellum kill switch (generated; removed when the VPN is not wanted)\n\
          pass quick on lo0 all\n",
@@ -147,6 +159,10 @@ fn render(r: &KillSwitchRules, key: Option<KeyRules>) -> String {
          pass in quick inet6 proto udp from any port 547 to any port 546 no state\n\
          pass quick inet6 proto icmp6 all icmp6-type { routersol, routeradv, neighbrsol, neighbradv, redir }\n",
     );
+    let mut incoming = String::new();
+    for guest in guests {
+        push_key_rules(&mut incoming, *guest);
+    }
     let mut ips = match key {
         Some(key) => {
             push_key_rules(&mut out, key);
@@ -154,6 +170,11 @@ fn render(r: &KillSwitchRules, key: Option<KeyRules>) -> String {
         }
         None => r.server_ips.clone(),
     };
+    for line in incoming.split_inclusive('\n') {
+        if !out.contains(line) {
+            out.push_str(line);
+        }
+    }
     ips.sort();
     ips.dedup();
     let mut ports = r.server_ports.clone();
@@ -520,6 +541,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn guest_rules_text() {
+        let r = KillSwitchRules {
+            server_ips: vec!["203.0.113.7".parse().unwrap()],
+            server_ports: vec![(443, 443)],
+            ..Default::default()
+        };
+        let guest = |peer: Option<&str>| KeyRules {
+            listen_port: 8822,
+            uid: 75,
+            peer: peer.map(|p| p.parse().unwrap()),
+        };
+        assert_eq!(render_guest_rules(&r, None, &[]), render_rules(&r));
+        let own = |rules: &str| -> Vec<String> {
+            let l = rules.lines().filter(|l| l.contains("8822"));
+            l.map(str::to_string).collect()
+        };
+        let incoming =
+            "pass in quick proto tcp from any to any port 8822 user 75 flags S/SA keep state";
+        let t = render_guest_rules(&r, None, &[guest(None)]);
+        assert_eq!(own(&t), [incoming]);
+        assert!(t.contains("to 203.0.113.7 port { 443 }\n"));
+        assert!(t.ends_with("block return out quick all\n"));
+        // Next to a key used as exit: nothing twice.
+        let exit = guest(Some("192.0.2.9"));
+        let t = render_guest_rules(&r, Some(exit), &[guest(Some("198.51.100.4")), guest(None)]);
+        let l = own(&t);
+        assert_eq!((l.len(), l[0].as_str()), (3, incoming));
+        assert!(l[1].contains("to 192.0.2.9 user 75") && l[2].contains("to 198.51.100.4 user 75"));
+        assert!(!t.contains("203.0.113.7"));
+    }
+
     /// The real `pfctl` reads the generated rules (`-n`: parsed, never loaded). It needs root to open
     /// `/dev/pf`, hence `sudo -n`, on the macOS CI runners only.
     #[cfg(target_os = "macos")]
@@ -541,6 +594,12 @@ mod tests {
             render_key_rules(&Default::default(), key)
         };
         let mut all = vec![key("192.0.2.9"), key("2001:db8::9")];
+        let guest = KeyRules {
+            listen_port: 8822,
+            uid: 75,
+            peer: Some("192.0.2.9".parse().unwrap()),
+        };
+        all.push(render_guest_rules(&Default::default(), None, &[guest]));
         for server_ports in [vec![], vec![(443, 443), (2000, 3000)]] {
             all.push(render_rules(&KillSwitchRules {
                 tunnel_interfaces: vec!["utun4".into()],

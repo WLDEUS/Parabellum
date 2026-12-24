@@ -52,6 +52,8 @@ pub fn admin_probe(cmd: &Command) -> Option<Request> {
                 label: s(),
                 addresses: Vec::new(),
                 expires_days: None,
+                kind: VpnKeyKind::Exit,
+                once: false,
             },
             VpnCmd::Key {
                 action: Some(VpnKeyCmd::Revoke { .. }),
@@ -508,7 +510,23 @@ fn vpn_key(
             to,
             addresses,
             days,
-        } => vpn_key_create(cli, io, c, label, to, addresses, *days)?,
+            guest,
+            once,
+        } => {
+            let kind = if *guest {
+                VpnKeyKind::Guest
+            } else {
+                VpnKeyKind::Exit
+            };
+            let request = Request::VpnKeyCreate {
+                label: label.clone(),
+                addresses: addresses.clone(),
+                expires_days: *days,
+                kind,
+                once: *once || *guest,
+            };
+            vpn_key_create(cli, io, c, to, request)?
+        }
         VpnKeyCmd::Use { id } => {
             let s: VpnStatus = c.call(Request::VpnKeyUse {
                 key_id: Some(id.clone()),
@@ -538,26 +556,53 @@ pub fn vpn_keys(s: &VpnKeyStatus, now: i64) -> String {
             .keys
             .iter()
             .map(|k| {
+                let guest = k.kind == VpnKeyKind::Guest;
                 vec![
                     k.id.clone(),
                     k.label.clone(),
+                    match (guest, k.once) {
+                        (true, _) => "invité",
+                        (false, true) => "sortie, usage unique",
+                        (false, false) => "sortie",
+                    }
+                    .into(),
                     match (k.connected, &k.peer_ip) {
-                        (true, Some(ip)) => ip.clone(),
-                        (true, None) => "oui".into(),
-                        (false, _) => "non".into(),
+                        (true, Some(ip)) => format!("connectée ({ip})"),
+                        (true, None) => "connectée".into(),
+                        (false, _) if k.used_at.is_some() => "utilisée".into(),
+                        (false, _) if k.once && k.expires_at > now => "en attente".into(),
+                        (false, _) => "non connectée".into(),
                     },
                     if k.expires_at <= now {
                         "expirée".into()
                     } else {
                         ts(k.expires_at)
                     },
-                    format!("127.0.0.1:{}", k.socks_port),
-                    if k.in_use { "oui" } else { "non" }.into(),
+                    // A guest key opens no port here and is never an exit.
+                    if guest {
+                        "-".into()
+                    } else {
+                        format!("127.0.0.1:{}", k.socks_port)
+                    },
+                    match (guest, k.in_use) {
+                        (true, _) => "-",
+                        (false, true) => "oui",
+                        (false, false) => "non",
+                    }
+                    .into(),
                 ]
             })
             .collect();
         o.push_str(&table(
-            &["ID", "NOM", "CONNECTÉE", "EXPIRE", "MANDATAIRE", "SORTIE"],
+            &[
+                "ID",
+                "NOM",
+                "SORTE",
+                "ÉTAT",
+                "EXPIRE",
+                "MANDATAIRE",
+                "SORTIE",
+            ],
             &rows,
         ));
         if s.listening {
@@ -587,26 +632,22 @@ fn check_key_destination(to: &Path) -> Result<(), CliError> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn vpn_key_create(
     cli: &Cli,
     io: &mut Output<'_>,
     c: &mut Client,
-    label: &str,
     to: &Path,
-    addresses: &[String],
-    days: Option<u32>,
+    request: Request,
 ) -> Result<(), CliError> {
+    let Request::VpnKeyCreate { kind, once, .. } = request else {
+        return Err(CliError::Usage("commande inattendue".into()));
+    };
     check_key_destination(to)?;
     // Asked before creating: once the key exists, the only request left is its revocation.
     let port = c.call::<VpnKeyStatus>(Request::VpnKeyStatus)?.listen_port;
     let usual = std::time::Duration::from_secs(cli.timeout.max(1));
     c.set_timeout(Some(usual.max(KEY_CREATE_TIMEOUT)))?;
-    let created = c.call(Request::VpnKeyCreate {
-        label: label.to_string(),
-        addresses: addresses.to_vec(),
-        expires_days: days,
-    });
+    let created = c.call(request);
     let bundle: VpnKeyBundle = match created {
         Ok(b) => b,
         Err(e) => {
@@ -626,7 +667,20 @@ fn vpn_key_create(
     let _ = c.set_timeout(Some(usual));
     // The files belong to the user who ran sudo. The daemon read this connection's credentials when it
     // was opened, so a revocation is still accepted afterwards.
-    let written = drop_root_to_sudo_user().and_then(|()| write_key_files(to, &bundle.files));
+    // An older daemon ignores `kind` and `once` and creates a lasting exit key: not the one asked for.
+    let written = if (bundle.key.kind, bundle.key.once) == (kind, once) {
+        drop_root_to_sudo_user()
+            .and_then(|()| write_key_files(to, &bundle.files))
+            .map_err(|e| {
+                std::io::Error::other(format!(
+                    "écriture impossible ({e}), supprimez le dossier {KEY_DIR} s'il y est resté"
+                ))
+            })
+    } else {
+        Err(std::io::Error::other(
+            "le service est trop ancien pour cette sorte de clé : mettez Parabellum à jour",
+        ))
+    };
     if let Err(e) = written {
         let id = &bundle.key.id;
         let revoked = match c.call_raw(Request::VpnKeyRevoke { key_id: id.clone() }) {
@@ -636,7 +690,7 @@ fn vpn_key_create(
             ),
         };
         return Err(CliError::Usage(format!(
-            "écriture sur {} impossible : {e} ; {revoked}",
+            "clé non créée sur {} : {e} ; {revoked}",
             to.display()
         )));
     }
@@ -653,9 +707,24 @@ fn vpn_key_create(
         let s = serde_json::to_string_pretty(&v).map_err(|e| CliError::Usage(e.to_string()))?;
         writeln!(io.out, "{s}")?;
     } else {
+        let what = match (kind, once) {
+            (VpnKeyKind::Guest, _) => {
+                "Clé invité : l'ordinateur où on la branche navigue à travers ce Mac, sans accès au Mac ni \
+                 au réseau local.\nSon trafic sort en votre nom : par le VPN s'il est connecté, sinon par \
+                 votre connexion.\nUne seule connexion : la première la consomme."
+            }
+            (VpnKeyKind::Exit, true) => {
+                "Clé de sortie : l'ordinateur où on la branche devient la sortie Internet de ce Mac.\n\
+                 Une seule connexion : la première la consomme."
+            }
+            (VpnKeyKind::Exit, false) => {
+                "Clé de sortie : l'ordinateur où on la branche devient la sortie Internet de ce Mac."
+            }
+        };
         writeln!(
             io.out,
-            "Clé « {} » ({}) écrite dans {}, valable jusqu'au {}.\n\n\
+            "Clé « {} » ({}) écrite dans {}, valable jusqu'au {}.\n\
+             {what}\n\n\
              Code de la clé : {}\n\
              Notez-le maintenant : il n'est conservé nulle part et ne sera plus affiché.\n\
              Transmettez-le séparément de la clé.\n\n\
@@ -1578,6 +1647,7 @@ pub fn local(cli: &Cli, io: &mut Output<'_>) -> Result<i32, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pb_core::ipc::{encode_line, RequestEnvelope, ResponseEnvelope};
 
     #[test]
     fn vpn_key_files_are_written() {
@@ -1634,6 +1704,124 @@ mod tests {
         assert!(write_key_files(d.path(), &twice).is_err());
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
         assert!(check_key_destination(&d.path().join("absent")).is_err());
+    }
+
+    /// Daemon that answers `VpnKeyCreate` with a key of the given kind (used up when listed) and records
+    /// the requests of one connection.
+    fn key_service(sock: &Path, kind: VpnKeyKind) -> std::thread::JoinHandle<Vec<Request>> {
+        use std::io::{BufRead, BufReader};
+        let listener = std::os::unix::net::UnixListener::bind(sock).unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let mut w = s.try_clone().unwrap();
+            let key = VpnKeyInfo {
+                id: "0123abcd".into(),
+                label: "Ami".into(),
+                expires_at: 4_000_000_000,
+                kind,
+                once: kind == VpnKeyKind::Guest,
+                ..Default::default()
+            };
+            let mut seen = Vec::new();
+            for line in BufReader::new(s).lines() {
+                let env: RequestEnvelope = serde_json::from_str(&line.unwrap()).unwrap();
+                let resp = match &env.request {
+                    Request::VpnKeyStatus => {
+                        let used_at = Some(1);
+                        let status = VpnKeyStatus {
+                            listening: true,
+                            listen_port: 8822,
+                            message: None,
+                            keys: vec![VpnKeyInfo {
+                                used_at,
+                                ..key.clone()
+                            }],
+                        };
+                        ResponseEnvelope::ok(env.id, &status)
+                    }
+                    Request::VpnKeyCreate { .. } => ResponseEnvelope::ok(
+                        env.id,
+                        &VpnKeyBundle {
+                            key: key.clone(),
+                            passphrase: "code".into(),
+                            addresses: vec!["192.0.2.1:8822".into()],
+                            files: vec![VpnKeyFile {
+                                path: "Cle-VPN/LISEZMOI.txt".into(),
+                                content: "x".into(),
+                                executable: false,
+                            }],
+                        },
+                    ),
+                    _ => ResponseEnvelope::ok_empty(env.id),
+                };
+                seen.push(env.request);
+                w.write_all(&encode_line(&resp).unwrap()).unwrap();
+            }
+            seen
+        })
+    }
+
+    fn run_key(sock: &Path, args: &[&str]) -> (i32, String) {
+        let head = ["parabellum", "--socket", sock.to_str().unwrap(), "vpn"];
+        let cli = Cli::try_parse_args(head.iter().chain(args).copied()).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::commands::run(
+            &cli,
+            &mut Output {
+                out: &mut out,
+                err: &mut err,
+                progress: false,
+                is_root: true,
+            },
+        );
+        (code, String::from_utf8([out, err].concat()).unwrap())
+    }
+
+    #[test]
+    fn guest_key_is_created_and_listed() {
+        let d = tempfile::tempdir().unwrap();
+        let (sock, usb) = (d.path().join("s.sock"), d.path().join("usb"));
+        std::fs::create_dir(&usb).unwrap();
+        let create = ["key", "create", "Ami", "--guest", "--to"];
+        let create: Vec<&str> = create.into_iter().chain(usb.to_str()).collect();
+
+        // A daemon that does not know guest keys makes an exit key: revoked, nothing written.
+        let h = key_service(&sock, VpnKeyKind::Exit);
+        let (code, text) = run_key(&sock, &create);
+        assert_ne!(code, EXIT_OK, "{text}");
+        assert!(text.contains("trop ancien"), "{text}");
+        assert!(matches!(
+            h.join().unwrap().last(),
+            Some(Request::VpnKeyRevoke { .. })
+        ));
+        assert!(!usb.join(KEY_DIR).exists());
+
+        std::fs::remove_file(&sock).unwrap();
+        let h = key_service(&sock, VpnKeyKind::Guest);
+        let (code, text) = run_key(&sock, &create);
+        assert_eq!(code, EXIT_OK, "{text}");
+        assert!(text.contains("en votre nom"), "{text}");
+        assert!(usb.join("Cle-VPN/LISEZMOI.txt").is_file());
+        assert!(matches!(
+            h.join().unwrap().get(1),
+            Some(Request::VpnKeyCreate {
+                kind: VpnKeyKind::Guest,
+                once: true,
+                expires_days: None,
+                ..
+            })
+        ));
+
+        std::fs::remove_file(&sock).unwrap();
+        let h = key_service(&sock, VpnKeyKind::Guest);
+        let (code, text) = run_key(&sock, &["key"]);
+        h.join().unwrap();
+        assert_eq!(code, EXIT_OK, "{text}");
+        assert!(
+            text.contains("SORTE") && text.contains("invité") && text.contains("utilisée"),
+            "{text}"
+        );
+        assert!(!text.contains("127.0.0.1:0"), "{text}");
     }
 
     #[test]

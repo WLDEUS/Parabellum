@@ -87,6 +87,70 @@ final class VpnKeyTests: XCTestCase {
         XCTAssertEqual(status.keys[0].proxyAddress, "127.0.0.1:17080")
     }
 
+    func testKeysOfAnOlderDaemonDecode() throws {
+        let key = try decodeKey("")
+        XCTAssertEqual(key.kind, .exit)
+        XCTAssertFalse(key.once)
+        XCTAssertNil(key.usedAt)
+        XCTAssertEqual(key.state(now: Date(timeIntervalSince1970: 1)), .idle)
+    }
+
+    func testOneTimeAndGuestKeysDecode() throws {
+        let now = Date(timeIntervalSince1970: 1)
+        let waiting = try decodeKey(",\"kind\":\"guest\",\"once\":true")
+        XCTAssertEqual(waiting.kind, .guest)
+        XCTAssertTrue(waiting.once)
+        XCTAssertEqual(waiting.state(now: now), .waiting)
+        XCTAssertEqual(waiting.state(now: Date(timeIntervalSince1970: 3)), .idle)
+        let used = try decodeKey(",\"kind\":\"exit\",\"once\":true,\"used_at\":5")
+        XCTAssertEqual(used.usedAt, 5)
+        XCTAssertEqual(used.state(now: now), .used)
+        let session = try decodeKey(",\"once\":true,\"used_at\":5", connected: true)
+        XCTAssertEqual(session.state(now: now), .connected)
+        XCTAssertEqual(try decodeKey(",\"kind\":\"autre\"").kind, .unknown)
+    }
+
+    func testBundleMustMatchWhatWasAsked() throws {
+        func bundle(_ extra: String) throws -> VpnKeyBundle {
+            let json = "{\"key\":\(keyJson(extra)),\"passphrase\":\"p\",\"addresses\":[],\"files\":[]}"
+            return try JSONDecoder().decode(VpnKeyBundle.self, from: Data(json.utf8))
+        }
+        let old = try bundle("")
+        XCTAssertTrue(old.matches(kind: .exit, once: false))
+        XCTAssertFalse(old.matches(kind: .exit, once: true))
+        XCTAssertFalse(old.matches(kind: .guest, once: true))
+        XCTAssertTrue(try bundle(",\"kind\":\"guest\",\"once\":true").matches(kind: .guest, once: true))
+    }
+
+    private func keyJson(_ extra: String, connected: Bool = false) -> String {
+        """
+        {"id":"0a1b2c3d","label":"Bureau","created_at":1,"expires_at":2,"connected":\(connected),
+        "socks_port":17080,"in_use":false\(extra)}
+        """
+    }
+
+    private func decodeKey(_ extra: String, connected: Bool = false) throws -> VpnKeyInfo {
+        try JSONDecoder().decode(VpnKeyInfo.self, from: Data(keyJson(extra, connected: connected).utf8))
+    }
+
+    func testOneTimeAndGuestRequests() throws {
+        XCTAssertEqual(
+            try Request.vpnKeyCreate(label: "Ami", addresses: [], expiresDays: 1, kind: .guest, once: true)
+                .jsonObject(id: 1),
+            .object([
+                "id": .int(1), "cmd": .string("vpn_key_create"), "label": .string("Ami"),
+                "addresses": .array([]), "expires_days": .int(1), "kind": .string("guest"), "once": .bool(true),
+            ])
+        )
+        XCTAssertEqual(
+            try Request.vpnKeyCreate(label: "Ami", addresses: [], once: true).jsonObject(id: 2),
+            .object([
+                "id": .int(2), "cmd": .string("vpn_key_create"), "label": .string("Ami"),
+                "addresses": .array([]), "once": .bool(true),
+            ])
+        )
+    }
+
     func testRequests() throws {
         XCTAssertEqual(
             try Request.vpnKeyCreate(label: "Bureau", addresses: [], expiresDays: 90).jsonObject(id: 1),

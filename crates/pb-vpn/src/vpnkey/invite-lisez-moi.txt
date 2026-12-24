@@ -1,0 +1,76 @@
+CLÉ INVITÉ PARABELLUM
+=====================
+
+(English below)
+
+Ce que fait cette clé
+  Démarrée sur cet ordinateur, elle ouvre une fenêtre de navigateur à part, dont
+  la navigation passe par le Mac du propriétaire de la clé et par sa connexion
+  Internet. Le propriétaire peut voir quels sites sont visités dans cette fenêtre
+  (pas le contenu des pages en https). Tout le reste de cet ordinateur continue de
+  passer par sa connexion habituelle.
+  Les sites voient l'adresse Internet du propriétaire : c'est lui qui en répond.
+
+Une seule fois
+  Cette clé ne sert qu'une fois : après la première connexion réussie, elle est
+  refusée. Une fois la fenêtre fermée, demandez une autre clé.
+
+Démarrer (il faut le code de la clé, donné par son propriétaire)
+  Mac      double-cliquez sur Demarrer-Mac.command
+           (si macOS refuse : clic droit sur le fichier, puis Ouvrir)
+  Linux    dans un terminal ouvert dans ce dossier : sh demarrer-linux.sh
+  Windows  double-cliquez sur Demarrer-Windows.cmd
+  Tapez « oui », puis le code. Chrome, Edge, Brave, Chromium ou Firefox est
+  ouvert avec un profil temporaire : vos favoris, mots de passe et comptes n'y
+  sont pas. Sans l'un d'eux, le script affiche les réglages à utiliser.
+
+Arrêter
+  Quittez ce navigateur (sur Mac : Cmd-Q), ou faites Ctrl-C dans la fenêtre du
+  script, ou retirez la clé. La fenêtre du navigateur se ferme et son profil
+  temporaire est effacé, avec l'historique et les cookies ; les fichiers
+  téléchargés restent.
+  Sous Windows, si vous fermez la fenêtre du script, fermez aussi le navigateur :
+  son profil est effacé au prochain démarrage d'une clé.
+
+Rien n'est installé et aucun réglage n'est changé.
+
+Clé perdue ou volée
+  Prévenez tout de suite son propriétaire : il peut la révoquer à distance.
+  Ne notez jamais le code sur la clé ni dans ses fichiers.
+
+
+PARABELLUM GUEST KEY
+====================
+
+What this key does
+  Started on this computer, it opens a separate browser window whose browsing goes
+  through the Mac of the owner of the key and its Internet connection. The owner
+  can see which sites are visited in that window (not the content of https pages).
+  Everything else on this computer keeps using its usual connection.
+  Sites see the owner's Internet address: the owner answers for it.
+
+Only once
+  This key works only once: after the first successful connection, it is refused.
+  Once the window is closed, ask for another key.
+
+Start (you need the passphrase, given by the owner of the key)
+  Mac      double-click Demarrer-Mac.command
+           (if macOS refuses: right-click the file, then Open)
+  Linux    in a terminal opened in this folder: sh demarrer-linux.sh
+  Windows  double-click Demarrer-Windows.cmd
+  Type "yes", then the passphrase. Chrome, Edge, Brave, Chromium or Firefox is
+  opened with a temporary profile: your bookmarks, passwords and accounts are not
+  in it. Without any of them, the script shows the settings to use.
+
+Stop
+  Quit that browser (on a Mac: Cmd-Q), or press Ctrl-C in the script's window, or
+  remove the key. The browser window closes and its temporary profile is erased,
+  history and cookies included; downloaded files stay.
+  On Windows, if you close the script's window, close the browser too: its profile
+  is erased the next time a key is started.
+
+Nothing gets installed and no setting is changed.
+
+Lost or stolen key
+  Tell its owner right away: they can revoke it remotely.
+  Never write the passphrase on the key or in its files.

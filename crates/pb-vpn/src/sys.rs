@@ -4,7 +4,7 @@
 //! tells the service whether macOS-only tools (pfctl, scutil, route, arp, ipconfig) may be used at all.
 
 use async_trait::async_trait;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ pub const LAUNCHCTL: &str = "/bin/launchctl";
 pub const PS: &str = "/bin/ps";
 pub const SSHD: &str = "/usr/sbin/sshd";
 pub const SSH_KEYGEN: &str = "/usr/bin/ssh-keygen";
+pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 pub const LSOF: &str = "/usr/sbin/lsof";
 /// `PATH` given to child processes.
 pub const TOOL_PATH_ENV: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -66,7 +67,7 @@ pub trait ProcessHandle: Send + Sync {
     async fn terminate(&self, grace: Duration);
 }
 
-/// Account the VPN-key `sshd` runs as.
+/// Account the VPN-key `sshd`, or the proxy of the guest keys, runs as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshAccount {
     pub name: String,
@@ -134,8 +135,27 @@ pub trait System: Send + Sync + 'static {
     fn ssh_account(&self) -> Result<SshAccount, String> {
         Err("non disponible".into())
     }
+    /// Unprivileged account of the proxy of the guest keys. As root it shares neither uid nor group with the one of
+    /// `sshd`, whose files (host key) it must not read.
+    fn guest_account(&self) -> Result<SshAccount, String> {
+        Err("non disponible".into())
+    }
+    /// Bytes an ordinary account may still write on the volume of `dir` (`None`: unknown).
+    fn free_space(&self, dir: &Path) -> Option<u64> {
+        let _ = dir;
+        None
+    }
+    /// IPv4 networks (first address, prefix length) this Mac has an address in. Default: all of them, refused.
+    fn local_networks(&self) -> Vec<(Ipv4Addr, u8)> {
+        vec![(Ipv4Addr::UNSPECIFIED, 0)]
+    }
     /// uid of the process listening on exactly 127.0.0.1:`port` (`None`: nobody, or several users).
     async fn tcp_listener_uid(&self, port: u16) -> Option<u32> {
+        let _ = port;
+        None
+    }
+    /// Processes listening on exactly 127.0.0.1:`port`, 0 for one that cannot be identified (`None`: unknown).
+    async fn tcp_listener_pids(&self, port: u16) -> Option<Vec<u32>> {
         let _ = port;
         None
     }
@@ -143,6 +163,12 @@ pub trait System: Send + Sync + 'static {
     /// 127.0.0.1:`port` (`None`: unknown or ambiguous).
     async fn tcp_listener_peer(&self, port: u16, accept_port: u16) -> Option<IpAddr> {
         let _ = (port, accept_port);
+        None
+    }
+    /// Remote ports of the connections established with local port `port`, whatever the remote address (`None`:
+    /// unknown).
+    async fn tcp_peer_ports(&self, port: u16) -> Option<Vec<u16>> {
+        let _ = port;
         None
     }
     /// Does process `pid` run the executable `exe`? (stale pid files)
@@ -351,19 +377,46 @@ impl System for RealSystem {
         } else {
             c"sshd"
         };
-        let (name, uid, gid) = account_of(AccountQuery::Name(name))
-            .ok_or_else(|| format!("compte système {} introuvable", name.to_string_lossy()))?;
-        if uid == 0 || gid == 0 {
+        dedicated_account(name)
+    }
+
+    fn guest_account(&self) -> Result<SshAccount, String> {
+        let ssh = self.ssh_account()?;
+        if !ssh.dedicated {
+            return Ok(ssh);
+        }
+        // On Linux (development, tests) `nobody` often shares its group with `sshd`.
+        let name = if cfg!(target_os = "macos") {
+            c"nobody"
+        } else {
+            c"daemon"
+        };
+        let guest = dedicated_account(name)?;
+        if guest.uid == ssh.uid || guest.gid == ssh.gid {
             return Err(format!(
-                "le compte système {name} a des privilèges : refusé"
+                "le compte système {} partage les droits de {} : refusé",
+                guest.name, ssh.name
             ));
         }
-        Ok(SshAccount {
-            name,
-            uid,
-            gid,
-            dedicated: true,
-        })
+        Ok(guest)
+    }
+
+    fn free_space(&self, dir: &Path) -> Option<u64> {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: `statvfs` is a plain C struct for which all-zero is a valid value.
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: NUL-terminated path and a live struct.
+        if unsafe { libc::statvfs(dir.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        // The types differ between macOS and Linux.
+        #[allow(clippy::unnecessary_cast)]
+        Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+    }
+
+    fn local_networks(&self) -> Vec<(Ipv4Addr, u8)> {
+        interface_networks()
     }
 
     async fn tcp_listener_uid(&self, port: u16) -> Option<u32> {
@@ -371,10 +424,28 @@ impl System for RealSystem {
             let sel = format!("-iTCP@127.0.0.1:{port}");
             let args = ["-nP", sel.as_str(), "-sTCP:LISTEN", "-Fu"];
             let out = self.run(LSOF, &args, CMD_TIMEOUT).await.ok()?;
-            single(lsof_field(&out.stdout, 'u'))
+            single(lsof_uids(&out.stdout))
         } else {
             let table = tokio::fs::read_to_string("/proc/net/tcp").await.ok()?;
             single(proc_listeners(&table, port).map(|s| s.uid))
+        }
+    }
+
+    async fn tcp_listener_pids(&self, port: u16) -> Option<Vec<u32>> {
+        if cfg!(target_os = "macos") {
+            let sel = format!("-iTCP@127.0.0.1:{port}");
+            let args = ["-w", "-nP", sel.as_str(), "-sTCP:LISTEN", "-Fp"];
+            let out = self.run(LSOF, &args, CMD_TIMEOUT).await.ok()?;
+            let pids: Vec<u32> = lsof_field(&out.stdout, 'p').collect();
+            (!pids.is_empty() || lsof_found_nothing(&out)).then_some(pids)
+        } else {
+            let table = tokio::fs::read_to_string("/proc/net/tcp").await.ok()?;
+            let holder = |inode| proc_socket_holder(inode).map_or(0, |(pid, _)| pid);
+            Some(
+                proc_listeners(&table, port)
+                    .map(|s| holder(s.inode))
+                    .collect(),
+            )
         }
     }
 
@@ -398,6 +469,22 @@ impl System for RealSystem {
             single(parse_lsof_peers(&out.stdout, accept_port))
         } else {
             proc_listener_peer(port, accept_port)
+        }
+    }
+
+    async fn tcp_peer_ports(&self, port: u16) -> Option<Vec<u16>> {
+        if cfg!(target_os = "macos") {
+            let sel = format!("-iTCP:{port}");
+            let args = ["-w", "-nP", sel.as_str(), "-sTCP:ESTABLISHED", "-Fn"];
+            let out = self.run(LSOF, &args, CMD_TIMEOUT).await.ok()?;
+            let known = out.success() || lsof_found_nothing(&out);
+            known.then(|| lsof_peer_ports(&out.stdout, port).collect())
+        } else {
+            let v4 = tokio::fs::read_to_string("/proc/net/tcp").await.ok()?;
+            let v6 = std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
+            let all = parse_proc_net_tcp(&v4).chain(parse_proc_net_tcp(&v6));
+            let peers = all.filter(|s| s.established && s.local.1 == port);
+            Some(peers.map(|s| s.remote_port).collect())
         }
     }
 
@@ -474,6 +561,70 @@ fn spawn_process(
     }))
 }
 
+/// A system account made for unprivileged programs (needs root to switch to it).
+fn dedicated_account(name: &std::ffi::CStr) -> Result<SshAccount, String> {
+    let (name, uid, gid) = account_of(AccountQuery::Name(name))
+        .ok_or_else(|| format!("compte système {} introuvable", name.to_string_lossy()))?;
+    if uid == 0 || gid == 0 {
+        return Err(format!(
+            "le compte système {name} a des privilèges : refusé"
+        ));
+    }
+    Ok(SshAccount {
+        name,
+        uid,
+        gid,
+        dedicated: true,
+    })
+}
+
+/// IPv4 networks of the network interfaces. Of a (nearly) universal mask, only the address itself is kept.
+fn interface_networks() -> Vec<(Ipv4Addr, u8)> {
+    /// IPv4 address behind a `sockaddr`, whatever its family says (macOS leaves it out of masks).
+    ///
+    /// # Safety
+    /// `sa` is null or points to at least a `sockaddr_in`.
+    unsafe fn ipv4(sa: *const libc::sockaddr) -> Option<u32> {
+        if sa.is_null() {
+            return None;
+        }
+        let sin = std::ptr::read_unaligned(sa.cast::<libc::sockaddr_in>());
+        Some(u32::from_be(sin.sin_addr.s_addr))
+    }
+    let mut out = Vec::new();
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs(3) fills `list`, freed below.
+    if unsafe { libc::getifaddrs(&mut list) } != 0 {
+        return out;
+    }
+    let mut next = list;
+    while !next.is_null() {
+        // SAFETY: a live entry of the list. The address is only read as IPv4 when its family says so, and the
+        // mask of an IPv4 address is stored in a `sockaddr_in`.
+        let entry = unsafe {
+            let e = &*next;
+            next = e.ifa_next;
+            if e.ifa_addr.is_null() || i32::from((*e.ifa_addr).sa_family) != libc::AF_INET {
+                continue;
+            }
+            ipv4(e.ifa_addr).map(|a| (a, ipv4(e.ifa_netmask).unwrap_or(u32::MAX)))
+        };
+        if let Some((address, mask)) = entry {
+            let bits = mask.leading_ones();
+            let bits = if bits < 8 { 32 } else { bits };
+            let network = address & (u32::MAX << (32 - bits));
+            let item = (Ipv4Addr::from(network), bits as u8);
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
+    }
+    // SAFETY: allocated by getifaddrs, freed once.
+    unsafe { libc::freeifaddrs(list) };
+    out.sort_unstable();
+    out
+}
+
 enum AccountQuery<'a> {
     Name(&'a std::ffi::CStr),
     Uid(u32),
@@ -514,10 +665,21 @@ fn single<T: PartialEq>(mut items: impl Iterator<Item = T>) -> Option<T> {
     items.all(|i| i == first).then_some(first)
 }
 
+/// Exit code 1 without a message: no such socket.
+fn lsof_found_nothing(out: &CmdOutput) -> bool {
+    out.status == Some(1) && out.stdout.trim().is_empty() && out.stderr.trim().is_empty()
+}
+
 /// Numeric fields of `lsof -F` (one per line, prefixed with their letter).
 fn lsof_field<T: std::str::FromStr>(out: &str, field: char) -> impl Iterator<Item = T> + '_ {
     out.lines()
         .filter_map(move |l| l.strip_prefix(field)?.trim().parse().ok())
+}
+
+/// uids of `lsof -Fu`. `nobody` (-2) may be printed as a signed number.
+fn lsof_uids(out: &str) -> impl Iterator<Item = u32> + '_ {
+    lsof_field::<i64>(out, 'u')
+        .filter_map(|u| u32::try_from(u).or(i32::try_from(u).map(|u| u as u32)).ok())
 }
 
 /// Remote addresses of the `n<local>-><remote>` lines whose local port is `local_port`.
@@ -530,10 +692,20 @@ fn parse_lsof_peers(out: &str, local_port: u16) -> impl Iterator<Item = IpAddr> 
     })
 }
 
+/// Remote ports of the same lines.
+fn lsof_peer_ports(out: &str, local_port: u16) -> impl Iterator<Item = u16> + '_ {
+    let port = |end: &str| end.trim().rsplit_once(':')?.1.parse::<u16>().ok();
+    out.lines().filter_map(move |l| {
+        let (local, remote) = l.strip_prefix('n')?.split_once("->")?;
+        (port(local)? == local_port).then(|| port(remote))?
+    })
+}
+
 /// One row of `/proc/net/tcp` or `/proc/net/tcp6`.
 struct ProcSocket {
     local: (IpAddr, u16),
     remote: IpAddr,
+    remote_port: u16,
     listening: bool,
     established: bool,
     uid: u32,
@@ -558,9 +730,11 @@ fn parse_proc_net_tcp(table: &str) -> impl Iterator<Item = ProcSocket> + '_ {
     }
     table.lines().skip(1).filter_map(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
+        let (remote, remote_port) = address(f.get(2)?)?;
         Some(ProcSocket {
             local: address(f.get(1)?)?,
-            remote: address(f.get(2)?)?.0,
+            remote,
+            remote_port,
             listening: *f.get(3)? == "0A",
             established: *f.get(3)? == "01",
             uid: f.get(7)?.parse().ok()?,
@@ -575,11 +749,8 @@ fn proc_listeners(table: &str, port: u16) -> impl Iterator<Item = ProcSocket> + 
     parse_proc_net_tcp(table).filter(move |s| s.listening && s.local == local)
 }
 
-/// Linux: find the process holding the listening socket, then its connection accepted on `accept_port`.
-fn proc_listener_peer(port: u16, accept_port: u16) -> Option<IpAddr> {
-    let v4 = std::fs::read_to_string("/proc/net/tcp").ok()?;
-    let v6 = std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
-    let listener = single(proc_listeners(&v4, port).map(|s| s.inode))?;
+/// Linux: process holding the socket `inode` (among those whose descriptors we may read), and all its sockets.
+fn proc_socket_holder(inode: u64) -> Option<(u32, Vec<u64>)> {
     let sockets_of = |fds: PathBuf| -> Vec<u64> {
         let Ok(entries) = std::fs::read_dir(fds) else {
             return vec![];
@@ -593,15 +764,20 @@ fn proc_listener_peer(port: u16, accept_port: u16) -> Option<IpAddr> {
             })
             .collect()
     };
-    let holder = std::fs::read_dir("/proc")
+    std::fs::read_dir("/proc")
         .ok()?
         .flatten()
-        .filter(|e| {
-            let name = e.file_name();
-            name.to_string_lossy().bytes().all(|b| b.is_ascii_digit())
-        })
-        .map(|e| sockets_of(e.path().join("fd")))
-        .find(|s| s.contains(&listener))?;
+        .filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path())))
+        .map(|(pid, path)| (pid, sockets_of(path.join("fd"))))
+        .find(|(_, s)| s.contains(&inode))
+}
+
+/// Linux: find the process holding the listening socket, then its connection accepted on `accept_port`.
+fn proc_listener_peer(port: u16, accept_port: u16) -> Option<IpAddr> {
+    let v4 = std::fs::read_to_string("/proc/net/tcp").ok()?;
+    let v6 = std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
+    let listener = single(proc_listeners(&v4, port).map(|s| s.inode))?;
+    let (_, holder) = proc_socket_holder(listener)?;
     let peers = parse_proc_net_tcp(&v4)
         .chain(parse_proc_net_tcp(&v6))
         .filter(|s| s.established && s.local.1 == accept_port && holder.contains(&s.inode))
@@ -711,7 +887,8 @@ mod tests {
         assert_eq!(connection.remote, IpAddr::from([192, 0, 2, 9]));
         assert_eq!(connection.inode, 12);
 
-        let uids = |out| single(lsof_field::<u32>(out, 'u'));
+        let uids = |out| single(lsof_uids(out));
+        assert_eq!(uids("p12\nu-2\np13\nu4294967294\n"), Some(u32::MAX - 1));
         assert_eq!(uids("p12\nu75\nf5\np13\nu75\n"), Some(75));
         assert_eq!(uids("p12\nu75\np13\nu501\n"), None);
         assert_eq!(uids(""), None);
@@ -723,12 +900,43 @@ mod tests {
             peer("p12\nf4\nn[2001:db8::2]:8822->[2001:db8::1]:55\n"),
             "2001:db8::1".parse().ok()
         );
+        let ports: Vec<u16> = lsof_peer_ports(
+            &format!("{one}n[fe80:4::2]:8822->[fe80:4::1]:77\nn192.168.1.2:999->192.0.2.9:8822\n"),
+            8822,
+        )
+        .collect();
+        assert_eq!(ports, [5555, 77]);
         // Outgoing connection to somebody else's port 8822.
         assert_eq!(peer("p12\nf4\nn192.168.1.2:999->192.0.2.9:8822\n"), None);
         assert_eq!(
             peer(&format!("{one}f5\nn192.168.1.2:8822->192.0.2.10:5\n")),
             None
         );
+    }
+
+    #[test]
+    fn guest_account_shares_nothing_with_sshd() {
+        let sys = RealSystem::new();
+        if let (Ok(g), Ok(s)) = (sys.guest_account(), sys.ssh_account()) {
+            assert_eq!(g.dedicated, s.dedicated);
+            assert!(!g.dedicated || (g.uid != 0 && g.gid != 0 && g.uid != s.uid && g.gid != s.gid));
+        }
+    }
+
+    #[tokio::test]
+    async fn local_facts() {
+        let sys = RealSystem::new();
+        assert!(sys
+            .local_networks()
+            .contains(&(Ipv4Addr::new(127, 0, 0, 0), 8)));
+        assert!(sys.free_space(Path::new("/")).is_some());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let pids = || async { sys.tcp_listener_pids(port).await };
+        assert_eq!(pids().await, Some(vec![std::process::id()]));
+        drop(l);
+        assert_eq!(pids().await, Some(vec![]));
+        assert_eq!(sys.free_space(Path::new("/nonexistent/x")), None);
     }
 
     #[test]
