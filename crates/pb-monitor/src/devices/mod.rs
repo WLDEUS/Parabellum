@@ -314,6 +314,23 @@ pub fn volume_unmount_done(m: &MountEntry, unmounted: bool) {
     }
 }
 
+/// The daemon found that the volume of this source and file system id ([`parse::fsid_text`]) is gone, or is now
+/// another one: same as unmounted.
+pub fn volume_gone(mount_from: &str, fsid: &str) {
+    let Some(fsid) = parse::fsid_from_text(fsid) else {
+        tracing::warn!("unreadable file system id: {fsid}");
+        return;
+    };
+    unmounts().done.push(MountEntry {
+        mount_point: PathBuf::new(),
+        mount_from: mount_from.to_string(),
+        fstype: String::new(),
+        flags: 0,
+        fsid,
+    });
+    volume_trigger().notify_one();
+}
+
 /// Id of the volume mounted there, as `diskutil` gives it now; `None` when it does not say. Blocking.
 pub fn volume_id(m: &MountEntry) -> Option<String> {
     match describe_volume(m, Instant::now() + Duration::from_secs(3)) {

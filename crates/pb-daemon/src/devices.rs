@@ -148,6 +148,19 @@ enum Unmount {
 /// Unmount `mount` of the volume `dev` by force, after checking in the mount table that it is still this one:
 /// force-unmounting another volume could lose data.
 async fn unmount(ctx: &Arc<Ctx>, dev: &DeviceInfo, mount: &Mount) -> Result<Unmount, String> {
+    let r = unmount_checked(ctx, dev, mount).await;
+    if let (Ok(Unmount::Gone), Some(from), Some(fsid)) = (&r, &mount.from, &mount.fsid) {
+        // Whatever is, or comes back, there with the same source must be reported again, and decided again.
+        ctx.backends.monitors.mount_gone(from, fsid);
+    }
+    r
+}
+
+async fn unmount_checked(
+    ctx: &Arc<Ctx>,
+    dev: &DeviceInfo,
+    mount: &Mount,
+) -> Result<Unmount, String> {
     let monitors = &ctx.backends.monitors;
     let find = || match monitors.mounts() {
         Some(table) => Ok(mount.find(&table).cloned()),
@@ -990,6 +1003,10 @@ async fn on_known_device(
                 );
                 a.device_id = Some(dev.id.clone());
                 a.actions = vec![AlertAction::TrustDevice, AlertAction::Acknowledge];
+                if !has_stable_id(&dev) {
+                    // Would be refused.
+                    a.actions.retain(|x| *x != AlertAction::TrustDevice);
+                }
                 actions::raise_alert(ctx, a, None).await;
             }
         }
@@ -1530,6 +1547,8 @@ mod tests {
         now_there: std::sync::Mutex<Option<String>>,
         /// Unmounting works, and what was unmounted.
         unmounts: std::sync::Mutex<Option<Vec<String>>>,
+        /// Sources to report again.
+        gone: std::sync::Mutex<Vec<String>>,
         /// Runs while a device is being blocked or unmounted.
         meanwhile: std::sync::Mutex<Option<Hook>>,
     }
@@ -1567,6 +1586,9 @@ mod tests {
         }
         fn volume_id(&self, _mount: &MountEntry) -> Option<String> {
             self.now_there.lock().unwrap().clone()
+        }
+        fn mount_gone(&self, mount_from: &str, _fsid: &str) {
+            self.gone.lock().unwrap().push(mount_from.into());
         }
         async fn unmount_volume(&self, mount: &MountEntry) -> Result<(), String> {
             self.run_meanwhile();
@@ -2075,6 +2097,8 @@ mod tests {
         set_table(&monitors, std::slice::from_ref(&other));
         send(&ctx, &a, DeviceChange::Connected).await;
         assert!(done().is_empty());
+        let gone = || std::mem::take(&mut *monitors.gone.lock().unwrap());
+        assert_eq!(gone(), ["/dev/diskA"]);
         // Renamed before it could be held: followed.
         set_table(
             &monitors,
@@ -2082,6 +2106,7 @@ mod tests {
         );
         send(&ctx, &a, DeviceChange::Connected).await;
         assert_eq!(done(), ["/Volumes/B"]);
+        assert!(gone().is_empty());
         // Same source, other file system id or other volume: not this one.
         set_table(&monitors, &[entry("/Volumes/A", "/dev/diskA", 2)]);
         send(&ctx, &a, DeviceChange::Connected).await;
@@ -2089,6 +2114,7 @@ mod tests {
         *monitors.now_there.lock().unwrap() = Some("vol:autre".into());
         send(&ctx, &a, DeviceChange::Connected).await;
         assert!(done().is_empty());
+        assert_eq!(gone(), ["/dev/diskA", "/dev/diskA"], "reported again");
         *monitors.now_there.lock().unwrap() = Some("vol:u".into());
 
         // Renamed once accepted (option off), then blocked by hand: the former path is forgotten.

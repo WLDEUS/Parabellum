@@ -22,7 +22,8 @@ final class TravelStore: ObservableObject {
     @Published private(set) var loadFailed = false
 
     private var lastLoad: Date?
-    /// Last time the high-risk level was applied here: failures are retried at most every `reloadInterval`.
+    /// Last time the high-risk level was applied here: failures are retried at most every
+    /// `airdropRetryInterval`.
     private var lastHighRiskAttempt: Date?
     private var activeSubscription: AnyCancellable?
     private var statusSubscription: AnyCancellable?
@@ -31,6 +32,8 @@ final class TravelStore: ObservableObject {
     private var connectionSubscription: AnyCancellable?
     private static let snapshotKey = "travelLocalSnapshot"
     private static let reloadInterval: TimeInterval = 5
+    /// Each try restarts `sharingd` (AirDrop, Handoff): not in a loop when a configuration profile forces AirDrop on.
+    private static let airdropRetryInterval: TimeInterval = 300
 
     init(model: AppModel) {
         self.model = model
@@ -209,7 +212,7 @@ final class TravelStore: ObservableObject {
             if step == .nothing {
                 return
             }
-            if step == .retryAirdrop, let last = lastHighRiskAttempt, Date().timeIntervalSince(last) < Self.reloadInterval {
+            if step == .retryAirdrop, let last = lastHighRiskAttempt, Date().timeIntervalSince(last) < Self.airdropRetryInterval {
                 return
             }
             if status.highRisk {

@@ -9227,7 +9227,7 @@
    "kind": "action",
    "title": "TravelStore.activate",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 61,
+   "line": 64,
    "prev": "action:TransferStore.submitPassword",
    "next": "action:TravelStore.apply"
   },
@@ -9236,7 +9236,7 @@
    "kind": "action",
    "title": "TravelStore.apply",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 121,
+   "line": 124,
    "prev": "action:TravelStore.activate",
    "next": "action:TravelStore.disable"
   },
@@ -9245,7 +9245,7 @@
    "kind": "action",
    "title": "TravelStore.disable",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 166,
+   "line": 169,
    "ipc": [
     "ipc:travelDisable"
    ],
@@ -9257,7 +9257,7 @@
    "kind": "action",
    "title": "TravelStore.enable",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 136,
+   "line": 139,
    "ipc": [
     "ipc:travelEnable"
    ],
@@ -9269,7 +9269,7 @@
    "kind": "action",
    "title": "TravelStore.enableHighRisk",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 150,
+   "line": 153,
    "ipc": [
     "ipc:highRiskEnable"
    ],
@@ -9281,7 +9281,7 @@
    "kind": "action",
    "title": "TravelStore.load",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 87,
+   "line": 90,
    "ipc": [
     "ipc:travelStatus"
    ],
@@ -9293,7 +9293,7 @@
    "kind": "action",
    "title": "TravelStore.loadWhenDue",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 93,
+   "line": 96,
    "prev": "action:TravelStore.load",
    "next": "action:TravelStore.reconcileLocal"
   },
@@ -9302,7 +9302,7 @@
    "kind": "action",
    "title": "TravelStore.reconcileLocal",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 203,
+   "line": 206,
    "prev": "action:TravelStore.loadWhenDue",
    "next": "action:TravelStore.toggle"
   },
@@ -9311,7 +9311,7 @@
    "kind": "action",
    "title": "TravelStore.toggle",
    "file": "app/Sources/Parabellum/Stores/TravelStore.swift",
-   "line": 128,
+   "line": 131,
    "prev": "action:TravelStore.reconcileLocal",
    "next": "action:VaultStore.addToVault"
   },

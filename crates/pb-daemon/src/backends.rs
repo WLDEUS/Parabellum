@@ -214,6 +214,9 @@ pub trait Monitors: Send + Sync + 'static {
     fn volume_id(&self, _mount: &MountEntry) -> Option<String> {
         None
     }
+    /// The volume of this source and file system id is no longer the one that was reported: report again what is
+    /// mounted from there.
+    fn mount_gone(&self, _mount_from: &str, _fsid: &str) {}
     /// Unmount by force a volume read from [`Monitors::mounts`] just before.
     async fn unmount_volume(&self, _mount: &MountEntry) -> Result<(), String> {
         Err("démontage indisponible".into())

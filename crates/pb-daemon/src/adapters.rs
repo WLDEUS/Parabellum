@@ -486,10 +486,14 @@ impl Monitors for MonitorsAdapter {
         pb_monitor::devices::volume_id(mount)
     }
 
+    fn mount_gone(&self, mount_from: &str, fsid: &str) {
+        pb_monitor::devices::volume_gone(mount_from, fsid);
+    }
+
     async fn unmount_volume(&self, mount: &MountEntry) -> Result<(), String> {
         // The same volume mounted again, there or elsewhere, must be noticed.
         pb_monitor::devices::volume_unmounting(mount);
-        let target = pb_monitor::devices::parse::disk_node(&mount.mount_from)
+        let target = pb_monitor::devices::parse::disk_node(mount)
             .unwrap_or_else(|| mount.mount_point.to_string_lossy().into_owned());
         let r = crate::system::diskutil_unmount_force(&target).await;
         pb_monitor::devices::volume_unmount_done(mount, r.is_ok());

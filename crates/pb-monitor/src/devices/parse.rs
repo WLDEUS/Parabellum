@@ -501,9 +501,20 @@ pub fn volume_from_mount(m: &MountEntry) -> DeviceInfo {
     dev
 }
 
+/// Reads back [`fsid_text`].
+pub fn fsid_from_text(s: &str) -> Option<[i32; 2]> {
+    let (a, b) = s.split_once(':')?;
+    Some([a.parse().ok()?, b.parse().ok()?])
+}
+
+/// File systems of macOS that sit on a disk. For the others (FUSE, network), the source is only a text chosen by
+/// whoever mounted it.
+const DISK_FILE_SYSTEMS: &[&str] = &["apfs", "hfs", "msdos", "exfat", "ntfs", "udf", "cd9660"];
+
 /// Device node of a mount on a disk (`/dev/disk4s1`).
-pub fn disk_node(mount_from: &str) -> Option<String> {
-    if !is_disk_source(mount_from) {
+pub fn disk_node(m: &MountEntry) -> Option<String> {
+    let mount_from = m.mount_from.as_str();
+    if !is_disk_source(mount_from) || !DISK_FILE_SYSTEMS.contains(&m.fstype.as_str()) {
         return None;
     }
     if mount_from.starts_with("/dev/") {
@@ -1085,11 +1096,27 @@ mod tests {
     }
 
     #[test]
+    fn file_system_id_is_read_back() {
+        let mut m = at("/Volumes/X", "/dev/disk4s1", 0);
+        m.fsid = [-16_777_190, i32::MAX];
+        assert_eq!(fsid_from_text(&fsid_text(&m)), Some(m.fsid));
+        assert_eq!(fsid_from_text("12"), None);
+    }
+
+    #[test]
     fn disk_nodes() {
-        let node = |s: &str| disk_node(s);
-        assert_eq!(node("/dev/disk4s1").as_deref(), Some("/dev/disk4s1"));
-        assert_eq!(node("msdos://disk4s1/A/B").as_deref(), Some("/dev/disk4s1"));
-        assert_eq!(node("//nas/partage"), None);
+        let node = |fstype: &str, from: &str| {
+            let mut m = at("/Volumes/X", from, 0);
+            m.fstype = fstype.into();
+            disk_node(&m)
+        };
+        let disk = Some("/dev/disk4s1".to_string());
+        assert_eq!(node("apfs", "/dev/disk4s1"), disk);
+        assert_eq!(node("msdos", "msdos://disk4s1/A/B"), disk);
+        assert_eq!(node("smbfs", "//nas/partage"), None);
+        // The source is what the program that mounted it says.
+        assert_eq!(node("macfuse", "/dev/disk4s1"), None);
+        assert_eq!(node("nfs", "x://disk4s1/a"), None);
     }
 
     #[test]
