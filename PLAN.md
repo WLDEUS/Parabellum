@@ -308,6 +308,50 @@ avec un lien qui porte son adresse HTTPS et la clé. Conception : `docs/TRANSFER
   - Model: sonnet
   - Security review: non
 
+## Mode Tor par application (docs/TOR-MODE.md)
+
+- [ ] **T100 · Client Tor local (`parabellum tor-proxy`)**
+  - Goal: Un processus sans privilèges reçoit une socket d'écoute sur son entrée standard, y sert un SOCKS5 qui ne sort que par Tor avec des circuits séparés par nom d'utilisateur, et publie son état dans un fichier.
+  - Files: `crates/pb-transfer/src/proxy.rs`, `crates/pb-transfer/src/tor.rs`, `crates/pb-transfer/src/lib.rs`, `crates/pb-transfer/tests/private_tor.rs`, `crates/pb-cli/src/tor_proxy.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/cli.rs`, `scripts/test-transfer-tor.sh`
+  - Done test: `cargo test -p pb-transfer --lib proxy::tests::socks_needs_a_user_and_never_connects_directly -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'` et `scripts/test-transfer-tor.sh`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T101 · Tri par app et coupe-circuit (`pb-vpn`)**
+  - Goal: Un service pose les règles pf, lance le client Tor et sing-box, envoie les apps choisies dans Tor sans aucun repli direct, reste fermé en cas de panne et signale les programmes enfants non couverts.
+  - Files: `crates/pb-core/src/config.rs`, `crates/pb-core/src/model.rs`, `crates/pb-core/src/paths.rs`, `crates/pb-vpn/src/lib.rs`, `crates/pb-vpn/src/sys.rs`, `crates/pb-vpn/src/testutil.rs`, `crates/pb-vpn/src/killswitch.rs`, `crates/pb-vpn/src/runner.rs`, `crates/pb-vpn/src/torapps/`
+  - Done test: `cargo test -p pb-vpn --lib torapps::tests::stays_closed_when_the_engine_dies -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T102 · Noms de sites pendant le mode Tor (`pb-dns`)**
+  - Goal: Pendant le mode Tor, dnscrypt-proxy garde les listes de blocage, renvoie tout à sing-box, ne contacte aucun résolveur et n'écrit aucun nom.
+  - Files: `crates/pb-dns/src/lib.rs`, `crates/pb-dns/src/proxy_config.rs`, `crates/pb-dns/src/manager.rs`, `crates/pb-dns/src/supervisor.rs`
+  - Done test: `cargo test -p pb-dns --lib proxy_config::tests::tor_mode_contacts_no_resolver -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T103 · Mode Tor : daemon, CLI, désinstallation**
+  - Goal: `parabellum tor status|on|off|add|remove` pilote le service avec approbation administrateur pour ce qui affaiblit la protection, le VPN et le mode Voyage ne le contredisent pas, le mode sans échec reste fermé et la désinstallation rend le réseau.
+  - Files: `crates/pb-core/src/ipc.rs`, `crates/pb-daemon/src/tor.rs`, `crates/pb-daemon/src/lib.rs`, `crates/pb-daemon/src/main.rs`, `crates/pb-daemon/src/daemon.rs`, `crates/pb-daemon/src/ctx.rs`, `crates/pb-daemon/src/router.rs`, `crates/pb-daemon/src/travel.rs`, `crates/pb-cli/src/cli.rs`, `crates/pb-cli/src/lib.rs`, `crates/pb-cli/src/tor.rs`, `scripts/uninstall.sh`
+  - Done test: `cargo test -p pb-daemon --lib tor::tests::vpn_and_tor_exclude_each_other -- --exact 2>&1 | grep -q 'test result: ok. 1 passed'`
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T104 · Mode Tor : vrai macOS en CI**
+  - Goal: Sur un runner macOS, avec les vraies règles pf, le vrai sing-box et un faux Tor local, une app choisie ne sort que par le SOCKS, une autre sort en direct, et rien ne sort quand le SOCKS ou sing-box s'arrête.
+  - Files: `crates/pb-vpn/tests/tor_apps.rs`, `crates/pb-vpn/Cargo.toml`, `.github/workflows/ci.yml`
+  - Done test: étape CI macOS « Tor mode for apps (real pf and sing-box) » verte
+  - Model: opus
+  - Security review: oui
+
+- [ ] **T105 · Écran « Mode Tor »**
+  - Goal: L'app choisit les apps, active et désactive le mode, montre en clair si elles sont protégées, bloquées ou non couvertes, et dit ce que le mode ne cache pas.
+  - Files: `app/Sources/ParabellumKit/TorModels.swift`, `app/Sources/ParabellumKit/Request.swift`, `app/Sources/ParabellumKit/Config.swift`, `app/Sources/ParabellumKit/ServerMessage.swift`, `app/Sources/Parabellum/Stores/TorStore.swift`, `app/Sources/Parabellum/Views/TorView.swift`, `app/Sources/Parabellum/Views/MainWindowView.swift`, `app/Sources/Parabellum/Presentation.swift`, `app/Sources/Parabellum/AppModel.swift`, `app/Localization/en.lproj/Localizable.strings`, `app/Tests/ParabellumKitTests/TorTests.swift`, `docs/ui-registry.json`, `docs/UI-REGISTRY.md`
+  - Done test: `python3 -I scripts/ui_registry.py --check && grep -q TorView docs/ui-registry.json` puis `swift test --filter TorTests` (CI macOS)
+  - Model: opus
+  - Security review: non
+
 ## Traces qui identifient le Mac (docs/IDENTITY.md)
 
 - [x] **T60 · Traces du Mac : noms neutres, Bonjour, état des adresses**
