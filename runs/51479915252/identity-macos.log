@@ -1,0 +1,9 @@
+
+running 1 test
+Wi-Fi: Unknown, wired ports: Some(1), warnings: 0
+Windows name after masking: neutral
+Boot time readable: true
+test identity::tests::real_macos_names_roundtrip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 321 filtered out; finished in 6.25s
+

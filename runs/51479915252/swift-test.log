@@ -1,0 +1,400 @@
+Test Case '-[ParabellumAppTests.FormRunnerTests testRunnerKeepsFilledValuesOnTheSite]' started.
+Test Case '-[ParabellumAppTests.FormRunnerTests testRunnerKeepsFilledValuesOnTheSite]' passed (2.641 seconds).
+Test Suite 'FormRunnerTests' passed at 2026-12-24 01:57:13.411.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 55.699 (55.700) seconds
+Test Suite 'FreshnessTests' started at 2026-12-24 01:57:13.411.
+Test Case '-[ParabellumKitTests.FreshnessTests testFailureState]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testFailureState]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FreshnessTests testFreshUntilMaxAge]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testFreshUntilMaxAge]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FreshnessTests testInvalidationKeepsDataDisplayable]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testInvalidationKeepsDataDisplayable]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.FreshnessTests testOnlyTheLatestLoadMayApply]' started.
+Test Case '-[ParabellumKitTests.FreshnessTests testOnlyTheLatestLoadMayApply]' passed (0.000 seconds).
+Test Suite 'FreshnessTests' passed at 2026-12-24 01:57:13.413.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'IdentityTests' started at 2026-12-24 01:57:13.413.
+Test Case '-[ParabellumKitTests.IdentityTests testBonjourUnknownUntilRestart]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testBonjourUnknownUntilRestart]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.IdentityTests testFixturesDecode]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testFixturesDecode]' passed (0.009 seconds).
+Test Case '-[ParabellumKitTests.IdentityTests testFullStatus]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testFullStatus]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.IdentityTests testMissingFieldsAreNotReassuring]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testMissingFieldsAreNotReassuring]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.IdentityTests testRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testRequestsClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.IdentityTests testRequestsEncoding]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testRequestsEncoding]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.IdentityTests testWifiValues]' started.
+Test Case '-[ParabellumKitTests.IdentityTests testWifiValues]' passed (0.000 seconds).
+Test Suite 'IdentityTests' passed at 2026-12-24 01:57:13.424.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.012 (0.012) seconds
+Test Suite 'IntelligenceTests' started at 2026-12-24 01:57:13.424.
+Test Case '-[ParabellumKitTests.IntelligenceTests testConfigSectionAndClassification]' started.
+Test Case '-[ParabellumKitTests.IntelligenceTests testConfigSectionAndClassification]' passed (0.006 seconds).
+Test Case '-[ParabellumKitTests.IntelligenceTests testDefaultStatusAndVerdicts]' started.
+Test Case '-[ParabellumKitTests.IntelligenceTests testDefaultStatusAndVerdicts]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.IntelligenceTests testIntelligenceStatus]' started.
+Test Case '-[ParabellumKitTests.IntelligenceTests testIntelligenceStatus]' passed (0.001 seconds).
+Test Suite 'IntelligenceTests' passed at 2026-12-24 01:57:13.433.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+Test Suite 'LanPermissionsTests' started at 2026-12-24 01:57:13.433.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testConfigSectionsRoundTrip]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testConfigSectionsRoundTrip]' passed (0.005 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testExtensionsAndResetDecode]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testExtensionsAndResetDecode]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanEventDecodes]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanEventDecodes]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanStatusDecodes]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testLanStatusDecodes]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testPermissionsReportDecodes]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testPermissionsReportDecodes]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.LanPermissionsTests testRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.LanPermissionsTests testRequestsClassification]' passed (0.000 seconds).
+Test Suite 'LanPermissionsTests' passed at 2026-12-24 01:57:13.442.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.009 (0.009) seconds
+Test Suite 'MlModelInfoTests' started at 2026-12-24 01:57:13.442.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testMinimalModelInfo]' started.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testMinimalModelInfo]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.MlModelInfoTests testOlderDaemonWithoutModels]' started.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testOlderDaemonWithoutModels]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.MlModelInfoTests testStatusFixtureCarriesModels]' started.
+Test Case '-[ParabellumKitTests.MlModelInfoTests testStatusFixtureCarriesModels]' passed (0.000 seconds).
+Test Suite 'MlModelInfoTests' passed at 2026-12-24 01:57:13.443.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'ModelDecodingTests' started at 2026-12-24 01:57:13.443.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testAlerts]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testAlerts]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testComponentsDnsAdblock]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testComponentsDnsAdblock]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDailyReport]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDailyReport]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDefaultedCollections]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDefaultedCollections]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDevices]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDevices]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDnsStatusRelayFlags]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testDnsStatusRelayFlags]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testEnumRawValuesMatchRust]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testEnumRawValuesMatchRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testFormatting]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testFormatting]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testJobs]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testJobs]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPersistence]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPersistence]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPosture]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testPosture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testQuarantine]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testQuarantine]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testScanReport]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testScanReport]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testStatus]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testStatus]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testUnknownEnumValuesAreTolerated]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testUnknownEnumValuesAreTolerated]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ModelDecodingTests testWeeklyReportAndPing]' started.
+Test Case '-[ParabellumKitTests.ModelDecodingTests testWeeklyReportAndPing]' passed (0.001 seconds).
+Test Suite 'ModelDecodingTests' passed at 2026-12-24 01:57:13.456.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.013 (0.013) seconds
+Test Suite 'PanicTests' started at 2026-12-24 01:57:13.456.
+Test Case '-[ParabellumKitTests.PanicTests testCancelledOrNeverPressedDoesNotFire]' started.
+Test Case '-[ParabellumKitTests.PanicTests testCancelledOrNeverPressedDoesNotFire]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testFailuresAreNamedWithoutFolders]' started.
+Test Case '-[ParabellumKitTests.PanicTests testFailuresAreNamedWithoutFolders]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testFiresOncePerPress]' started.
+Test Case '-[ParabellumKitTests.PanicTests testFiresOncePerPress]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testKeyRepeatsDoNotRestartTheHold]' started.
+Test Case '-[ParabellumKitTests.PanicTests testKeyRepeatsDoNotRestartTheHold]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testLockAllDecoding]' started.
+Test Case '-[ParabellumKitTests.PanicTests testLockAllDecoding]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testNothingOpenIsNotAFailure]' started.
+Test Case '-[ParabellumKitTests.PanicTests testNothingOpenIsNotAFailure]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testReleaseAfterTheThresholdStillFires]' started.
+Test Case '-[ParabellumKitTests.PanicTests testReleaseAfterTheThresholdStillFires]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testReleaseBeforeOneSecondCancels]' started.
+Test Case '-[ParabellumKitTests.PanicTests testReleaseBeforeOneSecondCancels]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testRequests]' started.
+Test Case '-[ParabellumKitTests.PanicTests testRequests]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testStatusDecoding]' started.
+Test Case '-[ParabellumKitTests.PanicTests testStatusDecoding]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testSuccessfulOutcome]' started.
+Test Case '-[ParabellumKitTests.PanicTests testSuccessfulOutcome]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.PanicTests testUnknownVaultResultIsAFailure]' started.
+Test Case '-[ParabellumKitTests.PanicTests testUnknownVaultResultIsAFailure]' passed (0.000 seconds).
+Test Suite 'PanicTests' passed at 2026-12-24 01:57:13.461.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'PasswordPolicyTests' started at 2026-12-24 01:57:13.461.
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testAcceptsReasonablePasswords]' started.
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testAcceptsReasonablePasswords]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testRejectsWeakPasswords]' started.
+Test Case '-[ParabellumKitTests.PasswordPolicyTests testRejectsWeakPasswords]' passed (0.001 seconds).
+Test Suite 'PasswordPolicyTests' passed at 2026-12-24 01:57:13.462.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'ProtectionTests' started at 2026-12-24 01:57:13.462.
+Test Case '-[ParabellumKitTests.ProtectionTests testBehaviorAlert]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testBehaviorAlert]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testCanReply]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testCanReply]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testCliOutputsDecode]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testCliOutputsDecode]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testComplaintBreachesAliases]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testComplaintBreachesAliases]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testGuardStatusAndSnapshots]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testGuardStatusAndSnapshots]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testIdentityAndBrokers]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testIdentityAndBrokers]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testMailDraftEml]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testMailDraftEml]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testNetworksAndServices]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testNetworksAndServices]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testNewRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testNewRequestsClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testOptionalRequestFieldsOmitted]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testOptionalRequestFieldsOmitted]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionConfigDefaults]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionConfigDefaults]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionValidationMirrorsRust]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testProtectionValidationMirrorsRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testPwnedPasswordsHashing]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testPwnedPasswordsHashing]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testRemovalRequestsAndSummary]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testRemovalRequestsAndSummary]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testSyntaxHelpers]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testSyntaxHelpers]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatus]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatus]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatusDefaultOmitsOptionals]' started.
+Test Case '-[ParabellumKitTests.ProtectionTests testVpnStatusDefaultOmitsOptionals]' passed (0.000 seconds).
+Test Suite 'ProtectionTests' passed at 2026-12-24 01:57:13.477.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'ProtocolTests' started at 2026-12-24 01:57:13.477.
+Test Case '-[ParabellumKitTests.ProtocolTests testAuthIsEncodedNextToId]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testAuthIsEncodedNextToId]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigFixtureDecodesToRustDefaults]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigFixtureDecodesToRustDefaults]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigRoundTripKeepsEveryField]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigRoundTripKeepsEveryField]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigValidationMirrorsRust]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testConfigValidationMirrorsRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testMailAgentAuthservIdSurvivesARoundTrip]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testMailAgentAuthservIdSurvivesARoundTrip]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testMutatingClassificationMatchesRust]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testMutatingClassificationMatchesRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testOptionalFieldsOmitted]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testOptionalFieldsOmitted]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testPartialConfigUsesDefaults]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testPartialConfigUsesDefaults]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestLineIsSingleLine]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestLineIsSingleLine]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestsMatchRustEncoding]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequestsMatchRustEncoding]' passed (0.017 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminEdgeCases]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminEdgeCases]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminMatchesRust]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testRequiresAdminMatchesRust]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testServerLines]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testServerLines]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testSetConfigPreservesUnknownKeys]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testSetConfigPreservesUnknownKeys]' passed (0.009 seconds).
+Test Case '-[ParabellumKitTests.ProtocolTests testUnknownEventIsTolerated]' started.
+Test Case '-[ParabellumKitTests.ProtocolTests testUnknownEventIsTolerated]' passed (0.000 seconds).
+Test Suite 'ProtocolTests' passed at 2026-12-24 01:57:13.517.
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.040 (0.040) seconds
+Test Suite 'RecoveryKeyFormTests' started at 2026-12-24 01:57:13.517.
+Test Case '-[ParabellumKitTests.RecoveryKeyFormTests testChosenPasswordStoredAsItWillBeTyped]' started.
+Test Case '-[ParabellumKitTests.RecoveryKeyFormTests testChosenPasswordStoredAsItWillBeTyped]' passed (0.000 seconds).
+Test Suite 'RecoveryKeyFormTests' passed at 2026-12-24 01:57:13.517.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'RouterAdminTests' started at 2026-12-24 01:57:13.517.
+Test Case '-[ParabellumKitTests.RouterAdminTests testFreeboxFromFixture]' started.
+Test Case '-[ParabellumKitTests.RouterAdminTests testFreeboxFromFixture]' passed (0.002 seconds).
+Test Case '-[ParabellumKitTests.RouterAdminTests testGenericRouterUsesPrivateGatewayIP]' started.
+Test Case '-[ParabellumKitTests.RouterAdminTests testGenericRouterUsesPrivateGatewayIP]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.RouterAdminTests testPrivateIPv4]' started.
+Test Case '-[ParabellumKitTests.RouterAdminTests testPrivateIPv4]' passed (0.001 seconds).
+Test Suite 'RouterAdminTests' passed at 2026-12-24 01:57:13.520.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'SafeDocumentTests' started at 2026-12-24 01:57:13.520.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDecodesMinimalSuccess]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDecodesMinimalSuccess]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDecodesSuccess]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDecodesSuccess]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDocumentLinkLowersNothing]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDocumentLinkLowersNothing]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDocumentLinks]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testDocumentLinks]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SafeDocumentTests testErrorCodes]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testErrorCodes]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SafeDocumentTests testRejectsGarbage]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testRejectsGarbage]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SafeDocumentTests testUnknownCodeIsGenericAndIgnoresCliText]' started.
+Test Case '-[ParabellumKitTests.SafeDocumentTests testUnknownCodeIsGenericAndIgnoresCliText]' passed (0.000 seconds).
+Test Suite 'SafeDocumentTests' passed at 2026-12-24 01:57:13.524.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'SearchTests' started at 2026-12-24 01:57:13.524.
+Test Case '-[ParabellumKitTests.SearchTests testAllTermsMustMatchAndRanking]' started.
+Test Case '-[ParabellumKitTests.SearchTests testAllTermsMustMatchAndRanking]' passed (0.004 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testDamerauDistance]' started.
+Test Case '-[ParabellumKitTests.SearchTests testDamerauDistance]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testExactPrefixFuzzyAndAccents]' started.
+Test Case '-[ParabellumKitTests.SearchTests testExactPrefixFuzzyAndAccents]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testFiltersPhrasesExclusions]' started.
+Test Case '-[ParabellumKitTests.SearchTests testFiltersPhrasesExclusions]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testFoldingAndTokens]' started.
+Test Case '-[ParabellumKitTests.SearchTests testFoldingAndTokens]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testHighlightRanges]' started.
+Test Case '-[ParabellumKitTests.SearchTests testHighlightRanges]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.SearchTests testPrivacyDocumentsFromDaemonPayloads]' started.
+/Users/runner/work/Parabellum/Parabellum/app/Tests/ParabellumKitTests/SearchTests.swift:74: error: -[ParabellumKitTests.SearchTests testPrivacyDocumentsFromDaemonPayloads] : XCTAssertEqual failed: ("6") is not equal to ("5")
+Test Case '-[ParabellumKitTests.SearchTests testPrivacyDocumentsFromDaemonPayloads]' failed (0.272 seconds).
+Test Suite 'SearchTests' failed at 2026-12-24 01:57:13.804.
+	 Executed 7 tests, with 1 failure (0 unexpected) in 0.279 (0.280) seconds
+Test Suite 'SocketTrustTests' started at 2026-12-24 01:57:13.804.
+Test Case '-[ParabellumKitTests.SocketTrustTests testTrustedServerUIDs]' started.
+Test Case '-[ParabellumKitTests.SocketTrustTests testTrustedServerUIDs]' passed (0.000 seconds).
+Test Suite 'SocketTrustTests' passed at 2026-12-24 01:57:13.804.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'TransferTests' started at 2026-12-24 01:57:13.804.
+Test Case '-[ParabellumKitTests.TransferTests testArguments]' started.
+Test Case '-[ParabellumKitTests.TransferTests testArguments]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testCancelClosesStdin]' started.
+Test Case '-[ParabellumKitTests.TransferTests testCancelClosesStdin]' passed (0.023 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testDecodesEveryEvent]' started.
+Test Case '-[ParabellumKitTests.TransferTests testDecodesEveryEvent]' passed (0.003 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testDecodingIsTolerant]' started.
+Test Case '-[ParabellumKitTests.TransferTests testDecodingIsTolerant]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testEventDescriptionHidesTheLink]' started.
+Test Case '-[ParabellumKitTests.TransferTests testEventDescriptionHidesTheLink]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testLinkDisplay]' started.
+Test Case '-[ParabellumKitTests.TransferTests testLinkDisplay]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testLinkOpenedFromOutsideNeverErasesAnything]' started.
+Test Case '-[ParabellumKitTests.TransferTests testLinkOpenedFromOutsideNeverErasesAnything]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testOtherActionsKeepTheirFragmentBehaviour]' started.
+Test Case '-[ParabellumKitTests.TransferTests testOtherActionsKeepTheirFragmentBehaviour]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testPastedLink]' started.
+Test Case '-[ParabellumKitTests.TransferTests testPastedLink]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testProcessArgumentsNameTheSocket]' started.
+Test Case '-[ParabellumKitTests.TransferTests testProcessArgumentsNameTheSocket]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testProcessEnvironmentIsReduced]' started.
+Test Case '-[ParabellumKitTests.TransferTests testProcessEnvironmentIsReduced]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testProcessGivesSecretsOnStdinOnly]' started.
+Test Case '-[ParabellumKitTests.TransferTests testProcessGivesSecretsOnStdinOnly]' passed (0.007 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testProcessWithoutAnswerFails]' started.
+Test Case '-[ParabellumKitTests.TransferTests testProcessWithoutAnswerFails]' passed (0.006 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testReceivedCount]' started.
+Test Case '-[ParabellumKitTests.TransferTests testReceivedCount]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testReceivedFilesAreNotScannedUnlessTheCLISaysSo]' started.
+Test Case '-[ParabellumKitTests.TransferTests testReceivedFilesAreNotScannedUnlessTheCLISaysSo]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testReceiveLink]' started.
+Test Case '-[ParabellumKitTests.TransferTests testReceiveLink]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testReceiveLinkRejectionsNeverRepeatTheKey]' started.
+Test Case '-[ParabellumKitTests.TransferTests testReceiveLinkRejectionsNeverRepeatTheKey]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testReceiveStateAsksForThePassword]' started.
+Test Case '-[ParabellumKitTests.TransferTests testReceiveStateAsksForThePassword]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testScanVerdict]' started.
+Test Case '-[ParabellumKitTests.TransferTests testScanVerdict]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testSendState]' started.
+Test Case '-[ParabellumKitTests.TransferTests testSendState]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testSplitsLinesCutInsideACharacter]' started.
+Test Case '-[ParabellumKitTests.TransferTests testSplitsLinesCutInsideACharacter]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testStdinLine]' started.
+Test Case '-[ParabellumKitTests.TransferTests testStdinLine]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TransferTests testTransferLinksAreNeverForwarded]' started.
+Test Case '-[ParabellumKitTests.TransferTests testTransferLinksAreNeverForwarded]' passed (0.000 seconds).
+Test Suite 'TransferTests' passed at 2026-12-24 01:57:13.850.
+	 Executed 23 tests, with 0 failures (0 unexpected) in 0.045 (0.045) seconds
+Test Suite 'TravelShortcutsTests' started at 2026-12-24 01:57:13.850.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testDnsPauseLinks]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testDnsPauseLinks]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testFinderURLActions]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testFinderURLActions]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testLocalPlanEnableAndRestore]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testLocalPlanEnableAndRestore]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testStatusInfoTravelFlag]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testStatusInfoTravelFlag]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelConfigDefaultsMatchRust]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelConfigDefaultsMatchRust]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelRequestsClassification]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelRequestsClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusDefaultFixture]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusDefaultFixture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusFixture]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testTravelStatusFixture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLActions]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLActions]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLExamplesAllParse]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLExamplesAllParse]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyLoweringActionsNeedConfirmationAndFreshAuth]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyLoweringActionsNeedConfirmationAndFreshAuth]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyMatchesRequestClassification]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyMatchesRequestClassification]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyScanNeverRetriesAuth]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLPolicyScanNeverRetriesAuth]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLRejectsOddInput]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLRejectsOddInput]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLScanPaths]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testURLScanPaths]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testWidgetSnapshotWireFormatAndPath]' started.
+Test Case '-[ParabellumKitTests.TravelShortcutsTests testWidgetSnapshotWireFormatAndPath]' passed (0.001 seconds).
+Test Suite 'TravelShortcutsTests' passed at 2026-12-24 01:57:13.857.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Suite 'VaultTests' started at 2026-12-24 01:57:13.857.
+Test Case '-[ParabellumKitTests.VaultTests testAbsentVaultOmitsOptionals]' started.
+Test Case '-[ParabellumKitTests.VaultTests testAbsentVaultOmitsOptionals]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testErrorEnvelopeIsThrown]' started.
+Test Case '-[ParabellumKitTests.VaultTests testErrorEnvelopeIsThrown]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testLocationArguments]' started.
+Test Case '-[ParabellumKitTests.VaultTests testLocationArguments]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testOpenVaultStatus]' started.
+Test Case '-[ParabellumKitTests.VaultTests testOpenVaultStatus]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyNormalization]' started.
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyNormalization]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyShape]' started.
+Test Case '-[ParabellumKitTests.VaultTests testRecoveryKeyShape]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VaultTests testShredReports]' started.
+Test Case '-[ParabellumKitTests.VaultTests testShredReports]' passed (0.001 seconds).
+Test Suite 'VaultTests' passed at 2026-12-24 01:57:13.860.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'VisibilityTests' started at 2026-12-24 01:57:13.860.
+Test Case '-[ParabellumKitTests.VisibilityTests testFixture]' started.
+Test Case '-[ParabellumKitTests.VisibilityTests testFixture]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VisibilityTests testMissingScoreIsUnmeasured]' started.
+Test Case '-[ParabellumKitTests.VisibilityTests testMissingScoreIsUnmeasured]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VisibilityTests testPersonalDataStaysBetweenTheAppAndTheDaemon]' started.
+Test Case '-[ParabellumKitTests.VisibilityTests testPersonalDataStaysBetweenTheAppAndTheDaemon]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VisibilityTests testSettledBreach]' started.
+Test Case '-[ParabellumKitTests.VisibilityTests testSettledBreach]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VisibilityTests testUnknownValuesFromANewerDaemon]' started.
+Test Case '-[ParabellumKitTests.VisibilityTests testUnknownValuesFromANewerDaemon]' passed (0.000 seconds).
+Test Suite 'VisibilityTests' passed at 2026-12-24 01:57:13.862.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'VpnKeyTests' started at 2026-12-24 01:57:13.862.
+Test Case '-[ParabellumKitTests.VpnKeyTests testAFailedWriteRemovesWhatWasWritten]' started.
+Test Case '-[ParabellumKitTests.VpnKeyTests testAFailedWriteRemovesWhatWasWritten]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VpnKeyTests testRefusesAnExistingFolderAndKeepsIt]' started.
+Test Case '-[ParabellumKitTests.VpnKeyTests testRefusesAnExistingFolderAndKeepsIt]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VpnKeyTests testRefusesUnsafePathsBeforeWritingAnything]' started.
+Test Case '-[ParabellumKitTests.VpnKeyTests testRefusesUnsafePathsBeforeWritingAnything]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VpnKeyTests testRequests]' started.
+Test Case '-[ParabellumKitTests.VpnKeyTests testRequests]' passed (0.000 seconds).
+Test Case '-[ParabellumKitTests.VpnKeyTests testStatusDecoding]' started.
+Test Case '-[ParabellumKitTests.VpnKeyTests testStatusDecoding]' passed (0.001 seconds).
+Test Case '-[ParabellumKitTests.VpnKeyTests testWritesFilesWithModes]' started.
+Test Case '-[ParabellumKitTests.VpnKeyTests testWritesFilesWithModes]' passed (0.002 seconds).
+Test Suite 'VpnKeyTests' passed at 2026-12-24 01:57:13.867.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'WindowAccessorTests' started at 2026-12-24 01:57:13.867.
+Test Case '-[ParabellumAppTests.WindowAccessorTests testReportsTheWindowAgainWhenItBecomesKey]' started.
+Test Case '-[ParabellumAppTests.WindowAccessorTests testReportsTheWindowAgainWhenItBecomesKey]' passed (0.014 seconds).
+Test Suite 'WindowAccessorTests' passed at 2026-12-24 01:57:13.882.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'ParabellumPackageTests.xctest' failed at 2026-12-24 01:57:13.882.
+	 Executed 201 tests, with 1 failure (0 unexpected) in 56.619 (56.629) seconds
+Test Suite 'All tests' failed at 2026-12-24 01:57:13.882.
+	 Executed 201 tests, with 1 failure (0 unexpected) in 56.619 (56.630) seconds
+◇ Test run started.
+↳ Testing Library Version: 124.4
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests passed after 0.001 seconds.

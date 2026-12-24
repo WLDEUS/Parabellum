@@ -1,0 +1,274 @@
+warning: unused workspace dependency `bytes`
+  --> Cargo.toml:86:1
+   |
+86 | bytes = "1"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `bytes`
+warning: unused workspace dependency `humantime`
+  --> Cargo.toml:83:1
+   |
+83 | humantime = "2"
+   | ^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime`
+warning: unused workspace dependency `humantime-serde`
+  --> Cargo.toml:84:1
+   |
+84 | humantime-serde = "1"
+   | ^^^^^^^^^^^^^^^
+   |
+help: consider removing the workspace dependency `humantime-serde`
+warning: unused workspace dependency `md-5`
+  --> Cargo.toml:51:1
+   |
+51 | md-5 = "0.10"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `md-5`
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | authors = ["Deus"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:24:1
+   |
+24 | repository = "https://github.com/WLDEUS/Parabellum"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 6 warnings
+   Compiling libc v0.2.191
+   Compiling hybrid-array v0.4.15
+   Compiling serde v1.0.230
+   Compiling jobserver v0.1.36
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling cc v1.10.0
+   Compiling cpufeatures v0.3.1
+   Compiling inout v0.2.6
+   Compiling parking_lot v0.12.5
+   Compiling digest v0.11.3
+   Compiling cipher v0.5.3
+   Compiling toml_edit v0.25.19+spec-1.1.0
+   Compiling mio v1.2.4
+   Compiling tokio v1.54.1
+   Compiling proc-macro-crate v3.5.0
+   Compiling keccak v0.2.2
+   Compiling either v1.19.0
+   Compiling sha3 v0.12.0
+   Compiling itertools v0.15.0
+   Compiling zerovec v0.11.9
+   Compiling chacha20 v0.10.2
+   Compiling derive-deftly-macros v1.14.0
+   Compiling ring v0.17.14
+   Compiling derive-deftly v1.14.0
+   Compiling tor-error v0.49.0
+   Compiling rand v0.10.3
+   Compiling tinystr v0.8.5
+   Compiling sha2 v0.11.1
+   Compiling rustls v0.23.46
+   Compiling curve25519-dalek v5.1.0
+   Compiling rustls-webpki v0.103.16
+   Compiling hashbrown v0.17.1
+   Compiling shake v0.1.0
+   Compiling x25519-dalek v3.0.0
+   Compiling num-integer v0.1.47
+   Compiling regex-automata v0.4.18
+   Compiling num-iter v0.1.46
+   Compiling indexmap v2.14.2
+   Compiling num-bigint-dig v0.8.6
+   Compiling tor-memquota-cost v0.49.0
+   Compiling tokio-util v0.7.20
+   Compiling signature v3.0.0
+   Compiling hashbrown v0.16.1
+   Compiling strobe-rs v0.13.0
+   Compiling weak-table v0.4.0
+   Compiling asn1-rs v0.7.2
+   Compiling ed25519 v3.0.0
+   Compiling rsa v0.9.10
+   Compiling sha1 v0.11.0
+   Compiling der-parser v10.0.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling aes v0.9.4
+   Compiling ctr v0.10.1
+   Compiling async_executors v0.7.0
+   Compiling tor-llcrypto v0.49.0
+   Compiling tor-basic-utils v0.49.0
+   Compiling futures-rustls v0.26.0
+   Compiling regex v1.13.1
+   Compiling serde_spanned v0.6.9
+   Compiling toml_datetime v0.6.11
+   Compiling toml_edit v0.22.27
+   Compiling tor-rtcompat v0.49.0
+   Compiling pwd-grp v1.0.2
+   Compiling kqueue-sys v1.1.2
+   Compiling postage v0.5.0
+   Compiling kqueue v1.2.1
+   Compiling toml v0.8.23
+   Compiling fs-mistrust v0.16.2
+   Compiling slotmap v1.1.1
+   Compiling tor-bytes v0.49.0
+   Compiling notify-types v2.3.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling objc2-io-kit v0.3.2
+   Compiling toml v1.1.8+spec-1.1.0
+   Compiling serde-value v0.7.0
+   Compiling notify v8.2.1
+   Compiling slotmap-careful v0.9.2
+   Compiling figment v0.10.19
+   Compiling humantime-serde v1.1.1
+   Compiling serde_ignored v0.1.14
+   Compiling tor-async-utils v0.49.0
+   Compiling tor-config v0.49.0
+   Compiling sysinfo v0.38.4
+   Compiling tor-log-ratelim v0.49.0
+   Compiling hmac v0.13.0
+   Compiling tor-memquota v0.49.0
+   Compiling tor-checkable v0.49.0
+   Compiling tor-cert v0.49.0
+   Compiling ssh-key-fork-arti v0.6.7
+   Compiling icu_locale_core v2.4.0
+   Compiling tor-key-forge v0.49.0
+   Compiling tor-units v0.49.0
+   Compiling serde_with v3.25.0
+   Compiling hkdf v0.13.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling icu_collections v2.4.0
+   Compiling tor-hscrypto v0.49.0
+   Compiling icu_provider v2.4.0
+   Compiling fastrand v2.5.0
+   Compiling phf_generator v0.14.0
+   Compiling tor-protover v0.49.0
+   Compiling zstd-sys v2.2.1+zstd.1.6.0
+   Compiling universal-hash v0.6.1
+   Compiling icu_properties v2.4.0
+   Compiling tor-linkspec v0.49.0
+   Compiling tor-cell v0.49.0
+   Compiling icu_normalizer v2.4.0
+   Compiling phf_macros v0.14.0
+   Compiling phf v0.14.0
+   Compiling idna_adapter v1.2.2
+   Compiling liblzma-sys v0.4.11
+   Compiling tor-netdoc v0.49.0
+   Compiling idna v1.1.0
+   Compiling url v2.5.9
+   Compiling num_enum_derive v0.7.6
+   Compiling ff v0.14.0
+   Compiling num_enum v0.7.6
+   Compiling liblzma v0.4.9
+   Compiling sanitize-filename v0.6.0
+   Compiling bstr v1.13.1
+   Compiling crypto-bigint v0.7.9
+   Compiling bitvec v1.1.1
+   Compiling zstd-safe v8.5.0
+   Compiling zstd v0.14.6
+   Compiling compression-codecs v0.4.46
+   Compiling tor-netdir v0.49.0
+   Compiling shellexpand v3.1.2
+   Compiling tor-persist v0.49.0
+   Compiling group v0.14.0
+   Compiling polyval v0.7.3
+   Compiling der v0.8.2
+   Compiling base16ct v1.0.0
+   Compiling tor-proto v0.49.0
+   Compiling sec1 v0.8.1
+   Compiling tor-config-path v0.49.0
+   Compiling async-compression v0.4.51
+   Compiling primefield v0.14.0
+   Compiling unic-langid-impl v0.9.6
+   Compiling tor-keymgr v0.49.0
+   Compiling tor-dircommon v0.49.0
+   Compiling rust-embed-utils v8.14.0
+   Compiling unic-langid v0.9.6
+   Compiling wnaf v0.14.1
+   Compiling elliptic-curve v0.14.3
+   Compiling tor-relay-selection v0.49.0
+   Compiling tor-socksproto v0.49.0
+   Compiling tor-chanmgr v0.49.0
+   Compiling tor-guardmgr v0.49.0
+   Compiling primeorder v0.14.0
+   Compiling rust-embed-impl v8.14.0
+   Compiling libsqlite3-sys v0.39.1
+   Compiling tor-circmgr v0.49.0
+   Compiling kem v0.3.0
+   Compiling module-lattice v0.2.3
+   Compiling ml-kem v0.3.3
+   Compiling parking_lot_core v0.9.12
+   Compiling intl-memoizer v0.5.3
+   Compiling fluent-langneg v0.13.1
+   Compiling intl_pluralrules v7.0.2
+   Compiling poly1305 v0.9.1
+   Compiling tokio-rustls v0.26.6
+   Compiling aead v0.6.1
+   Compiling hyper v1.12.0
+   Compiling fluent-bundle v0.16.0
+   Compiling tor-dirclient v0.49.0
+   Compiling chacha20poly1305 v0.11.0
+   Compiling x-wing v0.1.1
+   Compiling rust-embed v8.14.0
+   Compiling p256 v0.14.0
+   Compiling p384 v0.14.0
+   Compiling p521 v0.14.1
+   Compiling hashlink v0.12.2
+   Compiling turboshake v0.7.1
+   Compiling serde_bytes v0.11.19
+   Compiling fallible-iterator v0.3.0
+   Compiling tower v0.5.3
+   Compiling hpke v0.15.3
+   Compiling growable-bloom-filter v2.1.1
+   Compiling i18n-embed v0.16.0
+   Compiling tor-consdiff v0.49.0
+   Compiling fluent v0.17.0
+   Compiling hyper-util v0.1.21
+   Compiling pbkdf2 v0.13.0
+   Compiling k12 v0.5.1
+   Compiling salsa20 v0.11.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling age-core v0.13.0
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling scrypt v0.12.0
+   Compiling tor-hsservice v0.49.0
+   Compiling tower-http v0.6.11
+   Compiling chrono v0.4.45
+   Compiling rusqlite v0.41.1
+   Compiling tor-dirmgr v0.49.0
+   Compiling hyper-rustls v0.27.10
+   Compiling i18n-embed-fl v0.10.1
+   Compiling xattr v1.6.1
+   Compiling tor-hsclient v0.49.0
+   Compiling uuid v1.29.0
+   Compiling lettre v0.11.26
+   Compiling reqwest v0.12.28
+   Compiling arti-client v0.49.0
+   Compiling async-imap v0.12.0
+   Compiling zip v9.7.3
+   Compiling tar v0.4.46
+   Compiling age v0.13.0
+   Compiling pb-core v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-core)
+   Compiling tempfile v3.27.0
+   Compiling plist v1.10.3
+   Compiling pb-transfer v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-transfer)
+   Compiling pb-privacy v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-privacy)
+   Compiling pb-cli v0.1.0 (/Users/runner/work/Parabellum/Parabellum/crates/pb-cli)
+    Finished `release` profile [optimized] target(s) in 5m 27s
+     Running tests/document_sandbox.rs (target/aarch64-apple-darwin/release/build/pb-cli/dcc9a18e73e83f3a/out/document_sandbox-dcc9a18e73e83f3a)
+
+running 7 tests
+test garbage_is_an_error_and_leaves_no_file ... ok
+test isolation_probe_child ... ok
+test active_content_is_gone ... ok
+test isolation_refuses_everything_else ... ok
+test missing_annotations_are_reported ... ok
+test pages_are_drawn_in_the_sandbox ... ok
+test busy_worker_ends_with_its_supervisor ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.61s
+
