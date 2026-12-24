@@ -45,7 +45,9 @@ noms (DNS) ───┴→ dnscrypt-proxy (listes de blocage) → sing-box : adr
 ## Ce qui est refusé ou à savoir
 
 - **VPN** : le mode Tor et le VPN de Parabellum s'excluent. Un VPN macOS connecté empêche l'activation.
-  Créer une clé VPN est refusé aussi ; une clé invité créée avant l'activation n'a pas été essayée avec le mode Tor.
+  Les clés VPN aussi : tant qu'une clé est valable ou connectée, l'activation est refusée, parce qu'une app choisie pourrait
+  sortir par son relais local. Il faut d'abord révoquer la clé, et en créer une est refusé tant que le mode Tor est actif.
+  Si une clé valable existe quand même (restauration, mise à jour), elle reste en pause jusqu'à la désactivation.
 - **Blocage DNS** : obligatoire, le mode Tor l'active. Pendant ce temps le relais DNS privé ne sert pas.
 - **Apps d'Apple** (Safari, Mail…) : refusées. Leur trafic passe par des services communs du système. Tor Browser est refusé
   aussi : il a déjà son Tor.

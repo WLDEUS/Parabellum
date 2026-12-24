@@ -325,6 +325,11 @@ impl VpnService {
         self.keys.status().await
     }
 
+    /// See [`vpnkey::KeyService::in_service`].
+    pub async fn keys_in_service(&self) -> bool {
+        self.keys.in_service().await
+    }
+
     /// Create a VPN key valid for `days` (default 90). `addresses`: where the remote computer reaches this Mac
     /// (`host`, `host:port`, `[v6]:port`); empty = public IPv4 of the current network, when known.
     pub async fn key_create(

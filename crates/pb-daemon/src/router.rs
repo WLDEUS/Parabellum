@@ -576,21 +576,12 @@ pub async fn handle(ctx: &Arc<Ctx>, peer: &Peer, req: Request) -> Result<Value, 
             kind,
             once,
         } => {
-            crate::tor::refuse_vpn(ctx)?;
-            json(
-                &crate::vpn::service(ctx)?
-                    .key_create_with(
-                        &label,
-                        &addresses,
-                        pb_vpn::vpnkey::KeyOptions {
-                            days: expires_days,
-                            kind,
-                            once,
-                        },
-                    )
-                    .await
-                    .map_err(crate::vpn::err)?,
-            )
+            let options = pb_vpn::vpnkey::KeyOptions {
+                days: expires_days,
+                kind,
+                once,
+            };
+            json(&crate::vpn::key_create(ctx, &label, &addresses, options).await?)
         }
         Request::VpnKeyRevoke { key_id } => {
             crate::vpn::service(ctx)?

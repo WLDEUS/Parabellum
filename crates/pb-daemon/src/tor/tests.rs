@@ -363,6 +363,71 @@ async fn enables_and_disables() {
     assert!(!disable(&rig.ctx).await.unwrap().enabled, "already off");
 }
 
+const PUBLIC_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+const FINGERPRINT: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// The local proxies of the VPN keys would let a chosen application avoid Tor.
+#[tokio::test]
+async fn a_valid_vpn_key_refuses_the_tor_mode() {
+    let now = pb_core::now_ts();
+    // Kind, end of validity, first use, refused.
+    let cases = [
+        ("guest", now + 3600, None, true),
+        ("exit", now + 3600, None, true),
+        ("guest", now + 3600, Some(now - 60), false),
+        ("guest", now - 60, None, false),
+    ];
+    for (kind, expires_at, used_at, refuses) in cases {
+        let rig = Rig::new(|c, root| {
+            c.tor.apps = vec![app(root, "A")];
+            c.vpn.external_service = Some("Bureau".into());
+        });
+        let key = serde_json::json!({
+            "id": "0a0b0c0d", "label": "x", "public_key": PUBLIC_KEY, "fingerprint": FINGERPRINT,
+            "socks_port": if kind == "exit" { 17080 } else { 0 }, "created_at": now - 7200,
+            "expires_at": expires_at, "kind": kind, "once": kind == "guest", "used_at": used_at,
+        });
+        let list = if kind == "guest" { "once_keys" } else { "keys" };
+        let dir = rig.ctx.paths.vpn_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = serde_json::json!({ "listen_port": 8822, list: [key] });
+        std::fs::write(dir.join("keys.json"), file.to_string()).unwrap();
+        if kind == "guest" && used_at.is_none() {
+            std::fs::write(dir.join("key-once-0a0b0c0d"), "").unwrap();
+        }
+        rig.start_vpn().await;
+        if !refuses {
+            enable(&rig.ctx).await.unwrap();
+            continue;
+        }
+        refused(enable(&rig.ctx).await, "révoquez vos clés VPN");
+        rig.assert_open();
+        // Checked again at the last moment.
+        let stops = rig.ctx.tor.stops.load(Ordering::SeqCst);
+        let late = save_enabled(&rig.ctx, stops).await;
+        refused(late, "révoquez vos clés VPN");
+        rig.assert_open();
+        let key_id = "0a0b0c0d".into();
+        let _ = call(&rig, Request::VpnKeyRevoke { key_id }).await;
+        enable(&rig.ctx).await.unwrap();
+    }
+}
+
+/// A key being created when the mode is turned on must not be born next to it.
+#[tokio::test]
+async fn key_creation_waits_for_the_tor_mode() {
+    let rig = Rig::ready();
+    let exclusion = rig.ctx.tor.exclusion.lock().await;
+    let options = pb_vpn::vpnkey::KeyOptions::default();
+    let mut creation = Box::pin(crate::vpn::key_create(&rig.ctx, "x", &[], options));
+    let early = tokio::time::timeout(Duration::from_millis(50), &mut creation);
+    assert!(early.await.is_err(), "not under the lock");
+    rig.arm(true);
+    drop(exclusion);
+    refused(creation.await, "mode Tor");
+}
+
 #[tokio::test]
 async fn vpn_and_tor_exclude_each_other() {
     let rig = Rig::new(|c, root| {

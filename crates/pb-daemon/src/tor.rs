@@ -4,8 +4,8 @@
 //! without sing-box behind it the Mac has no names. The other way round, the service lets the network go before
 //! `tor.enabled` is erased. Only [`disable`] opens a mode that has worked once.
 //!
-//! The VPN and DNS blocking are checked under `config_write`, and [`Tor::exclusion`] for a VPN brought up by hand,
-//! which the configuration does not show. Lock order: `op`, `arming`, `exclusion`, `config_write`.
+//! The VPN and DNS blocking are checked under `config_write`, and [`Tor::exclusion`] for a VPN brought up by hand
+//! and the VPN keys, which the configuration does not show. Lock order: `op`, `arming`, `exclusion`, `config_write`.
 
 use crate::ctx::Ctx;
 use pb_core::config::{Config, VpnMode, TOR_MAX_APPS};
@@ -37,6 +37,9 @@ const MAX_PATH: usize = 1024;
 pub const MSG_NEEDS_DNS: &str =
     "le mode Tor a besoin du blocage DNS : désactivez d'abord le mode Tor";
 pub const MSG_NO_VPN: &str = "le mode Tor et le VPN s'excluent : désactivez d'abord le mode Tor";
+const MSG_VPN_KEYS: &str =
+    "une clé VPN est encore valable ou connectée, et une app choisie pourrait s'en servir pour éviter Tor : révoquez vos \
+     clés VPN avant d'activer le mode Tor";
 pub const MSG_SAFE_MODE: &str =
     "Parabellum est en mode sans échec : Internet reste coupé pour que les apps choisies ne sortent pas en direct. \
      Pour rendre Internet, désactivez le mode Tor ; les apps choisies se connecteront alors en direct.";
@@ -54,7 +57,7 @@ pub struct Tor {
     op: Mutex<()>,
     /// Held from the moment `tor.enabled` is saved to the end of an activation, undone or not.
     arming: Mutex<()>,
-    /// Held while a VPN is brought up, or while the Tor mode checks that there is none.
+    /// Held while a VPN is brought up or a VPN key created, or while the Tor mode checks that there is none.
     pub(crate) exclusion: Mutex<()>,
     /// Counts the calls of [`disable`]: an activation begun before gives up.
     stops: AtomicU64,
@@ -461,8 +464,9 @@ fn check_start(ctx: &Ctx) -> Result<(), IpcError> {
     Ok(())
 }
 
-/// No VPN brought up by hand either (the caller holds `exclusion`, or only wants an early answer).
+/// No VPN brought up by hand either, nor a VPN key: its local proxy would be a way around Tor (the caller holds `exclusion`, or only wants an early answer).
 async fn check_vpn(ctx: &Ctx) -> Result<(), IpcError> {
+    // Not started yet: `pb_vpn` pauses the keys as long as the rules of the Tor mode are in force.
     let Some(vpn) = ctx.vpn.get() else {
         return Ok(());
     };
@@ -471,6 +475,9 @@ async fn check_vpn(ctx: &Ctx) -> Result<(), IpcError> {
         return Err(bad(
             "le VPN est connecté : déconnectez-le avant d'activer le mode Tor",
         ));
+    }
+    if vpn.keys_in_service().await {
+        return Err(bad(MSG_VPN_KEYS));
     }
     Ok(())
 }
