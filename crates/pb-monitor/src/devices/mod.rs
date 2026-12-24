@@ -7,13 +7,17 @@
 //! Device ids (stable across reboots): `vol:<volume uuid>`, `usb:<vid>:<pid>:<serial|loc-…>`,
 //! `hid:<vid>:<pid>:<serial|loc-…>`, `tb:<switch uid>`, `bt:<address>`, `net:<bsd name>:<mac>`,
 //! `wifi:<ssid>`. Useful `details` keys: volumes `mount_point`, `protocol`, `filesystem`,
-//! `internal`, `disk_image` (or `described` = `false` when diskutil could not tell); HID `is_keyboard`, `built_in`, `usage_page`, `usage`; USB
+//! `internal`, `disk_image` (or `described` = `false` when diskutil could not tell), `stable_id` = `false`
+//! when the volume has no UUID; HID `is_keyboard`, `built_in`, `usage_page`, `usage`; USB
 //! `interface_classes`, `has_hid`, `has_storage`, `built_in`; Thunderbolt `depth`, `built_in`.
+//!
+//! One `Connected` per mount of a volume (two can share an id) and per HID interface of a device, each time with
+//! what is known of the whole device; one `Disconnected`, when the last mount or interface is gone.
 //!
 //! Resource use: IOKit notifications and FSEvents are event-driven; the only polls are
 //! `getifaddrs` every 15 s, `getfsstat` every 30 s (both cheap syscalls) and `system_profiler
-//! SPBluetoothDataType` every 15 min. `diskutil` runs once per new mount, `networksetup` only when
-//! the interface list changes.
+//! SPBluetoothDataType` every 15 min. `diskutil` runs once per new mount (again, at growing intervals, while it
+//! fails), `networksetup` only when the interface list changes.
 
 pub mod parse;
 pub mod sys;
@@ -24,9 +28,10 @@ mod iokit;
 
 pub use hid_block::HidBlocker;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use pb_core::events::MonitorEvent;
@@ -40,9 +45,9 @@ use crate::util::{
 };
 use crate::{volume_trigger, MonitorContext, MONITOR_DEVICES};
 use parse::{
-    hid_from_props, is_reportable_mount, new_device, parse_bluetooth_prefs, parse_diskutil_info,
-    parse_ioreg_archive, parse_known_networks, parse_mobile_bluetooth_devices,
-    parse_networksetup_ports, parse_system_profiler_bluetooth, parse_system_profiler_thunderbolt,
+    hid_from_props, new_device, parse_bluetooth_prefs, parse_diskutil_info, parse_ioreg_archive,
+    parse_known_networks, parse_mobile_bluetooth_devices, parse_networksetup_ports,
+    parse_system_profiler_bluetooth, parse_system_profiler_thunderbolt, select_mounts,
     thunderbolt_from_props, usb_from_props, volume_from_diskutil, volume_from_mount,
 };
 use sys::{LinkInterface, MountEntry, VOLUME_ROOTS};
@@ -52,8 +57,11 @@ const DISKUTIL_TIMEOUT: Duration = Duration::from_secs(15);
 const DISKUTIL_RETRY_PAUSE: Duration = Duration::from_millis(500);
 /// Total time `diskutil` may take in one refresh, whatever the number of volumes.
 const DISKUTIL_BUDGET: Duration = Duration::from_secs(20);
-/// Refreshes that try to describe a volume before giving up.
-const DISKUTIL_ATTEMPTS: u8 = 3;
+/// Refreshes in a row that try to describe a volume; then at growing intervals.
+const DISKUTIL_ATTEMPTS: u32 = 3;
+const DISKUTIL_RETRY_MAX: Duration = Duration::from_secs(600);
+/// After an unmount by the daemon, the mount table is read again at once, then after this.
+const UNMOUNT_RECHECK: Duration = Duration::from_secs(4);
 const NETWORKSETUP: &str = "/usr/sbin/networksetup";
 const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 const IOREG: &str = "/usr/sbin/ioreg";
@@ -141,12 +149,65 @@ pub fn diff_devices(
     out
 }
 
-/// Reference counting for event-based sources: several registry entries (HID interfaces) can map
-/// to the same device id; `Connected` on 0 -> 1, `Disconnected` on 1 -> 0.
+fn is_true(d: &DeviceInfo, key: &str) -> bool {
+    d.details.get(key).is_some_and(|v| v == "true")
+}
+
+/// One device out of its registry entries (`Interface` = same id). A HID device that types through any of its
+/// interfaces is a keyboard; it is built in only if all those that type are.
+fn merge_interfaces<'a>(entries: impl IntoIterator<Item = &'a DeviceInfo>) -> Option<DeviceInfo> {
+    let all: Vec<&DeviceInfo> = entries.into_iter().collect();
+    let mut dev = (*all.first()?).clone();
+    if dev.kind != DeviceKind::Hid || all.len() == 1 {
+        return Some(dev);
+    }
+    let typing: Vec<&DeviceInfo> = all
+        .iter()
+        .copied()
+        .filter(|d| is_true(d, "is_keyboard"))
+        .collect();
+    let judged = if typing.is_empty() { &all } else { &typing };
+    let built_in = judged.iter().all(|d| is_true(d, "built_in"));
+    let ids: Vec<&str> = all
+        .iter()
+        .filter_map(|d| d.details.get("registry_id").map(String::as_str))
+        .collect();
+    let ids = ids.join(",");
+    for (key, value) in [("is_keyboard", !typing.is_empty()), ("built_in", built_in)] {
+        dev.details.insert(key.into(), value.to_string());
+    }
+    dev.details.insert("registry_ids".into(), ids);
+    Some(dev)
+}
+
+/// Registry entries a (merged) device was made from.
+fn registry_ids(d: &DeviceInfo) -> BTreeSet<&str> {
+    ["registry_ids", "registry_id"]
+        .iter()
+        .find_map(|k| d.details.get(*k))
+        .map(|v| v.split(',').collect())
+        .unwrap_or_default()
+}
+
+/// [`merge_interfaces`] for a whole snapshot.
+fn merge_by_id(devices: impl IntoIterator<Item = DeviceInfo>) -> BTreeMap<String, DeviceInfo> {
+    let mut by_id: BTreeMap<String, Vec<DeviceInfo>> = BTreeMap::new();
+    for d in devices {
+        by_id.entry(d.id.clone()).or_default().push(d);
+    }
+    by_id
+        .into_iter()
+        .filter_map(|(id, all)| merge_interfaces(&all).map(|d| (id, d)))
+        .collect()
+}
+
+/// Follows the registry entries of event-based sources: several (HID interfaces) can map to the same device
+/// id. `Connected` for the first one and, for HID devices, for each one added; `Disconnected` when the last
+/// one is gone.
 #[derive(Debug, Default)]
 pub(crate) struct RefTracker {
     entries: HashMap<u64, String>,
-    refs: HashMap<String, (usize, DeviceInfo)>,
+    refs: HashMap<String, BTreeMap<u64, DeviceInfo>>,
 }
 
 impl RefTracker {
@@ -160,13 +221,11 @@ impl RefTracker {
             let _ = self.depart(entry_id);
         }
         self.entries.insert(entry_id, dev.id.clone());
-        let slot = self
-            .refs
-            .entry(dev.id.clone())
-            .or_insert_with(|| (0, dev.clone()));
-        slot.0 += 1;
-        (slot.0 == 1).then_some(DeviceEvent {
-            device: dev,
+        let entries = self.refs.entry(dev.id.clone()).or_default();
+        entries.insert(entry_id, dev);
+        let device = merge_interfaces(entries.values())?;
+        (entries.len() == 1 || device.kind == DeviceKind::Hid).then_some(DeviceEvent {
+            device,
             change: DeviceChange::Connected,
             initial: false,
         })
@@ -175,12 +234,13 @@ impl RefTracker {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn depart(&mut self, entry_id: u64) -> Option<DeviceEvent> {
         let id = self.entries.remove(&entry_id)?;
-        let slot = self.refs.get_mut(&id)?;
-        slot.0 = slot.0.saturating_sub(1);
-        if slot.0 > 0 {
+        let entries = self.refs.get_mut(&id)?;
+        let last = entries.remove(&entry_id);
+        if !entries.is_empty() {
             return None;
         }
-        let (_, mut device) = self.refs.remove(&id)?;
+        self.refs.remove(&id);
+        let mut device = last?;
         device.connected = false;
         device.last_seen = pb_core::now_ts();
         Some(DeviceEvent {
@@ -193,6 +253,25 @@ impl RefTracker {
     pub(crate) fn len(&self) -> usize {
         self.refs.len()
     }
+}
+
+/// Mount points that the daemon has just unmounted.
+static UNMOUNTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// To be called after unmounting a volume: whatever is mounted there from now on is reported again, even the
+/// same volume at the same place, and the mount table is read again without waiting for the next poll.
+pub fn volume_unmounted(mount_point: &Path) {
+    {
+        let mut v = UNMOUNTED.lock().unwrap_or_else(|e| e.into_inner());
+        if !v.iter().any(|p| p == mount_point) {
+            v.push(mount_point.to_path_buf());
+        }
+    }
+    volume_trigger().notify_one();
+}
+
+fn take_unmounted() -> Vec<PathBuf> {
+    std::mem::take(&mut *UNMOUNTED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Builds the network-interface snapshot from `getifaddrs` + `networksetup` hardware ports.
@@ -252,12 +331,26 @@ enum Described {
     NotTried,
 }
 
+/// Mount point, source, file system id.
+type MountKey = (PathBuf, String, [i32; 2]);
+
+/// Pause before trying again to describe a volume after `attempts` failures.
+fn describe_retry(attempts: u32) -> Duration {
+    match attempts.checked_sub(DISKUTIL_ATTEMPTS) {
+        None => Duration::ZERO,
+        Some(n) => (Duration::from_secs(60) * 2u32.pow(n.min(8))).min(DISKUTIL_RETRY_MAX),
+    }
+}
+
 /// A mount already seen.
 #[derive(Debug)]
 struct VolumeEntry {
     dev: Option<DeviceInfo>,
+    /// Id under which it was reported.
+    reported: Option<String>,
     described: bool,
-    attempts: u8,
+    attempts: u32,
+    last_try: Instant,
     /// Mounted when monitoring started.
     initial: bool,
 }
@@ -390,13 +483,7 @@ fn snapshot_ioreg(class: IoClass) -> Option<BTreeMap<String, DeviceInfo>> {
     .map_err(|e| tracing::debug!(class = name, error = %e, "ioreg failed"))
     .ok()?;
     let entries = parse_ioreg_archive(&out).ok()?;
-    Some(
-        entries
-            .iter()
-            .filter_map(|d| class.parse(d))
-            .map(|d| (d.id.clone(), d))
-            .collect(),
-    )
+    Some(merge_by_id(entries.iter().filter_map(|d| class.parse(d))))
 }
 
 /// Fills a generic Thunderbolt name / vendor from `system_profiler SPThunderboltDataType -json`.
@@ -437,8 +524,9 @@ pub struct DeviceWatcher;
 
 #[derive(Default)]
 struct State {
-    volumes: BTreeMap<String, DeviceInfo>,
-    volume_cache: HashMap<(PathBuf, String), VolumeEntry>,
+    volumes: HashMap<MountKey, VolumeEntry>,
+    /// The daemon has just unmounted something: read the mount table again shortly.
+    recheck_volumes: bool,
     /// Sources whose first snapshot has been reported.
     volumes_seen: bool,
     net_seen: bool,
@@ -489,68 +577,126 @@ impl State {
     }
 
     fn refresh_volumes(&mut self, own_root: &Path) -> Vec<DeviceEvent> {
+        // Before reading the table: what it still shows afterwards was mounted again.
+        let unmounted = take_unmounted();
         let Some(mounts) = sys::list_mounts() else {
             // Not a snapshot: nothing is taken for unmounted, and the first one is still to come.
             tracing::warn!("mount table unreadable");
+            unmounted.iter().for_each(|m| volume_unmounted(m));
             return Vec::new();
         };
-        let mounts: Vec<MountEntry> = mounts
-            .into_iter()
-            .filter(|m| is_reportable_mount(m, VOLUME_ROOTS, own_root))
-            .take(256)
-            .collect();
+        let mounts = select_mounts(mounts, VOLUME_ROOTS, own_root);
         let deadline = Instant::now() + DISKUTIL_BUDGET;
-        self.apply_mounts(&mounts, |m| describe_volume(m, deadline))
+        let mut ev = self.forget_mounts(&unmounted, &mounts);
+        ev.extend(self.apply_mounts(&mounts, |m| describe_volume(m, deadline)));
+        ev
     }
 
-    /// Diff of the mounted volumes. A mount is described once; one that could not be is reported from the mount
-    /// table and tried again at the next refreshes. It then gets its real id, and stays `initial` if it was
-    /// mounted before monitoring started.
+    /// The daemon unmounted `unmounted`: what is there now is something else, even if it looks the same.
+    fn forget_mounts(&mut self, unmounted: &[PathBuf], mounts: &[MountEntry]) -> Vec<DeviceEvent> {
+        self.recheck_volumes = !unmounted.is_empty();
+        if !mounts.iter().any(|m| unmounted.contains(&m.mount_point)) {
+            return Vec::new();
+        }
+        self.drop_mounts(|key| unmounted.contains(&key.0))
+    }
+
+    /// Forget the mounts chosen by `gone`; `Disconnected` for the ids that have no mount left.
+    fn drop_mounts(&mut self, gone: impl Fn(&MountKey) -> bool) -> Vec<DeviceEvent> {
+        let mut removed = BTreeMap::new();
+        self.volumes.retain(|key, e| {
+            let drop = gone(key);
+            if drop {
+                if let (Some(id), Some(d)) = (&e.reported, &e.dev) {
+                    removed.insert(id.clone(), d.clone());
+                }
+            }
+            !drop
+        });
+        self.disconnected(removed)
+    }
+
+    /// `Disconnected` for the volumes of `removed` (by id) that have no mount left.
+    fn disconnected(&self, removed: BTreeMap<String, DeviceInfo>) -> Vec<DeviceEvent> {
+        let left: HashSet<&String> = self
+            .volumes
+            .values()
+            .filter_map(|e| e.reported.as_ref())
+            .collect();
+        let now = pb_core::now_ts();
+        removed
+            .into_iter()
+            .filter(|(id, _)| !left.contains(id))
+            .map(|(_, mut device)| {
+                device.connected = false;
+                device.last_seen = now;
+                DeviceEvent {
+                    device,
+                    change: DeviceChange::Disconnected,
+                    initial: false,
+                }
+            })
+            .collect()
+    }
+
+    /// Diff of the mounted volumes, mount by mount. A mount is described once; one that could not be is
+    /// reported from the mount table and tried again later. It then gets its real id, and stays `initial` if it
+    /// was mounted before monitoring started.
     fn apply_mounts(
         &mut self,
         mounts: &[MountEntry],
         mut describe: impl FnMut(&MountEntry) -> Described,
     ) -> Vec<DeviceEvent> {
         let first = !std::mem::replace(&mut self.volumes_seen, true);
-        let mut new = BTreeMap::new();
+        let mut ev = Vec::new();
         let mut live = HashSet::new();
-        let mut appeared = HashSet::new();
+        // Volumes that were reported under a provisional id.
+        let mut renamed = BTreeMap::new();
         for m in mounts {
-            let key = (m.mount_point.clone(), m.mount_from.clone());
+            let key = (m.mount_point.clone(), m.mount_from.clone(), m.fsid);
             live.insert(key.clone());
-            let e = self.volume_cache.entry(key).or_insert(VolumeEntry {
+            let e = self.volumes.entry(key).or_insert(VolumeEntry {
                 dev: None,
+                reported: None,
                 described: false,
                 attempts: 0,
+                last_try: Instant::now(),
                 initial: first,
             });
-            if !e.described && e.attempts < DISKUTIL_ATTEMPTS {
-                match describe(m) {
-                    Described::Volume(dev) => {
-                        e.dev = dev;
-                        e.described = true;
-                    }
-                    failed => {
-                        e.dev = Some(volume_from_mount(m));
-                        if matches!(failed, Described::Failed) {
-                            e.attempts += 1;
-                        }
+            if e.described || e.last_try.elapsed() < describe_retry(e.attempts) {
+                continue;
+            }
+            let before = e.dev.take();
+            match describe(m) {
+                Described::Volume(dev) => {
+                    e.dev = dev;
+                    e.described = true;
+                }
+                failed => {
+                    e.dev = Some(volume_from_mount(m));
+                    if matches!(failed, Described::Failed) {
+                        e.attempts = e.attempts.saturating_add(1);
+                        e.last_try = Instant::now();
                     }
                 }
             }
-            if let Some(d) = &e.dev {
-                if !e.initial {
-                    appeared.insert(d.id.clone());
-                }
-                new.insert(d.id.clone(), d.clone());
+            let id = e.dev.as_ref().map(|d| d.id.clone());
+            if id == e.reported {
+                continue;
+            }
+            if let (Some(old), Some(d)) = (std::mem::replace(&mut e.reported, id), before) {
+                renamed.insert(old, d);
+            }
+            if let Some(device) = e.dev.clone() {
+                ev.push(DeviceEvent {
+                    device,
+                    change: DeviceChange::Connected,
+                    initial: e.initial,
+                });
             }
         }
-        self.volume_cache.retain(|k, _| live.contains(k));
-        let mut ev = diff_devices(&self.volumes, &new);
-        for e in &mut ev {
-            e.initial = e.change == DeviceChange::Connected && !appeared.contains(&e.device.id);
-        }
-        self.volumes = new;
+        ev.extend(self.disconnected(renamed));
+        ev.extend(self.drop_mounts(|key| !live.contains(key)));
         ev
     }
 
@@ -596,13 +742,31 @@ impl State {
     ) -> Vec<DeviceEvent> {
         let first = !self.ioreg.contains_key(&class);
         let old = self.ioreg.entry(class).or_default();
-        let ev = diff_devices(old, &new);
+        let mut ev = diff_devices(old, &new);
+        // Unplugged and plugged in again between two polls, or an interface more.
+        for (id, d) in new.iter().filter(|(_, d)| d.kind == DeviceKind::Hid) {
+            if old
+                .get(id)
+                .is_some_and(|o| !registry_ids(d).is_subset(&registry_ids(o)))
+            {
+                ev.push(DeviceEvent {
+                    device: d.clone(),
+                    change: DeviceChange::Connected,
+                    initial: false,
+                });
+            }
+        }
         *old = new;
         mark_initial(ev, first)
     }
 
     fn count(&self) -> usize {
-        self.volumes.len()
+        let volumes: HashSet<&String> = self
+            .volumes
+            .values()
+            .filter_map(|e| e.reported.as_ref())
+            .collect();
+        volumes.len()
             + self.net.len()
             + self.bt.len()
             + self.wifi.len()
@@ -823,7 +987,12 @@ async fn run_loop(ctx: &mut MonitorContext, state: &mut Option<State>) -> Result
                     if do_bt { ev.extend(s.refresh_bt(false)); }
                     if do_wifi { ev.extend(s.refresh_wifi()); }
                     ev
-                }).await?
+                }).await.inspect(|_| {
+                    // A volume put back at once at the same place may have come after this reading.
+                    if state.as_mut().is_some_and(|s| std::mem::take(&mut s.recheck_volumes)) {
+                        pending_vol.get_or_insert(tokio::time::Instant::now() + UNMOUNT_RECHECK);
+                    }
+                })?
             }
         };
         if !emit(&tx, events).await {
@@ -938,8 +1107,8 @@ mod tests {
             Some(DeviceChange::Connected)
         );
         assert!(
-            t.arrive(2, kb.clone()).is_none(),
-            "second interface of the same device"
+            t.arrive(2, kb.clone()).is_some(),
+            "second interface, or a second identical keyboard"
         );
         assert!(t.arrive(2, kb.clone()).is_none(), "duplicate notification");
         assert!(t.depart(1).is_none());
@@ -1041,6 +1210,7 @@ mod tests {
             mount_from: from.into(),
             fstype: "exfat".into(),
             flags: 0,
+            fsid: [0; 2],
         }
     }
 
@@ -1102,7 +1272,122 @@ mod tests {
                 Described::Failed
             });
         }
-        assert_eq!(calls, usize::from(DISKUTIL_ATTEMPTS));
+        assert_eq!(calls, DISKUTIL_ATTEMPTS as usize);
+        // Then again, less and less often, and never given up.
+        let mut before = Duration::ZERO;
+        for n in DISKUTIL_ATTEMPTS..DISKUTIL_ATTEMPTS + 20 {
+            let pause = describe_retry(n);
+            assert!(pause >= before && pause >= VOLUME_POLL && pause <= DISKUTIL_RETRY_MAX);
+            before = pause;
+        }
+        let e = s.volumes.values_mut().next().unwrap();
+        e.last_try -= describe_retry(e.attempts);
+        let ev = s.apply_mounts(&[mount("A", "/dev/disk4s1")], described);
+        assert_eq!(ev[0].device.id, "vol:uuid-/dev/disk4s1");
+    }
+
+    /// Same volume id whatever the disk, as with a cloned key.
+    fn twin(m: &MountEntry) -> Described {
+        let mut d = volume_from_mount(m);
+        d.id = "vol:twin".into();
+        Described::Volume(Some(d))
+    }
+
+    #[test]
+    fn volumes_with_the_same_id_are_followed_mount_by_mount() {
+        let mut s = State::default();
+        s.apply_mounts(&[], twin);
+        let (a, b) = (mount("A", "/dev/disk4s1"), mount("B", "/dev/disk5s1"));
+        let ev = s.apply_mounts(&[a.clone(), b.clone()], twin);
+        let points: Vec<&str> = ev
+            .iter()
+            .map(|e| e.device.details["mount_point"].as_str())
+            .collect();
+        assert_eq!(points, ["/Volumes/A", "/Volumes/B"]);
+        assert!(ev.iter().all(|e| e.change == DeviceChange::Connected));
+        assert_eq!(s.count(), 1);
+        // One unmounted: the other is still there.
+        assert!(s.apply_mounts(std::slice::from_ref(&b), twin).is_empty());
+        let ev = s.apply_mounts(&[a.clone(), b], twin);
+        assert_eq!(ev.len(), 1, "back");
+        let ev = s.apply_mounts(&[], twin);
+        assert!(ev.len() == 1 && ev[0].change == DeviceChange::Disconnected);
+    }
+
+    #[test]
+    fn a_quick_remount_is_a_new_connection() {
+        let mut s = State::default();
+        let m = [mount("A", "/dev/disk4s1"), mount("B", "/dev/disk5s1")];
+        s.apply_mounts(&m, described);
+        assert!(s.apply_mounts(&m, described).is_empty());
+        // Unmounted by the daemon, already back.
+        let ev = s.forget_mounts(&[m[0].mount_point.clone()], &m);
+        assert!(s.recheck_volumes);
+        assert!(ev.len() == 1 && ev[0].change == DeviceChange::Disconnected);
+        let ev = s.apply_mounts(&m, described);
+        assert!(ev.len() == 1 && ev[0].change == DeviceChange::Connected && !ev[0].initial);
+        assert_eq!(ev[0].device.details["mount_point"], "/Volumes/A");
+        // Not back: an ordinary disconnection.
+        assert!(s
+            .forget_mounts(&[m[0].mount_point.clone()], &m[1..])
+            .is_empty());
+        assert_eq!(s.apply_mounts(&m[1..], described).len(), 1);
+        // Remounted by something else, with another file system id.
+        let mut other = m[1].clone();
+        other.fsid = [7, 1];
+        let ev = s.apply_mounts(&[other], described);
+        assert!(ev.len() == 1 && ev[0].change == DeviceChange::Connected);
+        assert!(!s.forget_mounts(&[], &m).iter().any(|_| true) && !s.recheck_volumes);
+    }
+
+    fn hid(entry: u64, keyboard: bool, built_in: bool) -> DeviceInfo {
+        let mut d = dev("hid:1", DeviceKind::Hid);
+        for (k, v) in [
+            ("is_keyboard", keyboard.to_string()),
+            ("built_in", built_in.to_string()),
+            ("registry_id", entry.to_string()),
+        ] {
+            d.details.insert(k.into(), v);
+        }
+        d
+    }
+
+    #[test]
+    fn a_keyboard_behind_a_mouse_is_seen() {
+        let mut t = RefTracker::default();
+        let ev = t.arrive(1, hid(1, false, false)).unwrap();
+        assert!(!is_true(&ev.device, "is_keyboard"));
+        let ev = t.arrive(2, hid(2, true, false)).unwrap();
+        assert!(ev.change == DeviceChange::Connected && is_true(&ev.device, "is_keyboard"));
+        assert_eq!(ev.device.details["registry_ids"], "1,2");
+        // Whatever comes next, it stays one.
+        let ev = t.arrive(3, hid(3, false, false)).unwrap();
+        assert!(is_true(&ev.device, "is_keyboard"));
+        // Built in only if every part that types is.
+        assert!(is_true(
+            &merge_interfaces(&[hid(1, false, false), hid(2, true, true)]).unwrap(),
+            "built_in"
+        ));
+        assert!(!is_true(
+            &merge_interfaces(&[hid(1, true, true), hid(2, true, false)]).unwrap(),
+            "built_in"
+        ));
+    }
+
+    #[test]
+    fn ioreg_merges_interfaces_and_sees_replugging() {
+        let snap = |l: &[(u64, bool)]| merge_by_id(l.iter().map(|(e, k)| hid(*e, *k, false)));
+        let mut s = State::default();
+        let ev = s.apply_ioreg(IoClass::Hid, snap(&[(1, false), (2, true)]));
+        assert!(ev.len() == 1 && is_true(&ev[0].device, "is_keyboard"));
+        assert!(s
+            .apply_ioreg(IoClass::Hid, snap(&[(1, false), (2, true)]))
+            .is_empty());
+        assert!(s.apply_ioreg(IoClass::Hid, snap(&[(2, true)])).is_empty());
+        for added in [vec![(2, true), (3, true)], vec![(4, true)]] {
+            let ev = s.apply_ioreg(IoClass::Hid, snap(&added));
+            assert!(ev.len() == 1 && ev[0].change == DeviceChange::Connected && !ev[0].initial);
+        }
     }
 
     #[test]

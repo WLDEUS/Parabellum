@@ -4,7 +4,7 @@ Généré par `python3 scripts/ui_registry.py` (ne pas éditer à la main) ; don
 `docs/ui-registry.json` (index par mot-clé + liste chaînée `prev` / `next`).
 Recherche : `python3 scripts/ui_registry.py --find <mot>` ; parcours : `--walk screen:scan`.
 
-Compteurs : action 281, ipc 101, screen 20, sheet 13, tab 18, view 181
+Compteurs : action 282, ipc 101, screen 20, sheet 13, tab 18, view 181
 
 ## Écrans (ordre de la barre latérale)
 
@@ -84,7 +84,7 @@ Compteurs : action 281, ipc 101, screen 20, sheet 13, tab 18, view 181
 | `view:GrantRow` | app/Sources/Parabellum/Views/PermissionsView.swift:244 | `view:PermissionGroupCard` | SeverityBadge, Pill |
 | `view:GuardStatusCard` | app/Sources/Parabellum/Views/GuardView.swift:39 | `view:GuardView` | Card, InfoRow |
 | `view:GuardView` | app/Sources/Parabellum/Views/GuardView.swift:5 | `screen:behavior` | GuardStatusCard, SuspendedCard, SnapshotsCard, RefreshButton |
-| `view:HighRiskCard` | app/Sources/Parabellum/Views/TravelViews.swift:183 | `view:VpnView` | Card, Pill |
+| `view:HighRiskCard` | app/Sources/Parabellum/Views/TravelViews.swift:185 | `view:VpnView` | Card, Pill |
 | `view:HoldersSheet` | app/Sources/Parabellum/Views/VaultView.swift:840 | `view:VaultView` | — |
 | `view:IdentityBullet` | app/Sources/Parabellum/Views/IdentityView.swift:336 | `view:IdentityLimitsCard` | — |
 | `view:IdentityCard` | app/Sources/Parabellum/Views/PrivacyView.swift:272 | `view:RemovalTab` | Card, InfoRow, IdentityEditor |
@@ -163,7 +163,7 @@ Compteurs : action 281, ipc 101, screen 20, sheet 13, tab 18, view 181
 | `view:SeverityBadge` | app/Sources/Parabellum/Views/CommonViews.swift:34 | `view:AlertDetailView` | Pill |
 | `view:SeverityChip` | app/Sources/Parabellum/Views/AlertsView.swift:292 | `view:AlertsView` | — |
 | `view:SeverityHeader` | app/Sources/Parabellum/Views/AlertsView.swift:279 | `view:AlertsView` | — |
-| `view:ShortcutsSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:407 | `view:SettingsView` | — |
+| `view:ShortcutsSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:414 | `view:SettingsView` | — |
 | `view:ShredCard` | app/Sources/Parabellum/Views/VaultView.swift:434 | `view:VaultView` | Card, VaultDropZone, ShredReportRow |
 | `view:ShredConfirmSheet` | app/Sources/Parabellum/Views/VaultView.swift:520 | `view:VaultView` | ShredReportRow |
 | `view:ShredReportRow` | app/Sources/Parabellum/Views/VaultView.swift:476 | `view:ShredCard` | — |
@@ -198,7 +198,7 @@ Compteurs : action 281, ipc 101, screen 20, sheet 13, tab 18, view 181
 | `view:TravelCard` | app/Sources/Parabellum/Views/TravelViews.swift:104 | `view:VpnView` | Card, Pill |
 | `view:TravelDashboardTile` | app/Sources/Parabellum/Views/TravelViews.swift:73 | `view:DashboardView` | StatTile |
 | `view:TravelMenuCard` | app/Sources/Parabellum/Views/TravelViews.swift:8 | `view:MenuBarContentView` | — |
-| `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:388 | `view:SettingsView` | — |
+| `view:TravelSettingsSection` | app/Sources/Parabellum/Views/TravelViews.swift:395 | `view:SettingsView` | — |
 | `view:UnlockCoffreView` | app/Sources/Parabellum/Views/FinderActionsViews.swift:131 | `view:FinderActionsRoot` | — |
 | `view:UnreachableView` | app/Sources/Parabellum/Views/MainWindowView.swift:175 | `view:MainWindowView` | StatusRing |
 | `view:VaultDashboardTile` | app/Sources/Parabellum/Views/VaultView.swift:1006 | `view:DashboardView` | StatTile |

@@ -626,7 +626,7 @@
 "désactiver la mise à jour automatique d'un composant" = "turn off automatic updates of a component";
 "désactiver le blocage DNS" = "turn off DNS blocking";
 "Désactiver le mode Voyage" = "Turn off Travel mode";
-"désactiver le mode Voyage et rétablir les réglages d'avant" = "turn off Travel mode and restore the previous settings";
+"désactiver le mode Voyage ou Haut risque et rétablir les réglages d'avant" = "turn off Travel or High-risk mode and restore the previous settings";
 "Désactiver « %@ » ?" = "Turn off “%@”?";
 "Désactiver…" = "Turn off…";
 "Désactivé" = "Off";
@@ -2107,7 +2107,7 @@
 "Mode Haut risque désactivé : réglages précédents rétablis." = "High-risk mode off: previous settings restored.";
 "Mode Haut risque · toucher pour rétablir" = "High-risk mode · tap to restore";
 "Actif · Haut risque" = "Active · High risk";
-"Actif, voir les avertissements ci-dessus" = "Active, see the warnings above";
+"Actif, voir les avertissements" = "Active, see the warnings";
 "Pour les personnes visées personnellement : journalistes, militants, élus. Plus strict que le mode Voyage, il refuse les connexions entrantes, coupe AirDrop et bloque les nouveaux claviers et volumes externes jusqu'à votre accord. Les exceptions s'affichent en avertissement. Il ne protège pas d'un logiciel espion déjà installé." = "For people who are personally targeted: journalists, activists, elected officials. Stricter than Travel mode, it refuses incoming connections, turns AirDrop off and blocks new keyboards and external volumes until you approve them. Exceptions are shown as warnings. It does not protect against spyware that is already installed.";
 "Réappliquer" = "Apply again";
 "Activer le mode Haut risque ?" = "Turn on High-risk mode?";

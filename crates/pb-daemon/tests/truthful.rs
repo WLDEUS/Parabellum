@@ -229,6 +229,7 @@ async fn travel_status_follows_dns_switched_off() {
         warnings: vec![],
         pending_dns: false,
         pending_kill_switch: false,
+        exceptions: None,
     };
     let d = daemon(root.path(), |p| {
         let f = p.state_dir().join(STATE_FILE);

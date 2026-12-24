@@ -250,6 +250,7 @@ fn status() -> StatusInfo {
         rss_bytes: 58_000_000,
         // ----- Travel mode -----
         travel_active: true,
+        high_risk: true,
         warnings: vec![
             "Signatures ClamAV : pas de mise à jour réussie depuis plus de 3 jours".into(),
         ],

@@ -49,6 +49,7 @@
     "yara_rules": 431
   },
   "dns_enabled": true,
+  "high_risk": true,
   "issues": [
     "Accès complet au disque non accordé à parabellumd"
   ],

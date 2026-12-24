@@ -24,6 +24,12 @@ Un volume concerné est une clé USB, un disque externe ou une carte SD jamais a
 dossiers chiffrés de Parabellum, les partages réseau et les disques internes ne sont jamais démontés. Pour utiliser un
 volume : l'approuver dans « Périphériques », puis le rebrancher.
 
+Débrancher puis rebrancher un clavier ou un volume bloqué ne le libère pas : il est bloqué de nouveau. Un appareil
+approuvé comme souris qui se met à agir comme un clavier doit être approuvé de nouveau.
+
+L'état du mode est vérifié en continu : ce qui n'est plus actif est signalé par « Plus en vigueur », ce que macOS ne
+laisse pas lire par « Non vérifiable ». Un clavier qui n'a pas pu être bloqué donne une alerte importante.
+
 Il ne s'active jamais tout seul. L'app l'active sans mot de passe, la ligne de commande demande `sudo`. Une alerte
 annonce chaque activation. Depuis le mode Voyage, il s'ajoute sans perdre vos réglages d'origine.
 
@@ -46,7 +52,8 @@ annonce chaque activation. Depuis le mode Voyage, il s'ajoute sans perdre vos r�
   bloqué, elle ne pourra pas se connecter : désactivez le mode, puis réactivez-le.
 - **Mac sans clavier intégré** : le blocage des claviers n'est activé que si un clavier approuvé est connecté et qu'aucun
   clavier connecté n'est en attente d'accord. Sinon vous pourriez ne plus pouvoir taper votre mot de passe. Connectez
-  votre clavier, approuvez-le dans « Périphériques », puis relancez l'activation.
+  votre clavier, approuvez-le dans « Périphériques », puis relancez l'activation. Une fois le blocage actif, un
+  avertissement nomme le clavier approuvé dont vous dépendez.
 
 Même une fois le blocage actif, un nouveau clavier reste utilisable s'il n'y a ni clavier intégré ni clavier approuvé
 connecté : une alerte importante le signale. Un clavier que vous avez bloqué vous-même reste bloqué dans tous les cas.
@@ -57,7 +64,8 @@ Chaque exception est affichée en avertissement.
 
 `sudo parabellum high-risk off`, ou `sudo parabellum travel off` : c'est le même retour arrière. Chaque réglage reprend sa
 valeur d'avant le mode Voyage, sauf ceux que vous avez modifiés entre-temps. Un clavier bloqué pendant le mode le
-reste jusqu'à ce que vous l'approuviez ou le rebranchiez.
+reste après la désactivation, jusqu'à ce que vous l'approuviez. Le rebrancher ne le libère que si le blocage des
+nouveaux claviers est désactivé et que vous ne l'avez pas bloqué vous-même.
 
 ## Limites
 
@@ -67,8 +75,13 @@ reste jusqu'à ce que vous l'approuviez ou le rebranchiez.
   clavier piégé peut avoir le temps d'envoyer quelques touches.
 - macOS monte un volume avant que Parabellum ne le démonte : il est accessible un court instant. Si le démontage
   échoue, une alerte le dit et le volume est analysé.
+- Un appareil est reconnu à ce qu'il déclare (numéro de série, identifiant du volume) : une copie exacte d'un appareil
+  approuvé passe pour lui. Un volume sans identifiant propre ne peut pas être approuvé depuis son alerte. Pour
+  l'utiliser, désactivez le mode ou l'option de démontage.
+- Seuls les volumes montés dans `/Volumes`, là où macOS les monte de lui-même, sont surveillés.
 - Un volume déjà monté à l'activation ou au démarrage de Parabellum (Mac allumé avec la clé branchée) n'est pas
   démonté : ses fichiers peuvent être en cours d'utilisation. Il est nommé dans un avertissement ou une alerte.
 - Si macOS ne dit pas à temps de quel type de volume il s'agit, celui-ci reste accessible ; il est analysé et signalé.
-  S'il est identifié peu après comme externe et non approuvé, il est alors démonté.
+  Parabellum redemande à intervalles espacés : s'il est identifié plus tard comme externe et non approuvé, il est alors
+  démonté.
 - Le mode ne protège pas d'un logiciel espion déjà installé, ni d'une faille de macOS avant sa mise à jour.

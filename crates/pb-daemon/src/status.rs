@@ -444,6 +444,7 @@ pub async fn compute(ctx: &Arc<Ctx>) -> StatusInfo {
         rss_bytes: crate::system::rss_bytes(),
         // ----- Travel mode -----
         travel_active: ctx.travel.is_active(),
+        high_risk: ctx.travel.is_high_risk(),
         warnings,
         open_threats,
         update_sources,

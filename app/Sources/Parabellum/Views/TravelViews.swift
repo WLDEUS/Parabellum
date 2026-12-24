@@ -114,7 +114,9 @@ struct TravelCard: View {
         Card(title: String(localized: "Mode Voyage"), symbol: "airplane", content: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    if let status = store.status, status.active {
+                    if store.knownStatus == nil {
+                        Pill(text: String(localized: "État inconnu"), color: .secondary, symbol: "questionmark.circle")
+                    } else if let status = store.knownStatus, status.active {
                         Pill(text: activeText(status), color: Brand.cyan, symbol: "checkmark.circle.fill")
                         if let since = status.sinceDate {
                             Text("depuis \(sinceText(since))")
@@ -134,7 +136,7 @@ struct TravelCard: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(store.isBusy)
                 }
-                if let status = store.status, status.active, !status.changes.isEmpty {
+                if let status = store.knownStatus, status.active, !status.changes.isEmpty {
                     ForEach(status.changes) { change in
                         Label(change.label, systemImage: "checkmark")
                             .font(.callout)
@@ -145,12 +147,12 @@ struct TravelCard: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(store.status?.warnings ?? [], id: \.self) { warning in
+                ForEach(store.knownStatus?.warnings ?? [], id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                if let message = store.status?.message {
+                if let message = store.knownStatus?.message {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
                 if let message = store.localMessage {
@@ -199,6 +201,11 @@ struct HighRiskCard: View {
                     Spacer()
                     buttons
                 }
+                if store.isHighRisk, store.localFailed, let message = store.localMessage {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 Text("Pour les personnes visées personnellement : journalistes, militants, élus. Plus strict que le mode Voyage, il refuse les connexions entrantes, coupe AirDrop et bloque les nouveaux claviers et volumes externes jusqu'à votre accord. Les exceptions s'affichent en avertissement. Il ne protège pas d'un logiciel espion déjà installé.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -230,16 +237,16 @@ struct HighRiskCard: View {
     }
 
     @ViewBuilder private var statePill: some View {
-        if let status = store.status {
-            if !store.isHighRisk {
+        if let status = store.knownStatus {
+            if !status.active || !status.highRisk {
                 Pill(text: String(localized: "Inactif"), color: .secondary)
-            } else if status.warnings.isEmpty {
+            } else if status.warnings.isEmpty && !store.localFailed {
                 Pill(text: String(localized: "Actif"), color: Brand.cyan, symbol: "checkmark.circle.fill")
             } else {
-                Pill(text: String(localized: "Actif, voir les avertissements ci-dessus"), color: .orange, symbol: "exclamationmark.triangle.fill")
+                Pill(text: String(localized: "Actif, voir les avertissements"), color: .orange, symbol: "exclamationmark.triangle.fill")
             }
         } else {
-            Pill(text: String(localized: "État inconnu"), color: .secondary)
+            Pill(text: String(localized: "État inconnu"), color: .secondary, symbol: "questionmark.circle")
         }
     }
 

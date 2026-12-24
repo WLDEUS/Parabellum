@@ -13,6 +13,8 @@ pub struct MountEntry {
     pub fstype: String,
     /// `f_flags` (`MNT_*`).
     pub flags: u32,
+    /// `f_fsid`: often another one after a remount, but not always (0 on Linux).
+    pub fsid: [i32; 2],
 }
 
 /// Roots under which mounts are reported as volumes.
@@ -57,6 +59,8 @@ pub fn list_mounts() -> Option<Vec<MountEntry>> {
                 mount_from: c_array_to_string(&s.f_mntfromname),
                 fstype: c_array_to_string(&s.f_fstypename),
                 flags: s.f_flags,
+                // SAFETY: `fsid_t` is `struct { int32_t val[2]; }`; its field is private in the libc crate.
+                fsid: unsafe { std::mem::transmute::<libc::fsid_t, [i32; 2]>(s.f_fsid) },
             })
             .collect(),
     )
@@ -103,6 +107,7 @@ pub(crate) fn parse_proc_mounts(text: &str) -> Vec<MountEntry> {
                 mount_from: unescape_mount(from),
                 fstype: ty.into(),
                 flags: 0,
+                fsid: [0; 2],
             })
         })
         .collect()

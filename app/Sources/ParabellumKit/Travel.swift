@@ -109,7 +109,8 @@ public struct TravelLocalSnapshot: Codable, Sendable, Hashable {
     public var session: Int64
     public var before: TravelLocalSettings
     public var applied: TravelLocalSettings
-    /// The high-risk level was applied too. `nil` in snapshots saved by older versions.
+    /// High-risk level: `true` = applied, AirDrop read back as off; `false` = tried, AirDrop is still on (to
+    /// retry); `nil` = not applied (also snapshots saved by older versions).
     public var highRisk: Bool?
 
     public init(session: Int64, before: TravelLocalSettings, applied: TravelLocalSettings, highRisk: Bool? = nil) {
@@ -167,6 +168,47 @@ public enum TravelLocalPlan {
             }
         }
         return (before, applied)
+    }
+
+    /// What a load must do when a snapshot exists for the session (`saved`).
+    public enum Step: Sendable, Hashable {
+        case nothing
+        /// Apply every setting of the level.
+        case apply
+        /// Only try AirDrop again: Bluetooth was handled the first time, the user may have turned it back on.
+        case retryAirdrop
+    }
+
+    public static func step(saved: TravelLocalSnapshot, highRisk: Bool, again: Bool) -> Step {
+        if again { return .apply }
+        guard highRisk else { return .nothing }
+        switch saved.highRisk {
+        case .some(true): return .nothing
+        case .some(false): return .retryAirdrop
+        case .none: return .apply
+        }
+    }
+
+    /// `applied` to save once the settings were read back: a failed step must not be "restored" later.
+    public static func settle(
+        applied: TravelLocalSettings,
+        current: TravelLocalSettings,
+        target: TravelLocalSettings,
+        achieved: TravelLocalSettings
+    ) -> TravelLocalSettings {
+        var settled = applied
+        if target.airdropMode != current.airdropMode, achieved.airdropMode != target.airdropMode {
+            settled.airdropMode = current.airdropMode
+        }
+        if target.bluetoothOn != current.bluetoothOn, achieved.bluetoothOn != target.bluetoothOn {
+            settled.bluetoothOn = current.bluetoothOn
+        }
+        return settled
+    }
+
+    /// `TravelLocalSnapshot.highRisk` to save, from what was read back.
+    public static func highRiskMark(highRisk: Bool, achieved: TravelLocalSettings) -> Bool? {
+        highRisk ? achieved.airdropMode == TravelLocalSettings.airdropOffValue : nil
     }
 
     /// What to set back: the previous value of each setting travel mode changed, unless you changed it since.

@@ -774,6 +774,8 @@ public struct StatusInfo: Codable, Sendable, Hashable {
     // Travel mode
     /// Travel mode is on (details: `travel_status`).
     public let travelActive: Bool
+    /// Its stricter level is on (high-risk mode).
+    public let highRisk: Bool
     // macguard merge
     /// Not degrading, but worth a look (orange icon).
     public let warnings: [String]
@@ -807,6 +809,7 @@ public struct StatusInfo: Codable, Sendable, Hashable {
         case rssBytes = "rss_bytes"
         // Travel mode
         case travelActive = "travel_active"
+        case highRisk = "high_risk"
         case warnings
         case openThreats = "open_threats"
         case updateSources = "update_sources"
@@ -835,6 +838,7 @@ public struct StatusInfo: Codable, Sendable, Hashable {
         rssBytes = try c.decode(Int.self, forKey: .rssBytes)
         // Travel mode
         travelActive = try c.decodeOr(.travelActive, false)
+        highRisk = try c.decodeOr(.highRisk, false)
         warnings = try c.decodeOr(.warnings, [String]())
         openThreats = try c.decodeOr(.openThreats, 0)
         updateSources = try c.decodeOr(.updateSources, [UpdateSourceStatus]())

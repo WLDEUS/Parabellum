@@ -205,6 +205,14 @@ pub trait Monitors: Send + Sync + 'static {
     /// Best-effort: seize an HID device so it cannot type.
     fn block_hid(&self, device: &DeviceInfo) -> Result<(), BackendError>;
     fn unblock_hid(&self, device_id: &str) -> Result<(), BackendError>;
+    /// Unmount a volume by force.
+    async fn unmount_volume(&self, mount: &str) -> Result<(), String> {
+        crate::system::diskutil_unmount_force(mount).await
+    }
+    /// Something is mounted there (also when it cannot be told).
+    fn is_mounted(&self, _mount: &str) -> bool {
+        true
+    }
     /// Run the hunting pack (`pack` = path of `osquery/hunting.json`, `None` = built-in default pack).
     async fn run_osquery_pack(
         &self,

@@ -90,6 +90,48 @@ final class TravelShortcutsTests: XCTestCase {
         XCTAssertFalse(Request.highRiskEnable.requiresAdmin)
     }
 
+    func testHighRiskStatusInfoFlag() throws {
+        guard case .object(var object) = try Fixtures.decode(JSONValue.self, from: "status.json") else {
+            return XCTFail("status.json n'est pas un objet")
+        }
+        object["high_risk"] = .bool(true)
+        XCTAssertTrue(try JSONValue.object(object).decode(as: StatusInfo.self).highRisk)
+        // Older daemon.
+        object["high_risk"] = nil
+        XCTAssertFalse(try JSONValue.object(object).decode(as: StatusInfo.self).highRisk)
+    }
+
+    func testHighRiskFailedAirdropIsRetriedAndRestoredRight() {
+        let original = TravelLocalSettings(airdropMode: "Everyone", bluetoothOn: true)
+        let target = TravelLocalSettings(airdropMode: "Off", bluetoothOn: false)
+        // Bluetooth went off, AirDrop did not.
+        let achieved = TravelLocalSettings(airdropMode: "Everyone", bluetoothOn: false)
+        let applied = TravelLocalPlan.settle(applied: target, current: original, target: target, achieved: achieved)
+        XCTAssertEqual(applied, achieved)
+        var saved = TravelLocalSnapshot(
+            session: 1, before: original, applied: applied,
+            highRisk: TravelLocalPlan.highRiskMark(highRisk: true, achieved: achieved)
+        )
+        XCTAssertEqual(saved.highRisk, false)
+        XCTAssertEqual(TravelLocalPlan.step(saved: saved, highRisk: true, again: false), .retryAirdrop)
+        // The retry works: both original values are still the ones to put back.
+        let retry = TravelLocalSettings(airdropMode: "Off", bluetoothOn: false)
+        let plan = TravelLocalPlan.upgrade(saved: saved, current: achieved, target: retry)
+        XCTAssertEqual(plan.before, original)
+        XCTAssertEqual(plan.applied, retry)
+        saved.highRisk = TravelLocalPlan.highRiskMark(highRisk: true, achieved: retry)
+        XCTAssertEqual(saved.highRisk, true)
+        XCTAssertEqual(TravelLocalPlan.step(saved: saved, highRisk: true, again: false), .nothing)
+        XCTAssertEqual(TravelLocalPlan.step(saved: saved, highRisk: true, again: true), .apply)
+    }
+
+    func testHighRiskStepForTravelSnapshot() {
+        let saved = TravelLocalSnapshot(session: 1, before: TravelLocalSettings(), applied: TravelLocalSettings())
+        XCTAssertEqual(TravelLocalPlan.step(saved: saved, highRisk: false, again: false), .nothing)
+        XCTAssertEqual(TravelLocalPlan.step(saved: saved, highRisk: true, again: false), .apply)
+        XCTAssertNil(TravelLocalPlan.highRiskMark(highRisk: false, achieved: TravelLocalSettings(airdropMode: "Off")))
+    }
+
     func testHighRiskVolumeOption() throws {
         let config = try Fixtures.decode(Config.self, from: "config.json")
         XCTAssertFalse(config.devices.blockNewVolumes)

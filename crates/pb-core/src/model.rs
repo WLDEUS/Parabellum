@@ -769,6 +769,9 @@ pub struct StatusInfo {
     /// Travel mode is on (details: `travel_status`).
     #[serde(default)]
     pub travel_active: bool,
+    /// Travel mode is on at its stricter level, high risk.
+    #[serde(default)]
+    pub high_risk: bool,
     // ----- macguard merge -----
     /// Things to look at that do not degrade protection (late ClamAV / DNS list / component update…).
     /// The menu bar icon turns orange for these, red only for open threats.

@@ -24,6 +24,7 @@ use pb_core::config::{Config, DevicesConfig, TravelConfig, VpnBackend, VpnMode};
 use pb_core::ipc::{ErrorCode, IpcError};
 use pb_core::model::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -304,6 +305,9 @@ pub const WARN_KEYBOARDS_UNKNOWN: &str = "Blocage des nouveaux claviers non acti
 pub const WARN_KEYBOARDS_UNKNOWN_ON: &str = "Blocage des nouveaux claviers déjà actif, il le reste, mais la liste des claviers branchés est illisible : vérifiez dans « Périphériques » que votre clavier est approuvé.";
 pub const WARN_NO_KEYBOARD: &str = "Blocage des nouveaux claviers non activé : ce Mac n'a pas de clavier intégré et aucun clavier approuvé n'est connecté. Connectez votre clavier (allumez-le s'il est sans fil), approuvez-le dans « Périphériques », puis activez de nouveau le mode Haut risque.";
 pub const WARN_NO_KEYBOARD_ON: &str = "Blocage des nouveaux claviers déjà actif, il le reste, mais aucun clavier approuvé n'est connecté : connectez le vôtre et approuvez-le dans « Périphériques ».";
+/// The last attempt to block these keyboards failed (names follow).
+const WARN_KEYBOARD_NOT_BLOCKED: &str =
+    "Clavier non approuvé que Parabellum n'a pas pu bloquer, il reste utilisable :";
 pub const WARN_VOLUMES_UNKNOWN: &str =
     "Liste des volumes branchés illisible : un volume non approuvé déjà monté reste accessible.";
 
@@ -351,6 +355,12 @@ fn plan_high_risk(t: &mut Settings, warnings: &mut Vec<String>, inputs: &HighRis
             false
         }
         Some(k) if k.unapproved.is_empty() => {
+            if !k.built_in && !k.approved_names.is_empty() {
+                warnings.push(format!(
+                    "Ce Mac n'a pas de clavier intégré : pour taper, vous dépendez de {}, déjà approuvé. Vérifiez que c'est bien votre clavier (certaines souris se présentent aussi comme un clavier) : tant qu'il est connecté, les nouveaux claviers sont bloqués.",
+                    quoted_names(&k.approved_names)
+                ));
+            }
             // "Nothing unapproved" may only mean that the user's keyboard is asleep.
             if !k.can_type() {
                 let w = if hid_on {
@@ -490,6 +500,72 @@ pub fn not_in_force(before: &Settings, applied: &Settings, now: &Settings) -> Ve
         .collect()
 }
 
+impl Settings {
+    /// The setting is as high-risk mode wants it.
+    fn is_strict(&self, f: Field) -> bool {
+        matches!(
+            self.get(f),
+            Value::Mode(VpnMode::Always) | Value::Flag(Some(true))
+        )
+    }
+}
+
+/// What high-risk mode deliberately leaves out, each time with a warning. A setting that could not be read is
+/// not one: once readable, it is expected to be on.
+fn announced_exceptions(opts: &EnableOptions, target: &Settings) -> Vec<Field> {
+    let Some(inputs) = &opts.high_risk else {
+        return Vec::new();
+    };
+    let mut v = Vec::new();
+    if !opts.vpn_usable {
+        v.extend([Field::VpnMode, Field::KillSwitch]);
+    }
+    if inputs.vpn_key_exit {
+        v.push(Field::BlockAll);
+    }
+    if !target.is_strict(Field::BlockNewHid) {
+        v.push(Field::BlockNewHid);
+    }
+    v
+}
+
+/// Difference between what a mode promises and what is in force.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Gaps {
+    /// Off, or changed.
+    pub off: Vec<Field>,
+    /// Cannot be read: neither on nor off is known.
+    pub unknown: Vec<Field>,
+}
+
+/// Travel mode answers for what it changed; high-risk mode for its whole strict target, even what was already
+/// on before, except what it announced it leaves out. `observed`: the system has been read since the last
+/// change; until then, an unknown value means nothing.
+pub fn gaps(snap: &Snapshot, now: &Settings, observed: bool) -> Gaps {
+    let changed = not_in_force(&snap.before, &snap.applied, now);
+    if !snap.high_risk {
+        return Gaps {
+            off: changed,
+            unknown: Vec::new(),
+        };
+    }
+    let mut g = Gaps::default();
+    for f in Field::ALL {
+        if snap.is_exception(f) {
+            if changed.contains(&f) {
+                g.off.push(f);
+            }
+        } else if now.get(f) == Value::Flag(None) {
+            if observed {
+                g.unknown.push(f);
+            }
+        } else if !now.is_strict(f) {
+            g.off.push(f);
+        }
+    }
+    g
+}
+
 /// What to do when the current network changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetAction {
@@ -548,6 +624,25 @@ pub struct Snapshot {
     pub pending_dns: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending_kill_switch: bool,
+    /// Ids of the settings that high-risk mode left out on purpose (see [`announced_exceptions`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Vec<String>>,
+}
+
+impl Snapshot {
+    /// High-risk mode said it does not (yet) turn this one on.
+    fn is_exception(&self, f: Field) -> bool {
+        match f {
+            Field::Dns if self.pending_dns => return true,
+            Field::KillSwitch if self.pending_kill_switch => return true,
+            _ => {}
+        }
+        match &self.exceptions {
+            Some(ids) => ids.iter().any(|id| id == f.id()),
+            // Written before exceptions were recorded.
+            None => !self.applied.is_strict(f),
+        }
+    }
 }
 
 /// A network as seen in the VPN status.
@@ -582,6 +677,8 @@ pub struct Travel {
     network: Mutex<Option<SeenNetwork>>,
     message: Mutex<Option<String>>,
     observation: Mutex<Observation>,
+    /// Unapproved keyboards that could not be blocked: id, name.
+    unblocked_keyboards: Mutex<BTreeMap<String, String>>,
 }
 
 /// Last [`Observed`] and when the firewall was read. `generation` changes with every enable / arm /
@@ -614,6 +711,7 @@ impl Travel {
             network: Mutex::new(None),
             message: Mutex::new(None),
             observation: Mutex::default(),
+            unblocked_keyboards: Mutex::default(),
         }
     }
 
@@ -631,23 +729,43 @@ impl Travel {
         }
     }
 
-    /// [`Travel::status`] corrected with the settings in force now: what is no longer applied leaves
-    /// `changes` and becomes a warning. The snapshot (what disabling restores) is not touched.
-    pub fn status_now(&self, now: &Settings) -> TravelStatus {
+    /// Outcome of the last attempt to block a keyboard: `failed` = its name, `None` = blocked, approved or gone.
+    /// Returns whether that is news.
+    pub fn note_keyboard_block(&self, id: &str, failed: Option<String>) -> bool {
+        let mut m = lock(&self.unblocked_keyboards);
+        match failed {
+            Some(name) => m.insert(id.to_string(), name.clone()) != Some(name),
+            None => m.remove(id).is_some(),
+        }
+    }
+
+    /// [`Travel::status`] corrected with the settings in force now (`observed`: see [`gaps`]): what is no longer
+    /// applied, or cannot be checked, leaves `changes` and becomes a warning. The snapshot (what disabling
+    /// restores) is not touched.
+    pub fn status_now(&self, now: &Settings, observed: bool) -> TravelStatus {
         let mut st = self.status();
         // Being changed right now: `now` is neither the old state nor the new one.
         if self.op.try_lock().is_err() {
             return st;
         }
-        let Some((before, applied)) = lock(&self.snapshot).as_ref().map(|s| (s.before, s.applied))
+        let Some(g) = lock(&self.snapshot)
+            .as_ref()
+            .map(|s| gaps(s, now, observed))
         else {
             return st;
         };
-        for f in not_in_force(&before, &applied, now) {
-            st.changes.retain(|c| c.id != f.id());
-            st.warnings.push(format!("Plus en vigueur : {}", f.label()));
+        for (fields, what) in [(g.off, "Plus en vigueur"), (g.unknown, "Non vérifiable")] {
+            for f in fields {
+                st.changes.retain(|c| c.id != f.id());
+                st.warnings.push(format!("{what} : {}", f.label()));
+            }
         }
         st
+    }
+
+    /// The stricter level is on.
+    pub fn is_high_risk(&self) -> bool {
+        lock(&self.snapshot).as_ref().is_some_and(|s| s.high_risk)
     }
 
     pub fn is_active(&self) -> bool {
@@ -661,6 +779,7 @@ impl Travel {
     pub fn status(&self) -> TravelStatus {
         let untrusted_network = lock(&self.network).as_ref().is_some_and(|n| !n.trusted);
         let message = lock(&self.message).clone();
+        let unblocked: Vec<String> = lock(&self.unblocked_keyboards).values().cloned().collect();
         match lock(&self.snapshot).as_ref() {
             Some(s) => TravelStatus {
                 active: true,
@@ -677,7 +796,16 @@ impl Travel {
                         label: f.label().into(),
                     })
                     .collect(),
-                warnings: s.warnings.clone(),
+                warnings: {
+                    let mut w = s.warnings.clone();
+                    if s.high_risk && !unblocked.is_empty() {
+                        w.push(format!(
+                            "{WARN_KEYBOARD_NOT_BLOCKED} {}. Débranchez-le s'il n'est pas à vous.",
+                            quoted_names(&unblocked)
+                        ));
+                    }
+                    w
+                },
                 message,
                 untrusted_network,
             },
@@ -753,7 +881,7 @@ impl Travel {
         now: i64,
     ) -> Result<(TravelStatus, bool), String> {
         let _op = self.op.lock().await;
-        let was_on = lock(&self.snapshot).as_ref().is_some_and(|s| s.high_risk);
+        let was_on = self.is_high_risk();
         let opts = EnableOptions {
             vpn_usable: b.vpn_usable().await,
             high_risk: Some(b.high_risk_inputs().await),
@@ -785,6 +913,12 @@ impl Travel {
             warnings: warnings.clone(),
             pending_dns: opts.defer_blocking && !target.dns,
             pending_kill_switch: opts.defer_blocking && opts.vpn_usable && !target.kill_switch,
+            exceptions: opts.high_risk.is_some().then(|| {
+                announced_exceptions(&opts, &target)
+                    .into_iter()
+                    .map(|f| f.id().to_string())
+                    .collect()
+            }),
         };
         let previous = lock(&self.snapshot).clone();
         if let Some(old) = previous {
@@ -1191,13 +1325,14 @@ pub fn status(ctx: &Ctx) -> TravelStatus {
     // Stealth and "block all" do nothing while the firewall itself is off.
     let fw_off = seen.is_some_and(|o| o.firewall == Some(false));
     let fw = |v: Option<bool>| if fw_off { Some(false) } else { v };
-    ctx.travel.status_now(&Settings {
+    let now = Settings {
         dns: cfg.dns.enabled && ctx.dns_paused().is_none() && seen.is_none_or(|o| o.dns_running),
         firewall: seen.and_then(|o| o.firewall),
         stealth: fw(seen.and_then(|o| o.stealth)),
         block_all: fw(seen.and_then(|o| o.block_all)),
         ..Settings::from_config(&cfg)
-    })
+    };
+    ctx.travel.status_now(&now, seen.is_some())
 }
 
 /// The firewall is read again at most this often while travel mode is on.
@@ -1261,7 +1396,7 @@ pub async fn enable_high_risk(ctx: &Arc<Ctx>) -> Result<TravelStatus, IpcError> 
         // The app needs no password for it: the user must know if another program asked.
         let a = crate::actions::alert(
             AlertKind::Network,
-            Severity::Low,
+            Severity::Medium,
             "Mode Haut risque activé",
             "Les connexions entrantes et les nouveaux appareils USB sont restreints. Si ce n'est pas vous qui \
              l'avez activé, ou pour revenir à vos réglages d'avant, désactivez-le depuis Parabellum (écran VPN) \
@@ -1739,14 +1874,14 @@ mod tests {
         let t = Travel::new(d.path());
         let fake = Fake::new(home(), true);
         t.enable(&fake, false, net(), 1).await.unwrap();
-        assert_eq!(t.status_now(&fake.get()), t.status());
+        assert_eq!(t.status_now(&fake.get(), true), t.status());
         let saved = std::fs::read(d.path().join(STATE_FILE)).unwrap();
         // DNS switched off, firewall unreadable, "block all" (never changed by travel mode) different.
         let mut now = fake.get();
         now.dns = false;
         now.firewall = None;
         now.block_all = Some(true);
-        let st = t.status_now(&now);
+        let st = t.status_now(&now, true);
         assert!(st.active);
         assert!(!st.changes.iter().any(|c| c.id == "dns"));
         assert_eq!(st.changes.len(), 4);
@@ -1756,7 +1891,76 @@ mod tests {
         assert_eq!(std::fs::read(d.path().join(STATE_FILE)).unwrap(), saved);
         // Half-way through a change: the snapshot as it is.
         let _op = t.op.lock().await;
-        assert_eq!(t.status_now(&now), t.status());
+        assert_eq!(t.status_now(&now, true), t.status());
+    }
+
+    #[tokio::test]
+    async fn high_risk_answers_for_its_whole_target() {
+        let warnings = |st: &TravelStatus, what: &str| {
+            st.warnings.iter().filter(|w| w.starts_with(what)).count()
+        };
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        // Already strict before: nothing is "changed", all is expected.
+        let mut start = home();
+        start.scan_volumes = Some(true);
+        start.firewall = Some(true);
+        let fake = Fake::new(start, true);
+        t.enable_high_risk(&fake, None, 1).await.unwrap();
+        assert!(t.is_high_risk());
+        assert_eq!(t.status_now(&fake.get(), true), t.status());
+        let mut now = fake.get();
+        now.scan_volumes = Some(false);
+        now.firewall = Some(false);
+        let st = t.status_now(&now, true);
+        assert_eq!(warnings(&st, "Plus en vigueur : "), 2, "{:?}", st.warnings);
+        // Unreadable: said and not ticked, but not before the first reading.
+        let mut now = fake.get();
+        (now.firewall, now.stealth, now.block_all) = (None, None, None);
+        assert_eq!(t.status_now(&now, false), t.status());
+        let st = t.status_now(&now, true);
+        assert_eq!(warnings(&st, "Non vérifiable : "), 3, "{:?}", st.warnings);
+        assert!(!st.changes.iter().any(|c| c.id == "block_all"));
+
+        // Announced exceptions are not repeated; the rest still is.
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut fake = Fake::new(home(), false);
+        fake.inputs.vpn_key_exit = true;
+        fake.inputs.keyboards = keyboards(false, &[]);
+        t.enable_high_risk(&fake, None, 1).await.unwrap();
+        let t = Travel::new(d.path());
+        assert_eq!(t.status_now(&fake.get(), true), t.status());
+        fake.set(|s| s.block_new_volumes = Some(false));
+        let st = t.status_now(&fake.get(), true);
+        assert_eq!(warnings(&st, "Plus en vigueur : "), 1);
+        // Unreadable when enabling, off once readable: not an exception.
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let mut blind = home();
+        (blind.firewall, blind.stealth, blind.block_all) = (None, None, None);
+        let fake = Fake::new(blind, true);
+        t.enable_high_risk(&fake, None, 1).await.unwrap();
+        fake.set(|s| s.firewall = Some(false));
+        let st = t.status_now(&fake.get(), true);
+        assert_eq!(warnings(&st, "Plus en vigueur : "), 1);
+        assert_eq!(warnings(&st, "Non vérifiable : "), 2);
+    }
+
+    #[tokio::test]
+    async fn keyboard_that_could_not_be_blocked_is_said() {
+        let d = tempfile::tempdir().unwrap();
+        let t = Travel::new(d.path());
+        let fake = Fake::new(home(), true);
+        assert!(t.note_keyboard_block("hid:1", Some("Clé".into())));
+        assert!(!t.note_keyboard_block("hid:1", Some("Clé".into())));
+        t.enable(&fake, false, None, 1).await.unwrap();
+        assert!(t.status().warnings.is_empty(), "travel mode blocks none");
+        t.enable_high_risk(&fake, None, 2).await.unwrap();
+        let w = t.status().warnings;
+        assert!(w.len() == 1 && w[0].contains("« Clé »") && w[0].contains("utilisable"));
+        assert!(t.note_keyboard_block("hid:1", None));
+        assert!(t.status().warnings.is_empty());
     }
 
     #[tokio::test]
@@ -1796,6 +2000,7 @@ mod tests {
         Some(ConnectedKeyboards {
             built_in,
             approved: false,
+            approved_names: vec![],
             unapproved: unapproved.iter().map(|n| n.to_string()).collect(),
         })
     }
@@ -1977,15 +2182,17 @@ mod tests {
         let (t, w) = plan(&home(), false, keyboards(true, &["Keychron K2"]));
         assert_eq!(t.block_new_hid, Some(true));
         assert!(w.len() == 1 && w[0].contains("sera bloqué") && w[0].contains("« Keychron K2 »"));
-        // No built-in one, an approved one connected: nothing to say.
+        // No built-in one, an approved one connected: named, the user relies on it.
         let approved = |unapproved: &[&str]| {
             keyboards(false, unapproved).map(|k| ConnectedKeyboards {
                 approved: true,
+                approved_names: vec!["Magic Keyboard".into()],
                 ..k
             })
         };
         let (t, w) = plan(&home(), false, approved(&[]));
-        assert!(t.block_new_hid == Some(true) && w.is_empty());
+        assert_eq!(t.block_new_hid, Some(true));
+        assert!(w.len() == 1 && w[0].contains("vous dépendez de « Magic Keyboard »"));
         // ... with an unapproved one beside it: which one the user types on is not known.
         let (t, w) = plan(&home(), false, approved(&["Keychron K2"]));
         assert!(t.block_new_hid == Some(false) && w[0].contains("« Keychron K2 »"));
@@ -2069,7 +2276,7 @@ mod tests {
         assert_eq!(alerts.len(), 1);
         assert_eq!(
             (alerts[0].kind, alerts[0].severity),
-            (AlertKind::Network, Severity::Low)
+            (AlertKind::Network, Severity::Medium)
         );
         assert!(alerts[0].message.contains("high-risk off"));
     }
@@ -2096,7 +2303,7 @@ mod tests {
             assert!(t.is_active() && !t.status().high_risk);
             let fake = Fake::new(travel, true);
             // Unknown is not a difference.
-            let st = t.status_now(&fake.get());
+            let st = t.status_now(&fake.get(), true);
             assert_eq!(st.changes.len(), 5);
             assert!(st.warnings.is_empty(), "{:?}", st.warnings);
             if upgrade {

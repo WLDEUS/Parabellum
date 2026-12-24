@@ -478,6 +478,18 @@ impl Monitors for MonitorsAdapter {
         Ok(())
     }
 
+    async fn unmount_volume(&self, mount: &str) -> Result<(), String> {
+        crate::system::diskutil_unmount_force(mount).await?;
+        // The same volume mounted again at the same place must be noticed.
+        pb_monitor::devices::volume_unmounted(Path::new(mount));
+        Ok(())
+    }
+
+    fn is_mounted(&self, mount: &str) -> bool {
+        pb_monitor::devices::sys::list_mounts()
+            .is_none_or(|l| l.iter().any(|m| m.mount_point == Path::new(mount)))
+    }
+
     async fn run_osquery_pack(
         &self,
         pack: Option<PathBuf>,
