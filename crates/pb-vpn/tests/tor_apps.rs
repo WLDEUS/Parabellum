@@ -138,12 +138,17 @@ fn probe_sandbox(state: &Path) {
     );
     let readable = state.parent().unwrap().join("readable");
     tell("read outside", std::fs::read(readable));
-    tell("run", Command::new("/usr/bin/true").status());
     tell("udp", UdpSocket::bind("0.0.0.0:0"));
     tell("local tcp", TcpStream::connect_timeout(&local, wait));
     let resolver = "/private/var/run/mDNSResponder";
     tell("dns", std::os::unix::net::UnixStream::connect(resolver));
     tell("tcp", TcpStream::connect_timeout(&outside, wait));
+    // Not `Command`: macOS's `posix_spawnp` turns the refusal into ENOENT. Last: a success never returns.
+    let program = c"/usr/bin/true";
+    let args = [program.as_ptr(), std::ptr::null()];
+    // SAFETY: a NUL-terminated path and a NULL-terminated array of such strings, both alive.
+    unsafe { libc::execv(program.as_ptr(), args.as_ptr()) };
+    tell::<()>("run", Err(std::io::Error::last_os_error()));
 }
 
 // ----- The machine: folders, diagnosis, and giving the network back -----
