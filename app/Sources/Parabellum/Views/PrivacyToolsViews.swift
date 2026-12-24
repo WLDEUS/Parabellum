@@ -68,6 +68,7 @@ struct BreachesTab: View {
 }
 
 private struct BreachRow: View {
+    @Environment(AppModel.self) private var model
     let finding: BreachFinding
 
     var body: some View {
@@ -77,18 +78,27 @@ private struct BreachRow: View {
                 if finding.new {
                     Pill(text: String(localized: "Nouveau"), color: .orange)
                 }
+                if finding.isHandled {
+                    Pill(text: String(localized: "Réglée"), color: .secondary, symbol: "checkmark")
+                }
                 if let date = finding.breachDate {
                     Text(date).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(finding.email).font(.caption).foregroundStyle(.secondary)
+                Button(finding.isHandled ? "Pas réglée" : "C'est réglé") {
+                    Task { await model.setBreach(finding, handled: !finding.isHandled) }
+                }
+                .controlSize(.small)
+                .disabled(model.isBusy("breach-handled-\(finding.id)"))
+                .help("À utiliser quand le mot de passe est changé partout, ou le compte fermé. Parabellum ne peut pas le vérifier.")
             }
             if !finding.dataClasses.isEmpty {
                 Text(finding.dataClasses.joined(separator: ", "))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if finding.exposesPasswords {
+            if finding.exposesPasswords && !finding.isHandled {
                 Label("Des mots de passe ont fuité : change celui de ce site et partout où tu l'as réutilisé.", systemImage: "key.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)

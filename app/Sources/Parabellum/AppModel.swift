@@ -199,6 +199,7 @@ final class AppModel {
     @ObservationIgnored var formDecision: CheckedContinuation<FormDecision, Never>?
     var mailAgent: MailAgentStatus?
     var breaches: [BreachFinding] = []
+    var visibility: VisibilityReport?
     var emailAliases: [EmailAlias] = []
 
     // Config (+ raw JSON to preserve unknown keys on save)
